@@ -1,0 +1,57 @@
+# Software Factory
+
+A personal software factory that turns explicitly selected Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
+
+**Status:** planning foundation only. No application, agent runner, or deployment is implemented. The project name is provisional.
+
+## Direction
+
+- Evaluate upstream OpenAI Symphony before deciding whether to adapt it or build a custom Elixir service.
+- Use Elixir/OTP for orchestration and Phoenix/LiveView for browser controls.
+- Begin with Codex, one controller, one disposable Linux environment, and one sandbox repository.
+- Add a Go CLI and Charm terminal interface when operational needs justify them.
+- Introduce remote workers and gRPC through a measured protocol evaluation.
+- Hand off at a draft PR with passing required checks and evidence for human review. Automatic merging is a later, separately authorized policy.
+
+These are proposed architectural choices, not claims about completed functionality. See [the initial decision record](docs/decisions/0001-factory-boundaries.md).
+
+## Start here
+
+1. Review the [architecture and run lifecycle](docs/ARCHITECTURE.md).
+2. Read the [phased delivery plan](docs/PLAN.md). Phase 1 is the next runtime milestone.
+3. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
+
+## Tracking
+
+- [Linear project: Software Factory](https://linear.app/austins-personal-workspace/project/software-factory-e5edc669c648)
+- [AS-55: architecture and planning foundation](https://linear.app/austins-personal-workspace/issue/AS-55/define-the-software-factory-architecture-and-phased-delivery-plan)
+- [AS-56: first Linux evaluation](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-linux-with-one-issue-to-pr-run)
+- [Original design conversation](https://chatgpt.com/share/6ae94710-6a2c-83ea-923b-309cedd4998d)
+
+The planning work is local on the branch named by AS-55. A GitHub remote and PR have not been created. Team AS currently has no cycles configured; both issues have Medium priority and no cycle.
+
+## First milestone
+
+Prove one explicitly selected issue can reach a draft PR with passing required CI, reproducible setup, logs, measured resource use, and an honest restart/recovery report. Record the upstream commit and choose reuse versus custom implementation from that evidence.
+
+## Repository layout
+
+```text
+docs/
+  ARCHITECTURE.md       Initial deployment, future boundaries, and run lifecycle
+  PLAN.md               Phase gates and first evaluation checklist
+  decisions/            Architectural decision records
+  diagrams/             Standalone Mermaid sources
+```
+
+There are no build or test commands yet. The planning foundation is verified through Markdown link checks, Mermaid parsing, and Git whitespace checks. Runtime verification commands will be documented when the first runnable slice exists.
+
+## References
+
+- [Symphony specification](https://github.com/openai/symphony/blob/main/SPEC.md) and [Elixir implementation](https://github.com/openai/symphony/tree/main/elixir)
+- [Phoenix releases](https://phoenix.hexdocs.pm/releases.html) and [LiveView](https://phoenix-live-view.hexdocs.pm/welcome.html)
+- [Charm Bubble Tea](https://github.com/charmbracelet/bubbletea)
+- [gRPC concepts](https://grpc.io/docs/what-is-grpc/core-concepts/)
+- [OpenHands agent SDK](https://github.com/OpenHands/software-agent-sdk)
+
+References point to moving upstream documents. The evaluation must pin the code actually executed. No upstream source has been copied or vendored. A project license remains to be selected before external distribution.
