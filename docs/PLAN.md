@@ -28,7 +28,7 @@ Tracked by [AS-55](https://linear.app/austins-personal-workspace/issue/AS-55/def
 - [x] Record proposed choices and decisions that remain open.
 - [x] Create the Linear project and first runtime milestone; log durable context in Obsidian.
 - [x] Finish documentation checks and prepare the planning foundation for commit.
-- [ ] Present the design for review. Publish/open a PR after push confirmation.
+- [ ] Review the design through the planning PR tracked by AS-55. Private GitHub publication was authorized on 2026-11-02.
 
 Team AS has no configured cycles. AS-55 and AS-56 have Medium priority; cycle assignment remains open. The CLI's configured vault name differs from the global default: the registered `Austin's Obsidian Vault` contains the existing project hub.
 

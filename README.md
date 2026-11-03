@@ -28,7 +28,7 @@ These are proposed architectural choices, not claims about completed functionali
 - [AS-56: first Linux evaluation](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-linux-with-one-issue-to-pr-run)
 - [Original design conversation](https://chatgpt.com/share/6ae94710-6a2c-83ea-923b-309cedd4998d)
 
-The planning work is local on the branch named by AS-55. A GitHub remote and PR have not been created. Team AS currently has no cycles configured; both issues have Medium priority and no cycle.
+The repository is private on [GitHub](https://github.com/sondy91/software-factory). Planning work uses the branch named by AS-55, which tracks the planning PR. Team AS currently has no cycles configured; both issues have Medium priority and no cycle.
 
 ## First milestone
 
