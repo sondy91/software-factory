@@ -13,26 +13,33 @@
 
 ## Development setup and quality checks
 
-The application is not implemented yet. Node.js 24+ and pre-commit 4.7.0 are development-only tooling for repository quality; no JavaScript application is introduced. Install pre-commit with your package manager, for example `brew install pre-commit` on this Mac, then:
+The application is not implemented yet. Node.js 24+, pre-commit 4.7.0, and Go (used to build pinned Gitleaks/actionlint hooks) are development-only tooling for repository quality; no JavaScript application is introduced. Install pre-commit with your package manager, for example `brew install pre-commit` on this Mac, then:
 
 ```sh
 npm ci --ignore-scripts
 pre-commit install
 npm run qa
 pre-commit run --all-files
+pre-commit run gitleaks-history --hook-stage manual --all-files
 ```
 
-`pre-commit install` installs this clone's commit hook; a Git clone alone does not activate hooks. The local hook and the GitHub `Repository quality` job run the same checks:
+`pre-commit install` installs this clone's commit hook; a Git clone alone does not activate hooks. The local hook and the GitHub `Repository quality` job share the applicable checks below. CI runs the manual stage, adding the history scan and excluding the local-only branch guard:
 
-| Check                     | Purpose                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Prettier                  | Consistent Markdown, JSON/YAML, and development-script formatting                                    |
-| markdownlint-cli2         | Markdown structure and local heading-link syntax                                                     |
-| Documentation checker     | Relative link targets, Mermaid syntax, and equality of embedded/standalone diagrams                  |
-| Checker regression tests  | Broken links, repository escapes, diagram drift, invalid syntax, and valid fixtures                  |
-| Standard pre-commit hooks | Whitespace/EOF, YAML/JSON syntax, conflict markers, private-key patterns, and oversized staged files |
+| Check                     | Purpose                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Prettier                  | Consistent Markdown, JSON/YAML, and development-script formatting                                                                                                                          |
+| markdownlint-cli2         | Markdown structure and local heading-link syntax                                                                                                                                           |
+| Documentation checker     | Relative link targets, Mermaid syntax, and equality of embedded/standalone diagrams                                                                                                        |
+| Checker regression tests  | Broken links, repository escapes, diagram drift, invalid syntax, and valid fixtures                                                                                                        |
+| Gitleaks                  | Staged secret detection locally; reachable-history scan in CI, with findings redacted                                                                                                      |
+| actionlint                | GitHub Actions schema, expressions, action inputs, and workflow semantics                                                                                                                  |
+| Standard pre-commit hooks | Whitespace/EOF, YAML/JSON syntax, conflict markers, case conflicts, symlinks, executable/shebang consistency, direct main/master commits, private-key patterns, and oversized staged files |
 
 Use `npm run format` to apply formatting, inspect the diff, and stage the intended files again. Checks fail rather than silently skipping missing dependencies. `npm ci --ignore-scripts` installs from the committed lockfile. Dependencies and actions are pinned; update them deliberately and rerun the checks. Temporary transitive overrides pin `re2js` and the Markdown math parser's `katex` to patched versions; reassess them when updating markdownlint.
+
+Gitleaks uses pinned upstream default rules with no blanket allowlist or ignored baseline. The commit hook inspects staged changes; `--all-files` does not turn that into a history scan. CI checks out full reachable history and runs the separate manual `gitleaks-history` hook. Run it locally before publication too. Findings are redacted; do not paste raw tokens into issues. A confirmed leaked credential must be revoked/rotated; a later deletion does not remove it from Git history. Review specific false positives rather than disabling the scanner.
+
+The `no-commit-to-branch` hook blocks local commits on `main`/`master`; it does not replace server-side branch rules. actionlint may use a system ShellCheck if available. Add an explicit pinned ShellCheck check when shell scripts are introduced; add Elixir formatting/compiler/lint/tests and Go formatting/vet/tests when that code exists. Dependency advisory checks can run separately in CI or dependency-update tooling; avoid network-dependent audits on every commit.
 
 The checker uses real Markdown tokens, ignores links inside code examples, and checks local path targets. It does not fetch external URLs or prove cross-file anchor correctness. Mermaid parsing checks syntax, not visual layout. The `.mmd` files in [docs/diagrams](docs/diagrams) must match embedded blocks in the architecture/workflow documents.
 

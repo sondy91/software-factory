@@ -55,7 +55,7 @@ pre-commit install
 npm run qa
 ```
 
-Node.js 24+ and pre-commit are development dependencies, not the factory application stack. Formatting, Markdown lint, local links, Mermaid syntax/source consistency, and checker regression tests run locally and through the `Repository quality` CI check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and limits. Every factory issue is assigned to Austin; the existing project issues have been verified.
+Node.js 24+, Go (for managed security/workflow hooks), and pre-commit are development dependencies, not the factory application stack. Gitleaks staged scanning, actionlint, formatting, Markdown lint, local links, Mermaid syntax/source consistency, and checker regression tests run locally and through the `Repository quality` CI check. CI also scans full reachable Git history with Gitleaks. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and limits. Every factory issue is assigned to Austin; the existing project issues have been verified.
 
 ## References
 

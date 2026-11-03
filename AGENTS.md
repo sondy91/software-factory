@@ -37,7 +37,7 @@ Phase 0 covers planning plus repository guardrails. Phase 1 evaluates pinned ups
 ## Checks and delivery
 
 - Setup: `npm ci --ignore-scripts`, then `pre-commit install`. Node is development tooling only.
-- Before commit: `npm run qa` and `pre-commit run --all-files`. Add Elixir/Go checks when that runtime code exists.
+- Before commit: `pre-commit run --all-files` (includes `npm run qa`, staged Gitleaks, and actionlint). CI also runs `pre-commit run gitleaks-history --hook-stage manual --all-files` against full reachable history. Add Elixir/Go checks when that runtime code exists.
 - Use the Linear issue branch. Concurrent agents use isolated worktrees; do not delegate without authorization.
 - Commit format: `<type>: <description>`; types: feat, fix, chore, docs, style, refactor, perf, test.
 - Confirm before pushing, force-pushing, or destructive Git operations. Required CI and review precede merge; automatic merging needs a separate explicit policy and authorization.
