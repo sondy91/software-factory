@@ -4,20 +4,20 @@ Status: proposed. No components in these diagrams are implemented by this reposi
 
 ## Ownership
 
-| Component | Owns | Boundary |
-| --- | --- | --- |
-| Controller | Eligibility, run/attempt identity, claims, reconciliation, retry policy, human handoff | Authoritative coordination; one active controller initially |
-| Execution runner | Workspace preparation, process lifetime, heartbeat, cancellation, evidence collection | Runs on the evaluation host initially; remote later |
-| Harness adapter | Native session/protocol translation and preservation of harness events | Codex first; no speculative multi-provider framework |
-| Harness | Coding conversation, model requests, tools, candidate changes | Uses only the environment and tools assigned to its run |
-| Browser and CLI | Display state and request explicit actions | Share controller operations; no direct database writes |
-| GitHub/CI | PR record, required checks, review and merge enforcement | Evidence is reconciled into the run state |
+| Component        | Owns                                                                                   | Boundary                                                    |
+| ---------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Controller       | Eligibility, run/attempt identity, claims, reconciliation, retry policy, human handoff | Authoritative coordination; one active controller initially |
+| Execution runner | Workspace preparation, process lifetime, heartbeat, cancellation, evidence collection  | Runs on the evaluation host initially; remote later         |
+| Harness adapter  | Native session/protocol translation and preservation of harness events                 | Codex first; no speculative multi-provider framework        |
+| Harness          | Coding conversation, model requests, tools, candidate changes                          | Uses only the environment and tools assigned to its run     |
+| Browser and CLI  | Display state and request explicit actions                                             | Share controller operations; no direct database writes      |
+| GitHub/CI        | PR record, required checks, review and merge enforcement                               | Evidence is reconciled into the run state                   |
 
 ## Phase 1: initial deployment
 
-This is the first evaluation layout, not an implemented deployment. The disposable Linux host contains the upstream controller and a Codex child process. The selected VM/container host boundary contains the evaluation; a per-issue workspace only separates files and branches. It does not isolate the agent from the controller as a security boundary.
+This is the first evaluation layout, not an implemented deployment. The current Mac runs the upstream controller and a Codex child process natively. A dedicated scratch workspace separates the selected repository from other projects. It does not create an OS security boundary; record the actual Codex sandbox, approvals, credentials, and filesystem access. No Linux server or VM is required.
 
-Use the pinned upstream dashboard/API and its actual lifecycle first. Tracker/PR mutations follow the configured workflow and actor credentials; permission to plan is not permission to push. Preserve human confirmation until the sandbox workflow is explicitly authorized. Logs are sanitized and copied to the report before disposing of the host.
+Use the pinned upstream dashboard/API and its actual lifecycle first. Tracker/PR mutations follow the configured workflow and actor credentials; permission to plan is not permission to push. Preserve human confirmation until the sandbox workflow is explicitly authorized. Logs are sanitized and retained in the evaluation report before cleaning up the scratch workspace.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
     Linear["Linear: one selected issue"]
     GitHub["GitHub: sandbox repo, draft PR, CI"]
     Models["Model provider"]
-    subgraph Linux["Phase 1: disposable Linux evaluation host"]
+    subgraph Mac["Phase 1: local macOS evaluation host"]
         Controller["Pinned Symphony controller"]
         Workspace["Per-issue workspace"]
         Codex["Codex App Server child process"]
@@ -47,7 +47,7 @@ flowchart LR
 
 This is a future boundary map, not a list of services to build now. The API, LiveView, and controller can be modules within one Elixir application. The runner is an execution role and initially needs no independently deployed daemon. A worker can later be a persistent runner, a per-attempt Kubernetes Job, or a managed execution adapter.
 
-Go is proposed for the optional CLI/TUI. A worker language has not been selected. The controller/worker protocol is ours; the runner/harness protocol remains Codex App Server, OpenCode HTTP, pi RPC, or the chosen harness interface. Normalize only the operations the current slice requires and retain native event details.
+Go is proposed for the optional CLI/TUI. A worker language has not been selected. Linux and Kubernetes remain later execution targets. The controller/worker protocol is ours; the runner/harness protocol remains Codex App Server, OpenCode HTTP, pi RPC, or the chosen harness interface. Normalize only the operations the current slice requires and retain native event details.
 
 Use HTTP/JSON and a one-way event stream for initial client access. The browser uses LiveView directly. Evaluate gRPC when remote assignments, heartbeats, events, and cancellation make a versioned streaming contract useful. Build/test/model execution stays on the execution side or provider endpoint; controller CPU use is measured separately.
 
@@ -137,7 +137,7 @@ stateDiagram-v2
 
 ## Trust and authorization
 
-The first evaluation uses one allowlisted sandbox repository and a selected issue inside a disposable Linux environment. Document actual filesystem access, outbound network behavior, credential scope, and child-process inheritance before running it. Keep credentials host-side where supported and never bake personal authentication into images.
+The first evaluation uses one allowlisted scratch repository and a selected issue on the current Mac. Document actual filesystem access, outbound network behavior, credential scope, and child-process inheritance before running it. Keep credentials host-side where supported and never bake personal authentication into images.
 
 A separate agent workspace and a BEAM process are not security sandboxes. Agent-visible content and tool results can be untrusted. Runtime boundaries and permitted external actions must be explicit. Required CI and human review remain GitHub-enforced gates.
 

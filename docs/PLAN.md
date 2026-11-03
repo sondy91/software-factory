@@ -1,6 +1,6 @@
 # Phased delivery plan
 
-Prepared 2026-11-02. Working name: Software Factory.
+Prepared 2026-11-02; revised 2026-11-03 for local macOS evaluation and workflow guardrails. Working name: Software Factory.
 
 ## Objective
 
@@ -10,14 +10,14 @@ The current implementation scope is Phase 0. Later phases describe gated outcome
 
 ## Phase overview
 
-| Phase | Outcome and exit gate | Learning focus |
-| --- | --- | --- |
-| 0 — Foundation | Repository, diagrams, decisions, and first evaluation issue are verified and presented for review. | Responsibilities, boundaries, and observable acceptance |
-| 1 — One issue to a PR | Pinned Symphony on Linux delivers one draft PR with passing required checks, measured behavior, and a reuse/adapt/build decision. | Agent protocols, workspaces, process supervision |
-| 2 — Reliable service | Selected Elixir approach can recover interrupted work with auditable attempts and no duplicate externally visible action in the tested failure cases. | Durable state, reconciliation, idempotency, timeouts |
-| 3 — Operator controls | Minimal API and optional Go client expose status, logs, and explicit controls consistently with the browser interface. Charm TUI follows demonstrated need. | API contracts, event cursors, client/service boundaries |
-| 4 — Remote execution | One genuinely remote Linux worker completes a run; compare HTTP/event streaming and gRPC against the actual lifecycle requirements. Prove cancellation and recovery. | Leases, heartbeats, network failures, schema evolution |
-| 5 — Review and expansion | Independent review and CI repair loops meet a bounded policy; add another harness or repository only when justified. | Evaluation quality, adapter design, policy enforcement |
+| Phase                    | Outcome and exit gate                                                                                                                                                | Learning focus                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 0 — Foundation           | Repository, diagrams, compact owner/workflow policy, quality hooks/CI, and first evaluation issue are verified and presented for review.                             | Responsibilities, boundaries, and observable acceptance |
+| 1 — One issue to a PR    | Pinned Symphony on macOS delivers one draft PR with passing required checks, measured behavior, and a reuse/adapt/build decision.                                    | Agent protocols, workspaces, process supervision        |
+| 2 — Reliable service     | Selected Elixir approach can recover interrupted work with auditable attempts and no duplicate externally visible action in the tested failure cases.                | Durable state, reconciliation, idempotency, timeouts    |
+| 3 — Operator controls    | Minimal API and optional Go client expose status, logs, and explicit controls consistently with the browser interface. Charm TUI follows demonstrated need.          | API contracts, event cursors, client/service boundaries |
+| 4 — Remote execution     | One genuinely remote Linux worker completes a run; compare HTTP/event streaming and gRPC against the actual lifecycle requirements. Prove cancellation and recovery. | Leases, heartbeats, network failures, schema evolution  |
+| 5 — Review and expansion | Independent review and CI repair loops meet a bounded policy; add another harness or repository only when justified.                                                 | Evaluation quality, adapter design, policy enforcement  |
 
 ## Phase 0 — current planning work
 
@@ -32,25 +32,29 @@ Tracked by [AS-55](https://linear.app/austins-personal-workspace/issue/AS-55/def
 
 Team AS has no configured cycles. AS-55 and AS-56 have Medium priority; cycle assignment remains open. The CLI's configured vault name differs from the global default: the registered `Austin's Obsidian Vault` contains the existing project hub.
 
-Exit: the user can inspect the design and understand what is proposed, what is deferred, and what the first run must prove. Phase 0 does not claim a runnable factory or authorize executing real work.
+Exit: the user can inspect the design and understand what is proposed, what is deferred, and what the first run must prove. Phase 0 includes development-only guardrails and does not claim a runnable factory or authorize executing real work.
 
-Foundation verification: all 16 relative Markdown links resolve; the three embedded Mermaid blocks match their standalone sources; all three sources parse with Mermaid 12.2.0. These are syntax/content checks, not visual layout review or runtime/CI evidence. Git whitespace and repository status are checked before delivery.
+Foundation verification is reproducible with `npm run qa` and `pre-commit run --all-files`. These check formatting, Markdown lint, local links, Mermaid source consistency/syntax, and meaningful negative cases for the documentation checker. Visual diagram layout and application runtime behavior require separate evidence. CI must pass after publication before merge.
 
 ## Phase 1 — first runtime milestone
 
-Tracked by [AS-56](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-linux-with-one-issue-to-pr-run), blocked by review of AS-55.
+Tracked by [AS-56](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-macos-with-one-issue-to-pr-run), blocked by review of AS-55.
 
 ### Entry
 
 - Planning direction reviewed; sandbox repository and a bounded test issue selected.
-- Linux evaluation environment selected: a disposable VM or equivalent isolated execution host. Start with the upstream controller and agent on that host; record actual isolation rather than assuming per-job containers.
+- Local macOS evaluation selected: use a dedicated scratch repository/workspace on the current Mac. Run the upstream controller and agent natively; inventory actual sandbox/approval behavior. No Linux server, VM, or Kubernetes cluster is required.
 - Confirm how the user's push rule applies to this evaluation. A reviewable PR requires a push; request explicit authorization for the particular sandbox workflow before that external write.
+
+### Quality gate before agent execution
+
+Install and run the committed pre-commit checks and require `Repository quality` CI to pass. The guardrails cover repository content today; introduce Elixir formatting, compiler warnings, lint, and focused tests when Elixir code arrives, and `gofmt`, `go vet`, and focused tests when Go code arrives. Do not add empty language projects to claim those checks run already. The future runner must enforce owner/dispatch/transition gates; AGENTS.md is guidance, not executable enforcement.
 
 ### Evaluation checklist
 
 1. Pin an upstream Symphony commit and record its license/notice requirements and dependencies. Keep upstream checkout outside this repo initially. Record the pin and reproducible commands in the evaluation report.
-2. Read the pinned `WORKFLOW.md`, hooks, approval/sandbox settings, tracker states, and PR/merge behavior. Adapt the sandbox workflow to stop at human review and use only its selected repository/issues.
-3. Record Linux architecture, Elixir/OTP/Codex versions, credentials sources, and filesystem/network boundaries without logging secrets. Set explicit concurrency, run deadline, and cost/usage limits supported by the chosen harness; document enforcement gaps.
+2. Read the pinned `WORKFLOW.md`, hooks, approval/sandbox settings, tracker states, and PR/merge behavior. Apply [our compact Linear workflow](WORKFLOW.md), assign all factory issues to Austin, and confirm only opted-in unblocked `Todo` issues dispatch. Adapt the sandbox workflow to stop at human review and use only its selected repository/issues.
+3. Record macOS version/CPU architecture, Elixir/OTP/Codex versions, credentials sources, and filesystem/network boundaries without logging secrets. Set explicit concurrency, run deadline, and cost/usage limits supported by the chosen harness; document enforcement gaps.
 4. Run one controller and one Codex invocation against the selected issue. Capture a stable run/attempt identity, native events, sanitized logs, changes, test output, and PR/CI links.
 5. Observe wall-clock time, controller resource use, and execution-host resource use separately. Distinguish orchestration overhead from model, install, build, and test time.
 6. Interrupt/restart the controller during a controlled attempt. Record surviving subprocesses, workspace state, tracker state, and whether side effects repeat. Reconcile before dispatching again.

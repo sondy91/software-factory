@@ -3,7 +3,7 @@
 ## Workflow
 
 1. Read [the plan](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), and applicable decision records.
-2. Use a Linear issue with observable acceptance criteria and a priority. Assign a cycle when one exists; do not invent cycle IDs or silently change team settings.
+2. Use a Linear issue assigned to Austin Sonderman (`5d1cde63-c19f-4de7-b168-031ea547bee4`) with observable acceptance criteria and a priority. Apply the [workflow gates](docs/WORKFLOW.md). Assign a cycle when one exists; do not invent cycle IDs or silently change team settings.
 3. Create the branch using the issue's `gitBranchName`. Use an isolated Git worktree for each concurrent agent working in this repository.
 4. Implement only the current approved phase. Update README, CONTRIBUTING, AGENTS, and decisions when behavior or scope changes.
 5. Run the checks appropriate to the change and record the evidence. Runtime assertions require actual execution; simulated results must be labeled.
@@ -11,17 +11,34 @@
 7. Get explicit confirmation before pushing, force-pushing, or destructive Git operations. GitHub is the primary remote; any GitLab mirror is configured later.
 8. Open a GitHub PR linked to the issue after publication is authorized. Required CI and review must pass before merge. Leave the issue open until the work has passed the applicable review/merge gate.
 
-## Documentation checks
+## Development setup and quality checks
 
-For documentation changes, verify relative Markdown links and all Mermaid blocks, then run:
+The application is not implemented yet. Node.js 24+ and pre-commit 4.7.0 are development-only tooling for repository quality; no JavaScript application is introduced. Install pre-commit with your package manager, for example `brew install pre-commit` on this Mac, then:
 
 ```sh
-git diff --check
+npm ci --ignore-scripts
+pre-commit install
+npm run qa
+pre-commit run --all-files
 ```
 
-The `.mmd` files in [docs/diagrams](docs/diagrams) must match the corresponding fenced blocks in [ARCHITECTURE.md](docs/ARCHITECTURE.md). GitHub renders the Markdown blocks; standalone sources support other Mermaid renderers.
+`pre-commit install` installs this clone's commit hook; a Git clone alone does not activate hooks. The local hook and the GitHub `Repository quality` job run the same checks:
 
-There is no application test suite or CI pipeline yet. Add useful checks with the first runtime slice rather than placeholders that only assert scaffolding exists.
+| Check                     | Purpose                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Prettier                  | Consistent Markdown, JSON/YAML, and development-script formatting                                    |
+| markdownlint-cli2         | Markdown structure and local heading-link syntax                                                     |
+| Documentation checker     | Relative link targets, Mermaid syntax, and equality of embedded/standalone diagrams                  |
+| Checker regression tests  | Broken links, repository escapes, diagram drift, invalid syntax, and valid fixtures                  |
+| Standard pre-commit hooks | Whitespace/EOF, YAML/JSON syntax, conflict markers, private-key patterns, and oversized staged files |
+
+Use `npm run format` to apply formatting, inspect the diff, and stage the intended files again. Checks fail rather than silently skipping missing dependencies. `npm ci --ignore-scripts` installs from the committed lockfile. Dependencies and actions are pinned; update them deliberately and rerun the checks. Temporary transitive overrides pin `re2js` and the Markdown math parser's `katex` to patched versions; reassess them when updating markdownlint.
+
+The checker uses real Markdown tokens, ignores links inside code examples, and checks local path targets. It does not fetch external URLs or prove cross-file anchor correctness. Mermaid parsing checks syntax, not visual layout. The `.mmd` files in [docs/diagrams](docs/diagrams) must match embedded blocks in the architecture/workflow documents.
+
+Local hooks are bypassable; CI supplies a remote check. Mark `Repository quality` required through GitHub branch rules when available for this private repository, before enabling unattended merges. No branch-protection configuration or runtime enforcement is claimed by adding a workflow file. Human review remains required by project policy.
+
+When Elixir runtime code arrives, add `mix format --check-formatted`, compilation with warnings treated as errors, appropriate lint, and meaningful ExUnit tests. When Go code arrives, add `gofmt`, `go vet`, and meaningful Go tests. Do not scaffold empty language projects solely to make those commands pass.
 
 ## Evidence and boundaries
 

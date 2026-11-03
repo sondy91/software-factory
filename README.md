@@ -8,7 +8,7 @@ A personal software factory that turns explicitly selected Linear issues into re
 
 - Evaluate upstream OpenAI Symphony before deciding whether to adapt it or build a custom Elixir service.
 - Use Elixir/OTP for orchestration and Phoenix/LiveView for browser controls.
-- Begin with Codex, one controller, one disposable Linux environment, and one sandbox repository.
+- Begin with Codex, one controller, a dedicated scratch workspace on the current Mac, and one sandbox repository.
 - Add a Go CLI and Charm terminal interface when operational needs justify them.
 - Introduce remote workers and gRPC through a measured protocol evaluation.
 - Hand off at a draft PR with passing required checks and evidence for human review. Automatic merging is a later, separately authorized policy.
@@ -19,13 +19,14 @@ These are proposed architectural choices, not claims about completed functionali
 
 1. Review the [architecture and run lifecycle](docs/ARCHITECTURE.md).
 2. Read the [phased delivery plan](docs/PLAN.md). Phase 1 is the next runtime milestone.
-3. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
+3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
+4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
 
 ## Tracking
 
 - [Linear project: Software Factory](https://linear.app/austins-personal-workspace/project/software-factory-e5edc669c648)
 - [AS-55: architecture and planning foundation](https://linear.app/austins-personal-workspace/issue/AS-55/define-the-software-factory-architecture-and-phased-delivery-plan)
-- [AS-56: first Linux evaluation](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-linux-with-one-issue-to-pr-run)
+- [AS-56: first macOS evaluation](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-macos-with-one-issue-to-pr-run)
 - [Original design conversation](https://chatgpt.com/share/6ae94710-6a2c-83ea-923b-309cedd4998d)
 
 The repository is private on [GitHub](https://github.com/sondy91/software-factory). Planning work uses the branch named by AS-55, which tracks the planning PR. Team AS currently has no cycles configured; both issues have Medium priority and no cycle.
@@ -40,11 +41,21 @@ Prove one explicitly selected issue can reach a draft PR with passing required C
 docs/
   ARCHITECTURE.md       Initial deployment, future boundaries, and run lifecycle
   PLAN.md               Phase gates and first evaluation checklist
+  WORKFLOW.md           Linear transition gates and context policy
   decisions/            Architectural decision records
   diagrams/             Standalone Mermaid sources
+scripts/                Development-only documentation checks and tests
 ```
 
-There are no build or test commands yet. The planning foundation is verified through Markdown link checks, Mermaid parsing, and Git whitespace checks. Runtime verification commands will be documented when the first runnable slice exists.
+There is no application runtime yet. Development-only quality tooling is available:
+
+```sh
+npm ci --ignore-scripts
+pre-commit install
+npm run qa
+```
+
+Node.js 24+ and pre-commit are development dependencies, not the factory application stack. Formatting, Markdown lint, local links, Mermaid syntax/source consistency, and checker regression tests run locally and through the `Repository quality` CI check. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and limits. Every factory issue is assigned to Austin; the existing project issues have been verified.
 
 ## References
 
