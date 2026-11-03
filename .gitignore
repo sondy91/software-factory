@@ -1,0 +1,27 @@
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated runtime state and agent workspaces
+/.local/
+/workspaces/
+/artifacts/
+/log/
+/logs/
+*.sqlite
+*.sqlite-*
+
+# Build outputs
+/_build/
+/deps/
+/bin/
+/dist/
+node_modules/
+
+# Editor and operating system files
+.DS_Store
+.idea/
+*.swp
