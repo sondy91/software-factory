@@ -1,0 +1,23 @@
+stateDiagram-v2
+    state "In Progress" as InProgress
+    state "In Review" as InReview
+    [*] --> Backlog
+    Backlog --> Todo: Austin marks ready
+    Todo --> InProgress: eligible issue claimed
+    InProgress --> InReview: PR and required checks ready
+    InReview --> Done: approved merge observed
+    InReview --> InProgress: rework requested
+    InProgress --> Backlog: Austin defers after execution stops
+    InReview --> Backlog: Austin defers after execution stops
+    Todo --> Backlog: Austin withdraws readiness
+    Backlog --> Canceled: Austin cancels
+    Todo --> Canceled: Austin cancels
+    InProgress --> Canceled: Austin cancels and execution stops
+    InReview --> Canceled: Austin cancels and execution stops
+    Backlog --> Duplicate: Austin identifies duplicate
+    Todo --> Duplicate: Austin identifies duplicate
+    InProgress --> Duplicate: Austin identifies duplicate and execution stops
+    InReview --> Duplicate: Austin identifies duplicate and execution stops
+    Done --> [*]
+    Canceled --> [*]
+    Duplicate --> [*]

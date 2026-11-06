@@ -1,0 +1,30 @@
+flowchart LR
+    CLI["Optional Go CLI / Charm TUI"]
+    Browser["Browser"]
+    Linear["Linear"]
+    GitHub["GitHub and CI"]
+    Models["Hosted or local model endpoint"]
+    subgraph Service["Proposed Elixir/Phoenix service"]
+        API["HTTP API and event stream"]
+        Web["Phoenix LiveView"]
+        Controller["Eligibility, policy, claims, reconciliation"]
+        Store[("Durable runs, attempts, events")]
+        API --> Controller
+        Web --> Controller
+        Controller <--> Store
+    end
+    subgraph Execution["Later remote Linux execution boundary"]
+        Runner["Runner: assignment, heartbeat, cancellation"]
+        Harness["One selected harness through native adapter"]
+        Tools["Repository, shell, build and test tools"]
+        Runner --> Harness
+        Harness --> Tools
+    end
+    CLI <-->|"HTTP/JSON plus events initially"| API
+    Browser <--> Web
+    Controller -->|"poll and reconcile"| Linear
+    Controller <-->|"worker contract; evaluate gRPC"| Runner
+    Harness -->|"model requests"| Models
+    Runner -->|"authorized workflow actions"| GitHub
+    Runner -->|"authorized tracker actions"| Linear
+    GitHub -->|"CI and review status"| Controller

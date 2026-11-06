@@ -1,0 +1,44 @@
+# Agent instructions
+
+Start a new session with `G'day Govna!`. Apply `/Users/austinsonderman/AGENTS.md` when present. Keep this file compact; it is the always-loaded policy.
+
+## Load context by task
+
+- Read [README.md](README.md) for current status.
+- Planning/runtime work: read only the current phase of [docs/PLAN.md](docs/PLAN.md), then relevant sections of [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Tracker operations: load [docs/WORKFLOW.md](docs/WORKFLOW.md) for transition gates and refresh rules.
+- Repository checks/delivery: use [CONTRIBUTING.md](CONTRIBUTING.md).
+- Architecture changes: consult [ADR 0001](docs/decisions/0001-factory-boundaries.md).
+- Do not load future phases, full backlogs, large threads, or whole tool catalogs without a task-specific need.
+
+## Compact Linear workflow
+
+- Scope: team `AS`, project `Software Factory` (`eb5a33c5-cf4e-4c51-8c61-fe60d117b537`).
+- Owner: Austin Sonderman (`5d1cde63-c19f-4de7-b168-031ea547bee4`). Assign every factory issue to this ID; caller-relative `me` may resolve to a bot. Do not reassign unrelated workspace issues.
+- Normal: `Backlog -> Todo -> In Progress -> In Review -> Done`.
+- Rework: `In Review -> In Progress`. Defer: `Todo | In Progress | In Review -> Backlog` on Austin's instruction, after execution stops/reconciles.
+- Austin may choose `Canceled` or `Duplicate`; stop/reconcile execution first. Never automatically reopen terminal issues. There is no `Analysis` or `Blocked` status.
+- Dispatch only explicitly selected/opted-in, unblocked `Todo` issues in this project assigned to Austin, with acceptance criteria and an exclusive run claim.
+- `In Review` requires a linked PR, evidence, and passing required checks. `Done` requires an observed approved merge. A finished agent turn, commit, or opened PR alone is insufficient.
+- Cache static policy and status IDs per session. Refresh the selected issue's state, owner, blockers, and readiness before dispatch/mutation; verify relevant PR/CI evidence and the mutation result. Refresh mappings on mismatch; never guess a transition.
+
+This is versioned guidance. Runtime owner/transition enforcement is an AS-56 acceptance requirement, not implemented functionality.
+
+## Scope and engineering
+
+Phase 0 covers planning plus repository guardrails. Phase 1 evaluates pinned upstream Symphony natively on the current Mac, using one selected scratch repository, one controller, and Codex. No runtime evaluation has started. Linux/Kubernetes, Go/Charm controls, gRPC, and additional harnesses are later gated work.
+
+- Prefer upstream reuse until evidence justifies custom code. A worker starts as an execution role, not a new microservice.
+- The controller owns eligibility, policy, claims, retries, and authoritative state. Clients request operations; harness adapters translate native protocols.
+- A workspace or BEAM process is not a security sandbox. Document actual macOS sandbox, approvals, credential access, and network behavior before a live run.
+- Keep credentials, agent workspaces, and raw logs out of Git. Never bake personal auth files into images.
+- Reconcile uncertain attempts before retrying external actions. Transport reconnects do not prove recovery or exactly-once execution.
+
+## Checks and delivery
+
+- Setup: `npm ci --ignore-scripts`, then `pre-commit install`. Node is development tooling only.
+- Before commit: `pre-commit run --all-files` (includes `npm run qa`, staged Gitleaks, and actionlint). CI also runs `pre-commit run gitleaks-history --hook-stage manual --all-files` against full reachable history. Add Elixir/Go checks when that runtime code exists.
+- Use the Linear issue branch. Concurrent agents use isolated worktrees; do not delegate without authorization.
+- Commit format: `<type>: <description>`; types: feat, fix, chore, docs, style, refactor, perf, test.
+- Confirm before pushing, force-pushing, or destructive Git operations. Required CI and review precede merge; automatic merging needs a separate explicit policy and authorization.
+- Keep README, CONTRIBUTING, AGENTS, plan gates, and decisions consistent. Verify before claiming completion; distinguish local/CI checks, parse/visual checks, and policy/runtime enforcement.

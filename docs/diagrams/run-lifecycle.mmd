@@ -1,0 +1,29 @@
+stateDiagram-v2
+    [*] --> Eligible
+    Eligible --> Claimed: eligibility and capacity checked
+    Claimed --> Preparing: create attempt and workspace
+    Preparing --> Running: harness started
+    Running --> Validating: candidate change ready
+    Validating --> Running: bounded repair
+    Validating --> AwaitingReview: draft PR and required checks pass
+    AwaitingReview --> Running: explicit rework request
+    AwaitingReview --> Completed: approved merge observed
+    Preparing --> RetryWait: retryable setup failure
+    Running --> Reconciling: worker lost or controller restarted
+    Validating --> Reconciling: outcome uncertain
+    Claimed --> Reconciling: stale claim found
+    Reconciling --> Running: same attempt proven alive
+    Reconciling --> AwaitingReview: handoff already exists
+    Reconciling --> RetryWait: old attempt stopped or fenced
+    RetryWait --> Claimed: backoff and eligibility checked
+    Running --> Blocked: input or approval needed
+    Blocked --> Reconciling: explicit resolution
+    Running --> Canceling: issue ineligible or operator cancels
+    Canceling --> Canceled: execution termination confirmed
+    Canceling --> Reconciling: termination uncertain
+    Preparing --> Failed: terminal failure or budget exhausted
+    Running --> Failed: terminal failure or budget exhausted
+    Validating --> Failed: terminal failure or budget exhausted
+    Completed --> [*]
+    Canceled --> [*]
+    Failed --> [*]

@@ -1,0 +1,21 @@
+flowchart LR
+    Operator["Operator"]
+    Linear["Linear: one selected issue"]
+    GitHub["GitHub: sandbox repo, draft PR, CI"]
+    Models["Model provider"]
+    subgraph Mac["Phase 1: local macOS evaluation host"]
+        Controller["Pinned Symphony controller"]
+        Workspace["Per-issue workspace"]
+        Codex["Codex App Server child process"]
+        Evidence["Sanitized logs and evaluation evidence"]
+        Controller -->|"prepare and invoke"| Codex
+        Codex -->|"edit and run tests"| Workspace
+        Codex -->|"native events"| Controller
+        Controller --> Evidence
+    end
+    Operator -->|"configure and observe"| Controller
+    Controller -->|"poll eligible work"| Linear
+    Codex -->|"authorized workflow actions"| Linear
+    Codex -->|"authorized push and PR handoff"| GitHub
+    Codex -->|"inference requests"| Models
+    GitHub -->|"CI and review evidence"| Operator

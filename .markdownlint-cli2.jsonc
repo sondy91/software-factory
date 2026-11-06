@@ -1,0 +1,18 @@
+{
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD060": false,
+  },
+  "globs": ["**/*.md"],
+  "ignores": [
+    "node_modules/**",
+    ".local/**",
+    "workspaces/**",
+    "artifacts/**",
+    "log/**",
+    "logs/**",
+    "deps/**",
+    "_build/**",
+  ],
+}
