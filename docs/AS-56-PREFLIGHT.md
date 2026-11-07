@@ -51,4 +51,17 @@ The adapter queries just the selected issue and revalidates it on refresh. It re
 
 This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Inspect the local commit and test output. With explicit authorization for the selected scratch remote, push only the evaluation branch and open a draft PR with the Linear issue link, commit, and test evidence. Wait for the required checks on that exact commit and attach the PR to the fixture before moving it to In Review. Verify the new Linear state after the update.
 
+Prepare a reviewable draft PR payload from the worker checkout. Use the issue UUID and URL from the same verified Linear record. Use the scratch base SHA recorded before launch and the worker SHA reported after the run. Supply a short, reviewed evidence summary.
+
+```sh
+node scripts/prepare-factory-handoff.mjs \
+  --workspace /path/to/run/AS-61 \
+  --issue-id '<fixture-issue-uuid>' \
+  --issue-url '<fixture-linear-url>' \
+  --base main --base-commit '<scratch-base-sha>' --commit '<worker-sha>' \
+  --evidence 'git diff --check passed'
+```
+
+The command checks the issue branch, clean worktree, and one non-empty worker commit directly on the recorded base. Review the emitted draft payload before publishing from the host. The JSON includes the two SHAs for comparison and the GitHub request fields under `pullRequest`. Before opening the draft, confirm that the pushed worker branch and intended base still point to those SHAs.
+
 Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.
