@@ -1,25 +1,25 @@
 diff --git a/elixir/lib/symphony_elixir/linear/adapter.ex b/elixir/lib/symphony_elixir/linear/adapter.ex
-index d281154..30b604e 100644
+index d281154..1311a42 100644
 --- a/elixir/lib/symphony_elixir/linear/adapter.ex
 +++ b/elixir/lib/symphony_elixir/linear/adapter.ex
 @@ -5,7 +5,7 @@ defmodule SymphonyElixir.Linear.Adapter do
-
+ 
    @behaviour SymphonyElixir.Tracker
-
+ 
 -  alias SymphonyElixir.Linear.{AgentTool, Client}
 +  alias SymphonyElixir.Linear.{AgentTool, Client, Evaluation}
    alias SymphonyElixir.Tracker.Issue
-
+ 
    @spec validate_config(map()) :: :ok | {:error, term()}
-@@ -24,22 +24,50 @@ defmodule SymphonyElixir.Linear.Adapter do
+@@ -24,22 +24,54 @@ defmodule SymphonyElixir.Linear.Adapter do
          {:error, :invalid_linear_assignee}
-
+ 
        true ->
 -        :ok
 +        Evaluation.validate_config(tracker_settings)
      end
    end
-
+ 
    @spec fetch_issues_by_states([String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
 -  def fetch_issues_by_states(states), do: client_module().fetch_issues_by_states(states)
 +  def fetch_issues_by_states(states) do
@@ -28,12 +28,16 @@ index d281154..30b604e 100644
 +        client_module().fetch_issues_by_states(states)
 +
 +      issue_id ->
-+        with {:ok, issues} <- Evaluation.fetch_selected(issue_id, client_module()) do
-+          {:ok, Enum.filter(issues, &(&1.state in states and &1.dispatchable))}
++        if Evaluation.attempted?(issue_id) do
++          {:ok, []}
++        else
++          with {:ok, issues} <- Evaluation.fetch_selected(issue_id, client_module()) do
++            {:ok, Enum.filter(issues, &(&1.state in states and &1.dispatchable))}
++          end
 +        end
 +    end
 +  end
-
+ 
    @spec fetch_issues_by_ids([String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
 -  def fetch_issues_by_ids(issue_ids), do: client_module().fetch_issues_by_ids(issue_ids)
 +  def fetch_issues_by_ids(issue_ids) do
@@ -45,13 +49,13 @@ index d281154..30b604e 100644
 +        if issue_id in issue_ids, do: Evaluation.fetch_selected(issue_id, client_module()), else: {:ok, []}
 +    end
 +  end
-
+ 
    @spec agent_tool_specs() :: [map()]
 -  def agent_tool_specs, do: AgentTool.tool_specs()
 +  def agent_tool_specs do
 +    if is_nil(Evaluation.selected_issue_id()), do: AgentTool.tool_specs(), else: []
 +  end
-
+ 
    @spec execute_agent_tool(String.t(), term(), keyword()) :: map()
    def execute_agent_tool(tool, arguments, opts) do
 -    AgentTool.execute(tool, arguments, opts)
@@ -65,7 +69,7 @@ index d281154..30b604e 100644
 +      }
 +    end
    end
-
+ 
    @spec secret_environment_names(map()) :: [String.t()]
 diff --git a/elixir/lib/symphony_elixir/linear/client.ex b/elixir/lib/symphony_elixir/linear/client.ex
 index fb32b60..2131052 100644
@@ -95,7 +99,7 @@ index fb32b60..2131052 100644
 @@ -165,6 +167,49 @@ defmodule SymphonyElixir.Linear.Client do
      end
    end
-
+ 
 +  @doc false
 +  def fetch_evaluation_issue(issue_id, project_slug, query \\ &graphql/2) do
 +    variables = %{ids: [issue_id], projectSlug: project_slug, first: 1, relationFirst: 50}
@@ -144,10 +148,10 @@ index fb32b60..2131052 100644
    def normalize_issue_for_test(issue) when is_map(issue) do
 diff --git a/elixir/lib/symphony_elixir/linear/evaluation.ex b/elixir/lib/symphony_elixir/linear/evaluation.ex
 new file mode 100644
-index 0000000..b5eebc5
+index 0000000..0971d14
 --- /dev/null
 +++ b/elixir/lib/symphony_elixir/linear/evaluation.ex
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,65 @@
 +defmodule SymphonyElixir.Linear.Evaluation do
 +  @moduledoc false
 +
@@ -160,6 +164,13 @@ index 0000000..b5eebc5
 +  @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
 +
 +  def selected_issue_id, do: System.get_env("FACTORY_EVAL_ISSUE_ID")
++
++  def attempted?(issue_id) do
++    case System.get_env("FACTORY_EVAL_WORK_ROOT") do
++      root when is_binary(root) and root != "" -> File.exists?(Path.join(root, ".attempt-" <> issue_id))
++      _ -> false
++    end
++  end
 +
 +  def validate_config(settings) do
 +    case selected_issue_id() do
@@ -206,12 +217,68 @@ index 0000000..b5eebc5
 +      Enum.all?(issue.blocked_by, &(&1.state in @terminal_states))
 +  end
 +end
+diff --git a/elixir/lib/symphony_elixir/orchestrator.ex b/elixir/lib/symphony_elixir/orchestrator.ex
+index b52e991..20f20d7 100644
+--- a/elixir/lib/symphony_elixir/orchestrator.ex
++++ b/elixir/lib/symphony_elixir/orchestrator.ex
+@@ -206,28 +206,36 @@ defmodule SymphonyElixir.Orchestrator do
+   end
+ 
+   defp handle_agent_down(:normal, state, issue_id, running_entry, session_id) do
+-    if input_required_blocker?(running_entry) do
+-      block_input_required_agent_down(state, issue_id, running_entry, session_id, :normal)
++    if System.get_env("FACTORY_EVAL_ISSUE_ID") == issue_id do
++      block_issue_from_entry(state, issue_id, running_entry, "Evaluation attempt completed; operator review required")
+     else
+-      Logger.info("Agent task completed for issue_id=#{issue_id} session_id=#{session_id}; scheduling active-state continuation check")
++      if input_required_blocker?(running_entry) do
++        block_input_required_agent_down(state, issue_id, running_entry, session_id, :normal)
++      else
++        Logger.info("Agent task completed for issue_id=#{issue_id} session_id=#{session_id}; scheduling active-state continuation check")
+ 
+-      state
+-      |> complete_issue(issue_id)
+-      |> schedule_issue_retry(issue_id, 1, %{
+-        identifier: running_entry.identifier,
+-        issue_url: running_entry.issue.url,
+-        delay_type: :continuation,
+-        worker_host: Map.get(running_entry, :worker_host),
+-        workspace_path: Map.get(running_entry, :workspace_path)
+-      })
++        state
++        |> complete_issue(issue_id)
++        |> schedule_issue_retry(issue_id, 1, %{
++          identifier: running_entry.identifier,
++          issue_url: running_entry.issue.url,
++          delay_type: :continuation,
++          worker_host: Map.get(running_entry, :worker_host),
++          workspace_path: Map.get(running_entry, :workspace_path)
++        })
++      end
+     end
+   end
+ 
+   defp handle_agent_down(reason, state, issue_id, running_entry, session_id) do
+-    if input_required_blocker?(running_entry) do
+-      block_input_required_agent_down(state, issue_id, running_entry, session_id, reason)
++    if System.get_env("FACTORY_EVAL_ISSUE_ID") == issue_id do
++      block_issue_from_entry(state, issue_id, running_entry, "Evaluation attempt failed; operator review required: #{inspect(reason)}")
+     else
+-      retry_agent_down(state, issue_id, running_entry, session_id, reason)
++      if input_required_blocker?(running_entry) do
++        block_input_required_agent_down(state, issue_id, running_entry, session_id, reason)
++      else
++        retry_agent_down(state, issue_id, running_entry, session_id, reason)
++      end
+     end
+   end
+ 
 diff --git a/elixir/test/symphony_elixir/factory_evaluation_test.exs b/elixir/test/symphony_elixir/factory_evaluation_test.exs
 new file mode 100644
-index 0000000..fee8357
+index 0000000..1c543ae
 --- /dev/null
 +++ b/elixir/test/symphony_elixir/factory_evaluation_test.exs
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,133 @@
 +defmodule SymphonyElixir.FactoryEvaluationTest do
 +  use ExUnit.Case, async: false
 +
@@ -280,6 +347,23 @@ index 0000000..fee8357
 +    assert {:error, :evaluation_unexpected_issue} = Adapter.fetch_issues_by_states(["Todo"])
 +    assert [] = Adapter.agent_tool_specs()
 +    assert %{"success" => false} = Adapter.execute_agent_tool("linear_graphql", %{}, [])
++  end
++
++  test "an existing attempt marker prevents redispatch but permits status refresh" do
++    root = Path.join(System.tmp_dir!(), "factory-marker-#{System.unique_integer([:positive])}")
++    File.mkdir_p!(root)
++    previous = System.get_env("FACTORY_EVAL_WORK_ROOT")
++    System.put_env("FACTORY_EVAL_WORK_ROOT", root)
++
++    on_exit(fn ->
++      if previous, do: System.put_env("FACTORY_EVAL_WORK_ROOT", previous), else: System.delete_env("FACTORY_EVAL_WORK_ROOT")
++      File.rm_rf!(root)
++    end)
++
++    Process.put(:fixture_reply, {:ok, [issue()]})
++    File.mkdir_p!(Path.join(root, ".attempt-#{@issue_id}"))
++    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
++    assert {:ok, [%Issue{id: @issue_id}]} = Adapter.fetch_issues_by_ids([@issue_id])
 +  end
 +
 +  test "rejects bad configuration and avoids any read for an invalid UUID" do

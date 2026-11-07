@@ -45,10 +45,24 @@ bash scripts/run-symphony-eval.sh /path/to/symphony /path/to/scratch /path/to/ru
 
 The final flag is the pinned upstream CLI's experimental-use acknowledgement. The workflow configures workspace writes and disables shell network access. Verify the actual macOS sandbox before using credentials. The launcher checks the exact upstream commit, verifies the adapter patch is present, reruns preflight, and starts a single controller with the dedicated workflow. There is no dashboard listener in this configuration.
 
-The adapter queries just the selected issue and revalidates it on refresh. It rejects a partial response or incomplete blocker data and disables the agent's raw Linear tool. The worker clones from the local scratch checkout, removes its Git remote, and gets one attempt per issue in that work root. The attempt marker is outside the issue checkout. Stop the controller after the attempt and preserve the workspace and logs. Keep the same work root on restart to preserve the attempt marker. After abnormal termination, verify the old process is gone before clearing a stale controller lock. Keep the attempt marker during the restart probe.
+The adapter queries just the selected issue and revalidates it on refresh. It rejects a partial response or incomplete blocker data and disables the agent's raw Linear tool. The worker clones from the local scratch checkout, removes its Git remote, and gets one attempt per issue in that work root. The attempt marker is outside the issue checkout. The evaluation blocks completed or failed attempts for operator review; the marker prevents redispatch after restart. Stop the controller after the attempt and preserve the workspace, session transcript, and logs. Keep the same work root on restart to preserve the attempt marker. After abnormal termination, verify the old process is gone before clearing a stale controller lock. Keep the attempt marker during the restart probe.
 
 ## Hand the result to review
 
-This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Inspect the local commit and test output. With explicit authorization for the selected scratch remote, push only the evaluation branch and open a draft PR with the Linear issue link, commit, and test evidence. Wait for the required checks on that exact commit and attach the PR to the fixture before moving it to In Review. Verify the new Linear state after the update.
+This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Review the worker's changes and test output. The worker leaves its result uncommitted because Codex protects `.git`. Install the locked dependencies in the worker checkout using `npm ci --ignore-scripts`, then record the hash of the exact reviewed diff:
+
+```sh
+git -C /path/to/worker diff --binary --no-ext-diff HEAD -- | shasum -a 256
+```
+
+From this factory checkout, run the host-side handoff with the verified issue UUID, the recorded base SHA, the reviewed hash and a conventional commit message:
+
+```sh
+elixir scripts/commit_factory_result.exs --workspace /path/to/worker \
+  --issue-id '<issue-uuid>' --base-commit '<base-sha>' \
+  --diff-hash '<reviewed-sha256>' --message 'docs: clarify preflight'
+```
+
+The handoff rejects unexpected branches, bases, staged or untracked files, and changed diffs; it runs `npm run qa` and checks the diff again before staging and committing. The commit is operator-created, not a worker commit. QA executes the checked-out repository's scripts on the host: use only the reviewed, trusted scratch repository. If a hook or commit fails, inspect the index before retrying. Preserve worker feedback as a proposal, not permission to change access. With explicit authorization for the selected scratch remote, push only the evaluation branch and open a draft PR with the Linear issue link, commit provenance, and test evidence. Wait for required checks on that exact commit and attach the PR before moving the fixture to In Review. Verify the new Linear state after the update.
 
 Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.
