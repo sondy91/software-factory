@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { preflight } from "./factory-preflight.mjs";
+
+const issueId = "7e444266-4adc-4eac-a0ba-2f8455d6e683";
+const token = "fixture-token";
+
+function issue(overrides) {
+  return {
+    id: issueId,
+    identifier: "AS-999",
+    description: "Acceptance criteria: update the scratch fixture.",
+    state: { name: "Todo" },
+    assignee: { id: "5d1cde63-c19f-4de7-b168-031ea547bee4" },
+    labels: { nodes: [{ name: "factory-eval" }], pageInfo: { hasNextPage: false } },
+    inverseRelations: { nodes: [], pageInfo: { hasNextPage: false } },
+    ...overrides,
+  };
+}
+
+function reply(nodes) {
+  return async () => ({ ok: true, json: async () => ({ data: { issues: { nodes } } }) });
+}
+
+test("queries only the explicitly selected project and issue with a read-only operation", async () => {
+  const result = await preflight(issueId, token, async (url, options) => {
+    assert.equal(url, "https://api.linear.app/graphql");
+    assert.equal(options.redirect, "error");
+    const { query, variables } = JSON.parse(options.body);
+    assert.match(query.trimStart(), /^query /);
+    assert.match(query, /id: \{eq: \$id\}.*slugId: \{eq: \$projectSlug\}/);
+    assert.deepEqual(variables, { id: issueId, projectSlug: "software-factory-e5edc669c648" });
+    return reply([issue()])();
+  });
+  assert.deepEqual(result, { issue: "AS-999", eligible: true, reasons: [] });
+});
+
+test("denies Backlog, wrong owner, missing opt-in, and a missing description", async () => {
+  for (const overrides of [
+    { state: { name: "Backlog" } },
+    { assignee: null },
+    { assignee: { id: issueId } },
+    { labels: { nodes: [], pageInfo: { hasNextPage: false } } },
+    { description: " " },
+  ]) {
+    const result = await preflight(issueId, token, reply([issue(overrides)]));
+    assert.equal(result.eligible, false);
+    assert.equal(result.reasons.length, 1);
+  }
+});
+
+test("denies incomplete relation data and active blockers, and accepts resolved blockers", async () => {
+  const blocker = (name) => ({ type: "blocks", issue: { state: { name } } });
+  for (const [relations, eligible] of [
+    [{ nodes: [], pageInfo: { hasNextPage: true } }, false],
+    [{ nodes: [blocker("In Progress")], pageInfo: { hasNextPage: false } }, false],
+    [{ nodes: [blocker("Done")], pageInfo: { hasNextPage: false } }, true],
+  ]) {
+    assert.equal(
+      (await preflight(issueId, token, reply([issue({ inverseRelations: relations })]))).eligible,
+      eligible,
+    );
+  }
+});
+
+test("rejects wrong or absent issue identities and does not reveal response errors", async () => {
+  await assert.rejects(preflight(issueId, token, reply([])), /not found/);
+  await assert.rejects(preflight(issueId, token, reply([issue({ id: "other" })])), /not found/);
+  const request = async () => ({ ok: true, json: async () => ({ errors: [{ message: token }] }) });
+  await assert.rejects(preflight(issueId, token, request), {
+    message: "Linear did not return a usable issue lookup.",
+  });
+});

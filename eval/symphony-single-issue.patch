@@ -1,0 +1,330 @@
+diff --git a/elixir/lib/symphony_elixir/linear/adapter.ex b/elixir/lib/symphony_elixir/linear/adapter.ex
+index d281154..30b604e 100644
+--- a/elixir/lib/symphony_elixir/linear/adapter.ex
++++ b/elixir/lib/symphony_elixir/linear/adapter.ex
+@@ -5,7 +5,7 @@ defmodule SymphonyElixir.Linear.Adapter do
+
+   @behaviour SymphonyElixir.Tracker
+
+-  alias SymphonyElixir.Linear.{AgentTool, Client}
++  alias SymphonyElixir.Linear.{AgentTool, Client, Evaluation}
+   alias SymphonyElixir.Tracker.Issue
+
+   @spec validate_config(map()) :: :ok | {:error, term()}
+@@ -24,22 +24,50 @@ defmodule SymphonyElixir.Linear.Adapter do
+         {:error, :invalid_linear_assignee}
+
+       true ->
+-        :ok
++        Evaluation.validate_config(tracker_settings)
+     end
+   end
+
+   @spec fetch_issues_by_states([String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
+-  def fetch_issues_by_states(states), do: client_module().fetch_issues_by_states(states)
++  def fetch_issues_by_states(states) do
++    case Evaluation.selected_issue_id() do
++      nil ->
++        client_module().fetch_issues_by_states(states)
++
++      issue_id ->
++        with {:ok, issues} <- Evaluation.fetch_selected(issue_id, client_module()) do
++          {:ok, Enum.filter(issues, &(&1.state in states and &1.dispatchable))}
++        end
++    end
++  end
+
+   @spec fetch_issues_by_ids([String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
+-  def fetch_issues_by_ids(issue_ids), do: client_module().fetch_issues_by_ids(issue_ids)
++  def fetch_issues_by_ids(issue_ids) do
++    case Evaluation.selected_issue_id() do
++      nil ->
++        client_module().fetch_issues_by_ids(issue_ids)
++
++      issue_id when is_binary(issue_id) ->
++        if issue_id in issue_ids, do: Evaluation.fetch_selected(issue_id, client_module()), else: {:ok, []}
++    end
++  end
+
+   @spec agent_tool_specs() :: [map()]
+-  def agent_tool_specs, do: AgentTool.tool_specs()
++  def agent_tool_specs do
++    if is_nil(Evaluation.selected_issue_id()), do: AgentTool.tool_specs(), else: []
++  end
+
+   @spec execute_agent_tool(String.t(), term(), keyword()) :: map()
+   def execute_agent_tool(tool, arguments, opts) do
+-    AgentTool.execute(tool, arguments, opts)
++    if is_nil(Evaluation.selected_issue_id()) do
++      AgentTool.execute(tool, arguments, opts)
++    else
++      %{
++        "success" => false,
++        "output" => "Linear tools are disabled in single-issue evaluation mode.",
++        "contentItems" => []
++      }
++    end
+   end
+
+   @spec secret_environment_names(map()) :: [String.t()]
+diff --git a/elixir/lib/symphony_elixir/linear/client.ex b/elixir/lib/symphony_elixir/linear/client.ex
+index fb32b60..2131052 100644
+--- a/elixir/lib/symphony_elixir/linear/client.ex
++++ b/elixir/lib/symphony_elixir/linear/client.ex
+@@ -72,10 +72,11 @@ defmodule SymphonyElixir.Linear.Client do
+         assignee {
+           id
+         }
+-        labels {
++        labels(first: 50) {
+           nodes {
+             name
+           }
++          pageInfo { hasNextPage }
+         }
+         inverseRelations(first: $relationFirst) {
+           nodes {
+@@ -88,6 +89,7 @@ defmodule SymphonyElixir.Linear.Client do
+               }
+             }
+           }
++          pageInfo { hasNextPage }
+         }
+         createdAt
+         updatedAt
+@@ -165,6 +167,49 @@ defmodule SymphonyElixir.Linear.Client do
+     end
+   end
+
++  @doc false
++  def fetch_evaluation_issue(issue_id, project_slug, query \\ &graphql/2) do
++    variables = %{ids: [issue_id], projectSlug: project_slug, first: 1, relationFirst: 50}
++
++    case query.(@query_by_ids, variables) do
++      {:ok, %{"errors" => _}} ->
++        {:error, :evaluation_linear_graphql_error}
++
++      {:ok, %{"data" => %{"issues" => %{"nodes" => []}}}} ->
++        {:ok, []}
++
++      {:ok, %{"data" => %{"issues" => %{"nodes" => [%{"id" => ^issue_id} = raw_issue]}}}} ->
++        with true <- complete_evaluation_connection?(raw_issue["labels"]),
++             true <- complete_evaluation_connection?(raw_issue["inverseRelations"]),
++             true <- Enum.all?(raw_issue["inverseRelations"]["nodes"], &valid_evaluation_relation?/1),
++             %Issue{} = issue <- normalize_issue(raw_issue, nil) do
++          {:ok, [issue]}
++        else
++          _ -> {:error, :evaluation_incomplete_issue_data}
++        end
++
++      {:ok, _} ->
++        {:error, :evaluation_unexpected_issue}
++
++      {:error, _} ->
++        {:error, :evaluation_linear_request_failed}
++    end
++  end
++
++  defp complete_evaluation_connection?(%{"nodes" => nodes, "pageInfo" => %{"hasNextPage" => false}})
++       when is_list(nodes),
++       do: Enum.all?(nodes, &is_map/1)
++
++  defp complete_evaluation_connection?(_connection), do: false
++
++  defp valid_evaluation_relation?(%{"type" => type} = relation) when is_binary(type) do
++    String.trim(type) != "" and
++      (String.downcase(String.trim(type)) != "blocks" or
++         is_binary(get_in(relation, ["issue", "state", "name"])))
++  end
++
++  defp valid_evaluation_relation?(_relation), do: false
++
+   @doc false
+   @spec normalize_issue_for_test(map()) :: Issue.t() | nil
+   def normalize_issue_for_test(issue) when is_map(issue) do
+diff --git a/elixir/lib/symphony_elixir/linear/evaluation.ex b/elixir/lib/symphony_elixir/linear/evaluation.ex
+new file mode 100644
+index 0000000..b5eebc5
+--- /dev/null
++++ b/elixir/lib/symphony_elixir/linear/evaluation.ex
+@@ -0,0 +1,58 @@
++defmodule SymphonyElixir.Linear.Evaluation do
++  @moduledoc false
++
++  alias SymphonyElixir.Tracker.Issue
++
++  @project "software-factory-e5edc669c648"
++  @owner "5d1cde63-c19f-4de7-b168-031ea547bee4"
++  @label "factory-eval"
++  @terminal_states ["Done", "Canceled", "Duplicate"]
++  @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
++
++  def selected_issue_id, do: System.get_env("FACTORY_EVAL_ISSUE_ID")
++
++  def validate_config(settings) do
++    case selected_issue_id() do
++      nil ->
++        :ok
++
++      issue_id ->
++        cond do
++          not Regex.match?(@uuid, issue_id) ->
++            {:error, :invalid_factory_eval_issue_id}
++
++          settings.project_slug != @project or settings.assignee != @owner ->
++            {:error, :invalid_factory_eval_linear_scope}
++
++          true ->
++            :ok
++        end
++    end
++  end
++
++  def fetch_selected(issue_id, client) do
++    if Regex.match?(@uuid, issue_id) do
++      case client.fetch_evaluation_issue(issue_id, @project) do
++        {:ok, [%Issue{id: ^issue_id} = issue]} ->
++          {:ok, [%{issue | dispatchable: eligible?(issue)}]}
++
++        {:ok, []} ->
++          {:ok, []}
++
++        {:ok, _} ->
++          {:error, :evaluation_unexpected_issue}
++
++        {:error, _} = error ->
++          error
++      end
++    else
++      {:error, :invalid_factory_eval_issue_id}
++    end
++  end
++
++  defp eligible?(%Issue{} = issue) do
++    issue.state == "Todo" and issue.assignee_id == @owner and @label in issue.labels and
++      is_binary(issue.description) and String.trim(issue.description) != "" and
++      Enum.all?(issue.blocked_by, &(&1.state in @terminal_states))
++  end
++end
+diff --git a/elixir/test/symphony_elixir/factory_evaluation_test.exs b/elixir/test/symphony_elixir/factory_evaluation_test.exs
+new file mode 100644
+index 0000000..fee8357
+--- /dev/null
++++ b/elixir/test/symphony_elixir/factory_evaluation_test.exs
+@@ -0,0 +1,116 @@
++defmodule SymphonyElixir.FactoryEvaluationTest do
++  use ExUnit.Case, async: false
++
++  alias SymphonyElixir.Linear.{Adapter, Client}
++  alias SymphonyElixir.Tracker.Issue
++
++  @issue_id "7e444266-4adc-4eac-a0ba-2f8455d6e683"
++  @owner "5d1cde63-c19f-4de7-b168-031ea547bee4"
++  @project "software-factory-e5edc669c648"
++
++  defmodule FixtureClient do
++    def fetch_evaluation_issue(id, project) do
++      send(self(), {:lookup, id, project})
++      Process.get(:fixture_reply)
++    end
++  end
++
++  setup do
++    old_id = System.get_env("FACTORY_EVAL_ISSUE_ID")
++    old_client = Application.get_env(:symphony_elixir, :linear_client_module)
++    System.put_env("FACTORY_EVAL_ISSUE_ID", @issue_id)
++    Application.put_env(:symphony_elixir, :linear_client_module, FixtureClient)
++
++    on_exit(fn ->
++      if old_id, do: System.put_env("FACTORY_EVAL_ISSUE_ID", old_id), else: System.delete_env("FACTORY_EVAL_ISSUE_ID")
++
++      if old_client do
++        Application.put_env(:symphony_elixir, :linear_client_module, old_client)
++      else
++        Application.delete_env(:symphony_elixir, :linear_client_module)
++      end
++    end)
++
++    :ok
++  end
++
++  test "polls only the selected issue, including on dispatch refresh" do
++    issue = issue()
++    id = @issue_id
++    project = @project
++    Process.put(:fixture_reply, {:ok, [issue]})
++    assert {:ok, [%Issue{id: ^id, dispatchable: true}]} = Adapter.fetch_issues_by_states(["Todo"])
++    assert_received {:lookup, ^id, ^project}
++    assert {:ok, []} = Adapter.fetch_issues_by_ids(["other"])
++    refute_received {:lookup, _, _}
++    assert {:ok, [%Issue{id: ^id, dispatchable: true}]} = Adapter.fetch_issues_by_ids(["other", id])
++    assert_received {:lookup, ^id, ^project}
++  end
++
++  test "denies a changed owner, label, state or blocker on refresh" do
++    for changes <- [
++          %{assignee_id: "other"},
++          %{labels: []},
++          %{state: "Backlog"},
++          %{description: " "},
++          %{blocked_by: [%{state: "In Progress"}]}
++        ] do
++      Process.put(:fixture_reply, {:ok, [struct!(issue(), changes)]})
++      assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
++      assert {:ok, [%Issue{dispatchable: false}]} = Adapter.fetch_issues_by_ids([@issue_id])
++    end
++  end
++
++  test "rejects mismatched responses and disables agent-side Linear tools" do
++    Process.put(:fixture_reply, {:ok, [%{issue() | id: "other"}]})
++    assert {:error, :evaluation_unexpected_issue} = Adapter.fetch_issues_by_states(["Todo"])
++    assert [] = Adapter.agent_tool_specs()
++    assert %{"success" => false} = Adapter.execute_agent_tool("linear_graphql", %{}, [])
++  end
++
++  test "rejects bad configuration and avoids any read for an invalid UUID" do
++    settings = %{endpoint: "https://api.linear.app/graphql", api_key: "fixture", assignee: @owner, project_slug: @project}
++    assert :ok = Adapter.validate_config(settings)
++    assert {:error, :invalid_factory_eval_linear_scope} = Adapter.validate_config(%{settings | project_slug: "other"})
++    System.put_env("FACTORY_EVAL_ISSUE_ID", "")
++    assert {:error, :invalid_factory_eval_issue_id} = Adapter.validate_config(settings)
++    assert {:error, :invalid_factory_eval_issue_id} = Adapter.fetch_issues_by_states(["Todo"])
++    refute_received {:lookup, _, _}
++  end
++
++  test "fails closed on incomplete relationship pages and GraphQL partial errors" do
++    raw = %{
++      "id" => @issue_id,
++      "identifier" => "AS-999",
++      "title" => "Fixture",
++      "state" => %{"name" => "Todo"},
++      "labels" => connection([%{"name" => "factory-eval"}]),
++      "inverseRelations" => connection([])
++    }
++
++    assert {:ok, [%Issue{id: @issue_id}]} = Client.fetch_evaluation_issue(@issue_id, @project, reply(raw))
++
++    assert {:error, :evaluation_incomplete_issue_data} =
++             Client.fetch_evaluation_issue(@issue_id, @project, reply(put_in(raw, ["inverseRelations", "pageInfo", "hasNextPage"], true)))
++
++    assert {:error, :evaluation_incomplete_issue_data} =
++             Client.fetch_evaluation_issue(@issue_id, @project, reply(Map.put(raw, "inverseRelations", connection([%{"type" => "blocks"}]))))
++
++    assert {:error, :evaluation_linear_graphql_error} =
++             Client.fetch_evaluation_issue(@issue_id, @project, fn _, _ -> {:ok, %{"errors" => [], "data" => %{}}} end)
++  end
++
++  defp reply(raw) do
++    fn query, variables ->
++      assert query =~ "project: {slugId: {eq: $projectSlug}}"
++      assert variables == %{ids: [@issue_id], projectSlug: @project, first: 1, relationFirst: 50}
++      {:ok, %{"data" => %{"issues" => %{"nodes" => [raw]}}}}
++    end
++  end
++
++  defp connection(nodes), do: %{"nodes" => nodes, "pageInfo" => %{"hasNextPage" => false}}
++
++  defp issue do
++    %Issue{id: @issue_id, state: "Todo", assignee_id: @owner, labels: ["factory-eval"], description: "Fixture task"}
++  end
++end

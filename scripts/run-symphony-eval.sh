@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+
+ack=--i-understand-that-this-will-be-running-without-the-usual-guardrails
+if [[ $# -ne 5 || "${5:-}" != "$ack" ]]; then
+  echo "Usage: bash scripts/run-symphony-eval.sh <upstream-checkout> <scratch-checkout> <work-root> <linear-issue-uuid> $ack" >&2
+  exit 2
+fi
+
+factory_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+upstream="$(cd -- "$1" && pwd -P)"
+scratch="$(cd -- "$2" && pwd -P)"
+work_root="$(cd -- "$3" && pwd -P)"
+pin=be10a1b79df723d6d7612b5651c8522704dafb2e
+
+if [[ "$work_root" == / || "$work_root" == "$factory_root" || "$work_root" == "$upstream" || "$work_root" == "$scratch" ||
+      "$factory_root/" == "$work_root/"* || "$upstream/" == "$work_root/"* || "$scratch/" == "$work_root/"* ||
+      "$work_root/" == "$factory_root/"* || "$work_root/" == "$upstream/"* || "$work_root/" == "$scratch/"* ]]; then
+  echo "Use a dedicated work directory outside all three checkouts." >&2
+  exit 2
+fi
+
+if [[ "$(git -C "$upstream" rev-parse HEAD)" != "$pin" ]]; then
+  echo "Check out the pinned Symphony revision before building." >&2
+  exit 2
+fi
+
+git -C "$upstream" apply --reverse --check "$factory_root/eval/symphony-single-issue.patch"
+git -C "$scratch" rev-parse --verify HEAD >/dev/null
+if [[ "$scratch" == "$factory_root" || "$scratch" == "$upstream" ]]; then
+  echo "Select a dedicated scratch checkout." >&2
+  exit 2
+fi
+
+: "${CODEX_HOME:?Set CODEX_HOME to a dedicated evaluation profile and authenticate it first.}"
+if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" ]]; then
+  echo "Use an existing absolute CODEX_HOME directory." >&2
+  exit 2
+fi
+
+export FACTORY_EVAL_ISSUE_ID="$4"
+export FACTORY_EVAL_SOURCE="$scratch"
+export FACTORY_EVAL_WORK_ROOT="$work_root"
+node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
+
+lock="$work_root/.controller-lock"
+if ! mkdir "$lock"; then
+  echo "This work root has a controller lock. Reconcile the prior controller before clearing it." >&2
+  exit 2
+fi
+trap 'rmdir -- "$lock"' EXIT
+
+cd -- "$upstream/elixir"
+mise exec -- mix build
+mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md"

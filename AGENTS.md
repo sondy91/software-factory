@@ -40,5 +40,5 @@ Phase 0 covers planning plus repository guardrails. Phase 1 evaluates pinned ups
 - Before commit: `pre-commit run --all-files` (includes `npm run qa`, staged Gitleaks, and actionlint). CI also runs `pre-commit run gitleaks-history --hook-stage manual --all-files` against full reachable history. Add Elixir/Go checks when that runtime code exists.
 - Use the Linear issue branch. Concurrent agents use isolated worktrees; do not delegate without authorization.
 - Commit format: `<type>: <description>`; types: feat, fix, chore, docs, style, refactor, perf, test.
-- Confirm before pushing, force-pushing, or destructive Git operations. Required CI and review precede merge; automatic merging needs a separate explicit policy and authorization.
+- Confirm before force-pushing or other destructive Git operations. Required CI and review precede merge; automatic merging needs a separate explicit policy and authorization.
 - Keep README, CONTRIBUTING, AGENTS, plan gates, and decisions consistent. Verify before claiming completion; distinguish local/CI checks, parse/visual checks, and policy/runtime enforcement.
