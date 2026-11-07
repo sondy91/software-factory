@@ -1,0 +1,54 @@
+# AS-56 evaluation preflight
+
+This first slice checks a single selected issue against the factory's current Linear policy. It makes one GraphQL query and does not start Symphony, create a workspace, change Linear state, or publish to GitHub. Run the fixture tests with Node.js 24.
+
+```sh
+node --test scripts/factory-preflight.test.mjs
+```
+
+## macOS evaluation setup
+
+1. Review the planning PR tracked by AS-55 before authorizing live evaluation.
+2. Select a disposable scratch repository and a separate fixture issue in the Software Factory project. Austin sets the fixture to Todo, assigns it to himself, adds bounded acceptance criteria, and applies the `factory-eval` label.
+3. With a read-only Linear personal API key scoped to team AS provided to the current shell as `LINEAR_API_KEY`, run the preflight against the fixture's Linear UUID. Exit 0 means eligible at the time of the read. Exit 1 means ineligible. Exit 2 means the check could not be completed. Review the fixture's acceptance criteria separately.
+
+```sh
+node scripts/factory-preflight.mjs '<fixture-issue-uuid>'
+```
+
+## Pinned upstream candidate
+
+Evaluate [OpenAI Symphony at commit be10a1b](https://github.com/openai/symphony/tree/be10a1b79df723d6d7612b5651c8522704dafb2e). Its source declares Apache-2.0 and includes a NOTICE. Keep the upstream checkout separate and retain applicable notices if upstream source is incorporated. The pinned mise configuration specifies Erlang 28 and Elixir 1.19.5-otp-28. Record the actual macOS, CPU, Erlang, Elixir, and Codex versions on the evaluation host.
+
+## Before dispatch
+
+A successful preflight is a snapshot. The controller still needs to enforce the exact selected issue ID and refresh eligibility before dispatch and state changes. Verify that a second labeled Todo issue cannot dispatch. The upstream Linear adapter advertises a raw GraphQL tool backed by the tracker credential. Disable that tool for the evaluation or replace it with operations that enforce the selected issue and allowed transitions. Keep push and draft PR creation behind the scratch-repo authorization and verify CI before moving the fixture to In Review. Capture a controlled restart and the reuse/adapt/build decision under AS-56.
+
+## Run the patched evaluation
+
+Apply the [single-issue adapter patch](../eval/symphony-single-issue.patch) to a separate upstream checkout at the pinned commit. From that checkout, use mise to install the pinned toolchain and run the focused test.
+
+```sh
+git apply /path/to/software-factory/eval/symphony-single-issue.patch
+cd elixir
+mise install
+mise exec -- mix setup
+mise exec -- mix test test/symphony_elixir/factory_evaluation_test.exs
+```
+
+On the Mac, provision an isolated Codex profile in an absolute `CODEX_HOME` directory, authenticate it, and keep it free of external tools and publishing credentials. Use a dedicated local scratch Git checkout with the intended base checked out, and an empty work directory outside all checkouts. Run the launcher from the Software Factory checkout with the read-only Linear key in the environment.
+
+```sh
+bash scripts/run-symphony-eval.sh /path/to/symphony /path/to/scratch /path/to/run \
+  '<fixture-issue-uuid>' --i-understand-that-this-will-be-running-without-the-usual-guardrails
+```
+
+The final flag is the pinned upstream CLI's experimental-use acknowledgement. The workflow configures workspace writes and disables shell network access. Verify the actual macOS sandbox before using credentials. The launcher checks the exact upstream commit, verifies the adapter patch is present, reruns preflight, and starts a single controller with the dedicated workflow. There is no dashboard listener in this configuration.
+
+The adapter queries just the selected issue and revalidates it on refresh. It rejects a partial response or incomplete blocker data and disables the agent's raw Linear tool. The worker clones from the local scratch checkout, removes its Git remote, and gets one attempt per issue in that work root. The attempt marker is outside the issue checkout. Stop the controller after the attempt and preserve the workspace and logs. Keep the same work root on restart to preserve the attempt marker. After abnormal termination, verify the old process is gone before clearing a stale controller lock. Keep the attempt marker during the restart probe.
+
+## Hand the result to review
+
+This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Inspect the local commit and test output. With explicit authorization for the selected scratch remote, push only the evaluation branch and open a draft PR with the Linear issue link, commit, and test evidence. Wait for the required checks on that exact commit and attach the PR to the fixture before moving it to In Review. Verify the new Linear state after the update.
+
+Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.
