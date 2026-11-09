@@ -69,7 +69,7 @@ The handoff rejects unexpected branches, bases, staged or untracked files, and c
 
 ## Preview and publish the draft PR
 
-Use an authenticated GitHub CLI and Git SSH access on the host. Select a trusted GitHub repository and verify that the issue UUID and Linear URL come from the same refreshed issue record. Preview the exact publication plan with the committed worker workspace, target base, full commit SHAs, and reviewed evidence:
+Before publication, the host operator verifies `gh auth status` and Git SSH access without printing credentials or asking the worker to access them. Select a trusted GitHub repository and verify that the issue UUID and Linear URL come from the same refreshed issue record. Preview the exact publication plan with the committed worker workspace, target base, full commit SHAs, and reviewed evidence:
 
 ```sh
 elixir scripts/publish_factory_result.exs --workspace /path/to/worker \
