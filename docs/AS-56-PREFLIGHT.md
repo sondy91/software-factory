@@ -38,7 +38,14 @@ mise exec -- mix setup
 mise exec -- mix test test/symphony_elixir/factory_evaluation_test.exs
 ```
 
-On the Mac, provision an isolated Codex profile in an absolute `CODEX_HOME` directory, authenticate it, and keep it free of external tools and publishing credentials. Use a dedicated local scratch Git checkout with the intended base checked out, and an empty work directory outside all checkouts. Run the launcher from the Software Factory checkout with the read-only Linear key in the environment.
+On the Mac, provision an isolated Codex profile in an absolute `CODEX_HOME` directory, authenticate it, and keep it free of external tools and publishing credentials. Prepare a fresh scratch checkout from the selected GitHub repository and base; the path must not already exist. The command fetches the remote base, records its exact SHA and selected issue, and leaves the source detached. It does not modify an existing checkout:
+
+```sh
+elixir scripts/prepare_factory_run.exs --repo 'owner/repository' --base main \
+  --issue-id '<fixture-issue-uuid>' --scratch /absolute/path/to/new-scratch
+```
+
+Use an empty work directory outside all checkouts. Run the launcher from the Software Factory checkout with the read-only Linear key in the environment. It verifies the scratch repository identity, selected issue, clean detached checkout and recorded SHA, and checks the remote base again before dispatch. A failed clone may leave a partial directory for inspection; never overwrite it automatically. The evaluation hook creates the issue branch in a separate worker clone and removes its remote.
 
 ```sh
 bash scripts/run-symphony-eval.sh /path/to/symphony /path/to/scratch /path/to/run \

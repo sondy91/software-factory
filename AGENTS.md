@@ -38,7 +38,7 @@ Phase 1 evaluates pinned upstream Symphony natively on the current Mac, using on
 
 - Setup: `npm ci --ignore-scripts`, then `pre-commit install`. Node is development tooling only.
 - Before commit: `pre-commit run --all-files` (includes `npm run qa`, staged Gitleaks, and actionlint). CI also runs `pre-commit run gitleaks-history --hook-stage manual --all-files` against full reachable history. Add Elixir/Go checks when that runtime code exists.
-- Use the Linear issue branch. Concurrent agents use isolated worktrees; do not delegate without authorization.
+- Start from a freshly fetched approved remote base and use the Linear issue branch. Concurrent agents use isolated worktrees; do not delegate without authorization. The evaluation preparation command records the remote base and creates a separate scratch checkout before the worker branch.
 - Commit format: `<type>: <description>`; types: feat, fix, chore, docs, style, refactor, perf, test.
 - Confirm before force-pushing or other destructive Git operations. Required CI and review precede merge; automatic merging needs a separate explicit policy and authorization.
 - Keep README, CONTRIBUTING, AGENTS, plan gates, and decisions consistent. Verify before claiming completion; distinguish local/CI checks, parse/visual checks, and policy/runtime enforcement.

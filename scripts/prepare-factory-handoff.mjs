@@ -37,7 +37,12 @@ export function prepareHandoff({
       ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", workspace, ...args],
       {
         encoding: "utf8",
-        env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1" },
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+          ),
+          GIT_NO_REPLACE_OBJECTS: "1",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     ).trim();

@@ -26,11 +26,13 @@ if [[ "$(git -C "$upstream" rev-parse HEAD)" != "$pin" ]]; then
 fi
 
 git -C "$upstream" apply --reverse --check "$factory_root/eval/symphony-single-issue.patch"
-git -C "$scratch" rev-parse --verify HEAD >/dev/null
 if [[ "$scratch" == "$factory_root" || "$scratch" == "$upstream" ]]; then
   echo "Select a dedicated scratch checkout." >&2
   exit 2
 fi
+
+# Verify the prepared checkout against the selected issue and current remote base.
+(cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
 
 : "${CODEX_HOME:?Set CODEX_HOME to a dedicated evaluation profile and authenticate it first.}"
 if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" ]]; then

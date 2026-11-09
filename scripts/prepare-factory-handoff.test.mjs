@@ -13,7 +13,13 @@ function fixture(t) {
   const workspace = mkdtempSync(join(tmpdir(), "factory-handoff-"));
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const git = (...args) =>
-    execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+    execFileSync("git", ["-C", workspace, ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+      ),
+    }).trim();
   git("init", "-b", "main");
   git("config", "user.name", "Factory fixture");
   git("config", "user.email", "fixture@example.invalid");
@@ -73,4 +79,19 @@ test("rejects a mismatched base, missing evidence, and empty commits", (t) => {
     () => prepareHandoff({ ...input, baseCommit: input.commit, commit: git("rev-parse", "HEAD") }),
     /no file changes/,
   );
+});
+
+test("ignores inherited Git repository and index overrides", (t) => {
+  const oldDir = process.env.GIT_DIR;
+  const oldIndex = process.env.GIT_INDEX_FILE;
+  process.env.GIT_DIR = "/nonexistent/factory-hook-git-dir";
+  process.env.GIT_INDEX_FILE = "/nonexistent/factory-hook-index";
+  t.after(() => {
+    if (oldDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = oldDir;
+    if (oldIndex === undefined) delete process.env.GIT_INDEX_FILE;
+    else process.env.GIT_INDEX_FILE = oldIndex;
+  });
+  const { input } = fixture(t);
+  assert.equal(prepareHandoff(input).commit, input.commit);
 });
