@@ -65,6 +65,21 @@ elixir scripts/commit_factory_result.exs --workspace /path/to/worker \
   --diff-hash '<reviewed-sha256>' --message 'docs: clarify preflight'
 ```
 
-The handoff rejects unexpected branches, bases, staged or untracked files, and changed diffs; it runs `npm run qa` and checks the diff again before staging and committing. The commit is operator-created, not a worker commit. QA executes the checked-out repository's scripts on the host: use only the reviewed, trusted scratch repository. If a hook or commit fails, inspect the index before retrying. Preserve worker feedback as a proposal, not permission to change access. With explicit authorization for the selected scratch remote, push only the evaluation branch and open a draft PR with the Linear issue link, commit provenance, and test evidence. Wait for required checks on that exact commit and attach the PR before moving the fixture to In Review. Verify the new Linear state after the update.
+The handoff rejects unexpected branches, bases, staged or untracked files, and changed diffs; it runs `npm run qa` and checks the diff again before staging and committing. The commit is operator-created, not a worker commit. QA executes the checked-out repository's scripts on the host: use only the reviewed, trusted scratch repository. If a hook or commit fails, inspect the index before retrying. Preserve worker feedback as a proposal, not permission to change access.
+
+## Preview and publish the draft PR
+
+Use an authenticated GitHub CLI and Git SSH access on the host. Select a trusted GitHub repository and verify that the issue UUID and Linear URL come from the same refreshed issue record. Preview the exact publication plan with the committed worker workspace, target base, full commit SHAs, and reviewed evidence:
+
+```sh
+elixir scripts/publish_factory_result.exs --workspace /path/to/worker \
+  --issue-id '<issue-uuid>' --issue-url '<linear-issue-url>' \
+  --repo 'owner/repository' --base main --base-sha '<base-sha>' \
+  --commit '<operator-commit-sha>' --evidence 'QA passed; see run logs'
+```
+
+The preview prints a plan and its approval hash. After Austin explicitly authorizes that specific push, repeat the exact command with `--approve '<approval-sha256>'`. The program verifies the clean branch and commit, checks the remote base and branch, pushes the selected commit without force, verifies remote state, and creates a draft PR. It reuses an existing matching draft after an interrupted attempt; mismatches stop for manual reconciliation. The operator must verify the issue-to-UUID mapping, commit provenance, and test evidence; the publisher does not independently establish those facts. The approval hash binds the reviewed inputs but is not an authorization system. The preview itself makes no external writes.
+
+The remote checks and push are separate operations, so a concurrent remote writer may race them; use a dedicated branch and reconcile any unexpected remote result. A failure after push or PR creation can leave an external side effect: inspect the remote before retrying. No CI result or Linear transition is inferred. Wait for required checks on that exact commit and attach the PR before moving the fixture to In Review. Verify the new Linear state after the update. This publisher never merges.
 
 Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.

@@ -23,6 +23,15 @@ pre-commit run --all-files
 pre-commit run gitleaks-history --hook-stage manual --all-files
 ```
 
+The evaluation handoff and publisher also have standalone Elixir tests. With Elixir 1.19 / OTP 28 available, run:
+
+```sh
+elixir scripts/commit_factory_result_test.exs
+elixir scripts/publish_factory_result_test.exs
+```
+
+These ExUnit tests are not yet part of `npm run qa` or the GitHub quality job; report them separately until Elixir is provisioned in CI. The publishing tests use a fake command runner and a local Git remote with a fake GitHub CLI; they do not perform live GitHub writes.
+
 `pre-commit install` installs this clone's commit hook; a Git clone alone does not activate hooks. The local hook and the GitHub `Repository quality` job share the applicable checks below. CI runs the manual stage, adding the history scan and excluding the local-only branch guard:
 
 | Check                     | Purpose                                                                                                                                                                                    |

@@ -2,7 +2,7 @@
 
 A personal software factory that turns explicitly selected Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
 
-**Status:** planning foundation only. No application, agent runner, or deployment is implemented. The project name is provisional.
+**Status:** a pinned, patched Symphony evaluation has run one selected issue on macOS. The operator reviewed, committed, and published its result. The local Elixir publishing tool provides a preview and a separately authorized draft-PR handoff; its end-to-end publication still needs a live trial. No deployed factory service or Phoenix UI exists yet. The project name is provisional.
 
 ## Direction
 
@@ -18,7 +18,7 @@ These are proposed architectural choices, not claims about completed functionali
 ## Start here
 
 1. Review the [architecture and run lifecycle](docs/ARCHITECTURE.md).
-2. Read the [phased delivery plan](docs/PLAN.md). Phase 1 is the next runtime milestone.
+2. Read the [phased delivery plan](docs/PLAN.md) and [evaluation instructions](docs/AS-56-PREFLIGHT.md).
 3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
 4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
 
@@ -44,7 +44,7 @@ docs/
   WORKFLOW.md           Linear transition gates and context policy
   decisions/            Architectural decision records
   diagrams/             Standalone Mermaid sources
-scripts/                Development-only documentation checks and tests
+scripts/                Evaluation handoff and development checks
 ```
 
 There is no application runtime yet. Development-only quality tooling is available:
