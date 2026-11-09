@@ -28,6 +28,7 @@ The evaluation handoff and publisher also have standalone Elixir tests. With Eli
 ```sh
 elixir scripts/commit_factory_result_test.exs
 elixir scripts/publish_factory_result_test.exs
+elixir scripts/prepare_factory_run_test.exs
 ```
 
 These ExUnit tests are not yet part of `npm run qa` or the GitHub quality job; report them separately until Elixir is provisioned in CI. The publishing tests use a fake command runner and a local Git remote with a fake GitHub CLI; they do not perform live GitHub writes.
