@@ -1,3 +1,5 @@
 * text=auto
 *.md text eol=lf
 *.mmd text eol=lf
+# Unified diffs require a single space on empty context lines.
+*.patch -whitespace

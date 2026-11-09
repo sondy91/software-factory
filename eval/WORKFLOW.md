@@ -44,4 +44,10 @@ Implement the selected scratch task in this workspace.
 - Title: {{ issue.title }}
 - Description: {{ issue.description }}
 
-Run the relevant local tests, commit the result to the current scratch branch, and report the commit and test evidence. Leave all Linear state and GitHub operations to the host operator.
+Run the relevant local tests and report the results. Leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit. Leave all Linear state and GitHub operations to the host operator. If the issue asks you to commit, explain that the evaluation uses this operator handoff instead.
+
+If a check fails, access is denied, or you notice an inefficiency, include a short
+improvement report in your final response: what happened, its impact, relevant
+evidence, and a proposed remedy (or what remains uncertain). Distinguish a failed
+quality check from an access request. A proposal does not authorize a permission
+or policy change; leave that decision to the operator. Do not include secrets.
