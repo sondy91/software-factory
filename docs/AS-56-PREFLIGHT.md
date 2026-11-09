@@ -22,7 +22,9 @@ Evaluate [OpenAI Symphony at commit be10a1b](https://github.com/openai/symphony/
 
 ## Before dispatch
 
-A successful preflight is a snapshot. The controller still needs to enforce the exact selected issue ID and refresh eligibility before dispatch and state changes. Verify that a second labeled Todo issue cannot dispatch. The upstream Linear adapter advertises a raw GraphQL tool backed by the tracker credential. Disable that tool for the evaluation or replace it with operations that enforce the selected issue and allowed transitions. Keep push and draft PR creation behind the scratch-repo authorization and verify CI before moving the fixture to In Review. Capture a controlled restart and the reuse/adapt/build decision under AS-56.
+A successful preflight is a point-in-time eligibility check, not an authorization for a later dispatch. The patched Symphony adapter independently refreshes the selected issue and revalidates eligibility before dispatch. Verify that the configured UUID is the intended fixture's Linear UUID and that a second labeled Todo issue cannot dispatch. The patch disables the agent's raw Linear GraphQL tool.
+
+Observe the run and capture a controlled restart with the same work root and attempt marker retained; verify that the restart does not repeat the attempt. Leave publishing and all Linear writes to the operator: pushing and draft PR creation require explicit authorization for the selected scratch remote, and moving the fixture to In Review requires a linked PR, evidence, and passing required CI on the exact commit. The operator must refresh the fixture before state changes and verify the resulting state. Record the run and restart evidence and the reuse/adapt/build decision under AS-56.
 
 ## Run the patched evaluation
 
