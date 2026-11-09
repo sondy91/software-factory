@@ -95,7 +95,7 @@ defmodule FactoryPublishTest do
 
     runner = fn
       "gh", ["pr", "list" | _], _ ->
-        "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{c.opts.commit}\tanother-owner\tsoftware-factory\n"
+        "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{c.opts.commit}\tanother-owner\tsoftware-factory\tFactory handoff for AS-61\n"
 
       command, args, options ->
         c.runner.(command, args, options)
@@ -125,7 +125,7 @@ defmodule FactoryPublishTest do
     case "$1 $2" in
       'pr list')
         if test -f "$FACTORY_STUB_DIR/body"; then
-          printf 'https://github.com/sondy91/software-factory/pull/42\\ttrue\\tmain\\t%s\\tsondy91\\tsoftware-factory\\n' "$FACTORY_STUB_SHA"
+          printf 'https://github.com/sondy91/software-factory/pull/42\\ttrue\\tmain\\t%s\\tsondy91\\tsoftware-factory\\tFactory handoff for AS-61\\n' "$FACTORY_STUB_SHA"
         fi ;;
       'pr create')
         while test "$#" -gt 0; do
@@ -189,7 +189,7 @@ defmodule FactoryPublishTest do
       "gh", ["pr", "list" | _], _ ->
         case Agent.get(state, & &1.pr) do
           nil -> ""
-          pr -> "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{pr.commit}\tsondy91\tsoftware-factory\n"
+          pr -> "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{pr.commit}\tsondy91\tsoftware-factory\tFactory handoff for AS-61\n"
         end
 
       "gh", ["pr", "view" | _], _ ->

@@ -99,9 +99,9 @@ defmodule FactoryPublish do
           "--state",
           "open",
           "--json",
-          "url,isDraft,baseRefName,headRefOid,headRepository,headRepositoryOwner",
+          "url,isDraft,baseRefName,headRefOid,headRepository,headRepositoryOwner,title",
           "--jq",
-          ".[] | [.url, (.isDraft | tostring), .baseRefName, .headRefOid, .headRepositoryOwner.login, .headRepository.name] | @tsv"
+          ".[] | [.url, (.isDraft | tostring), .baseRefName, .headRefOid, .headRepositoryOwner.login, .headRepository.name, .title] | @tsv"
         ],
         []
       )
@@ -112,7 +112,7 @@ defmodule FactoryPublish do
       [] ->
         []
 
-      [[url, "true", base, sha, owner, repo]] when base == plan.base and sha == plan.commit ->
+      [[url, "true", base, sha, owner, repo, title]] when base == plan.base and sha == plan.commit and title == plan.title ->
         unless String.downcase("#{owner}/#{repo}") == String.downcase(plan.repo) and
                  String.starts_with?(url, "https://github.com/#{plan.repo}/pull/") and
                  String.trim(run.("gh", ["pr", "view", url, "--repo", plan.repo, "--json", "body", "--jq", ".body"], [])) == String.trim(plan.body),
