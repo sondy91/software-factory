@@ -82,4 +82,17 @@ The preview prints a plan and its approval hash. After Austin explicitly authori
 
 The remote checks and push are separate operations, so a concurrent remote writer may race them; use a dedicated branch and reconcile any unexpected remote result. A failure after push or PR creation can leave an external side effect: inspect the remote before retrying. No CI result or Linear transition is inferred. Wait for required checks on that exact commit and attach the PR before moving the fixture to In Review. Verify the new Linear state after the update. This publisher never merges.
 
+Prepare a reviewable draft PR payload from the worker checkout. Use the issue UUID and URL from the same verified Linear record. Use the scratch base SHA recorded before launch and the worker SHA reported after the run. Supply a short, reviewed evidence summary.
+
+```sh
+node scripts/prepare-factory-handoff.mjs \
+  --workspace /path/to/run/AS-61 \
+  --issue-id '<fixture-issue-uuid>' \
+  --issue-url '<fixture-linear-url>' \
+  --base main --base-commit '<scratch-base-sha>' --commit '<worker-sha>' \
+  --evidence 'git diff --check passed'
+```
+
+The command checks the issue branch, clean worktree, and one non-empty worker commit directly on the recorded base. Review the emitted draft payload before publishing from the host. The JSON includes the two SHAs for comparison and the GitHub request fields under `pullRequest`. Before opening the draft, confirm that the pushed worker branch and intended base still point to those SHAs.
+
 Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.
