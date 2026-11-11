@@ -21,6 +21,7 @@ hooks:
     git clone --no-local --no-tags -- "$FACTORY_EVAL_SOURCE" .
     git remote remove origin
     git switch -c "factory-eval/$FACTORY_EVAL_ISSUE_ID"
+    printf '/.factory-worker-report.json\n' >> .git/info/exclude
   before_run: |
     set -eu
     mkdir "$FACTORY_EVAL_WORK_ROOT/.attempt-$FACTORY_EVAL_ISSUE_ID"
@@ -51,3 +52,9 @@ improvement report in your final response: what happened, its impact, relevant
 evidence, and a proposed remedy (or what remains uncertain). Distinguish a failed
 quality check from an access request. A proposal does not authorize a permission
 or policy change; leave that decision to the operator. Do not include secrets.
+
+Before finishing, write `.factory-worker-report.json` in the workspace with exactly
+these JSON fields: `issue` (the issue identifier), `status` (`ready` or `blocked`),
+`summary` (what happened), `tests` (commands and results), and `improvement` (a
+proposed remedy or `none`). Use short strings, include no credentials or sensitive
+data, and leave the file in place for operator review. Do not add it to Git.
