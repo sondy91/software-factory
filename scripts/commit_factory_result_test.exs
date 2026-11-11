@@ -41,7 +41,13 @@ defmodule FactoryCommitTest do
 
   test "rejects a changed snapshot including a newly added file", c do
     assert_raise RuntimeError, ~r/reviewed hash/, fn ->
-      FactoryCommit.commit!(c.root, @issue, c.base, String.duplicate("0", 64), "docs: improve instructions")
+      FactoryCommit.commit!(
+        c.root,
+        @issue,
+        c.base,
+        String.duplicate("0", 64),
+        "docs: improve instructions"
+      )
     end
 
     File.write!(Path.join(c.root, "extra"), "unexpected")
@@ -61,7 +67,10 @@ defmodule FactoryCommitTest do
     assert diff =~ "renamed.txt"
     assert diff =~ "task.txt"
     assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
-    commit = FactoryCommit.commit!(c.root, @issue, c.base, FactoryCommit.digest(diff), "docs: add files")
+
+    commit =
+      FactoryCommit.commit!(c.root, @issue, c.base, FactoryCommit.digest(diff), "docs: add files")
+
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == commit
     assert File.read!(Path.join(c.root, "new file.txt")) == "new content\n"
   end
@@ -75,13 +84,25 @@ defmodule FactoryCommitTest do
     assert diff =~ "--odd name"
     assert diff =~ "new file mode 100755"
     refute diff =~ "not for the commit"
-    FactoryCommit.commit!(c.root, @issue, c.base, FactoryCommit.digest(diff), "docs: add executable")
+
+    FactoryCommit.commit!(
+      c.root,
+      @issue,
+      c.base,
+      FactoryCommit.digest(diff),
+      "docs: add executable"
+    )
+
     assert git(c.root, ["ls-files", "--", "ignored"]) == ""
   end
 
   test "rejects new symlinks without staging them", c do
     File.ln_s!("/etc/passwd", Path.join(c.root, "link"))
-    assert_raise RuntimeError, ~r/symlinks/, fn -> FactoryCommit.preview!(c.root, @issue, c.base) end
+
+    assert_raise RuntimeError, ~r/symlinks/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base)
+    end
+
     assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
   end
 
@@ -91,7 +112,10 @@ defmodule FactoryCommitTest do
 
     on_exit(fn ->
       if old_dir, do: System.put_env("GIT_DIR", old_dir), else: System.delete_env("GIT_DIR")
-      if old_index, do: System.put_env("GIT_INDEX_FILE", old_index), else: System.delete_env("GIT_INDEX_FILE")
+
+      if old_index,
+        do: System.put_env("GIT_INDEX_FILE", old_index),
+        else: System.delete_env("GIT_INDEX_FILE")
     end)
 
     System.put_env("GIT_DIR", "/nonexistent/parent-hook-git")
