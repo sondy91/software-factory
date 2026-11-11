@@ -1,0 +1,11 @@
+flowchart LR
+    Operator["Operator: scoped delegation"] --> Controller["Controller: run identity and expiry"]
+    Controller --> Worker["Worker: typed request"]
+    Worker --> Broker["Broker: authenticate and enforce policy"]
+    Broker --> Policy["Hard limits and contextual evaluation"]
+    Policy -->|"approval required"| Approval["Human: exact action and expiry"]
+    Approval --> Broker
+    Broker -->|"authorized action; scoped credential"| Provider["Protected system"]
+    Provider -->|"filtered result"| Broker
+    Broker -->|"minimum result"| Worker
+    Broker --> Audit["Redacted decision and outcome record"]
