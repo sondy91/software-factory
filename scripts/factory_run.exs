@@ -99,7 +99,7 @@ defmodule FactoryRun do
         )
 
     validate_run!(root)
-    IO.puts("Worker finished. Review report: #{Path.join(root, "report.json")}")
+    IO.puts("Worker finished. Austin: review #{Path.join(root, "operator-review.json")}")
 
     IO.puts(
       "Run snapshot before committing: elixir scripts/factory_run.exs snapshot --root #{root}"
@@ -121,32 +121,9 @@ defmodule FactoryRun do
     unless outcome["issue_id"] == state["issue_id"] and outcome["outcome"] == "finished",
       do: raise("Worker outcome is missing, blocked, or failed; inspect the preserved run")
 
-    report_path = Path.join(state["workspace"], ".factory-worker-report.json")
-    report = read_object!(report_path, 16_384)
-    required = ~w(issue status summary tests improvement)
-
-    unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
-             report["issue"] == state["issue_key"] and
-             report["status"] in ["ready", "blocked"] and
-             Enum.all?(required, fn key ->
-               value = report[key]
-
-               is_binary(value) and byte_size(value) in 1..3000 and
-                 not Regex.match?(@sensitive, value)
-             end),
-           do:
-             raise(
-               "Worker report is malformed or contains sensitive-looking text; review it locally"
-             )
-
-    target = Path.join(root, "report.json")
+    report = preserve_report!(root, state)
     encoded = JSON.encode!(report)
-
-    case File.read(target) do
-      {:ok, ^encoded} -> :ok
-      {:error, :enoent} -> write_new!(target, encoded)
-      _ -> raise "Saved report differs; reconcile before continuing"
-    end
+    review!(root)
 
     if report["status"] == "blocked" and not allow_blocked do
       unless File.regular?(Path.join(root, "resolution.json")),
@@ -162,6 +139,114 @@ defmodule FactoryRun do
 
     {state, report}
   end
+
+  defp preserve_report!(root, state) do
+    report_path = Path.join(state["workspace"], ".factory-worker-report.json")
+    report = read_object!(report_path, 16_384)
+    required = ~w(issue status summary tests improvement)
+
+    unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
+             report["issue"] == state["issue_key"] and
+             report["status"] in ["ready", "blocked"] and
+             Enum.all?(required, fn key ->
+               value = report[key]
+
+               is_binary(value) and byte_size(value) in 1..3000 and
+                 not Regex.match?(@sensitive, value) and
+                 not Regex.match?(~r/[\x00-\x1f\x7f]/, value)
+             end),
+           do:
+             raise(
+               "Worker report is malformed or contains sensitive-looking text; review it locally"
+             )
+
+    target = Path.join(root, "report.json")
+    encoded = JSON.encode!(report)
+
+    case File.lstat(target) do
+      {:error, :enoent} ->
+        write_new!(target, encoded)
+
+      {:ok, %{type: :regular}} ->
+        unless File.read!(target) == encoded,
+          do: raise("Saved report differs; reconcile before continuing")
+
+      _ ->
+        raise("Unsafe saved report")
+    end
+
+    report
+  end
+
+  # Review collects data only: it never resolves, retries, or publishes a run.
+  def review!(root) do
+    state = state!(root)
+
+    case File.lstat(Path.join(state["work"], ".controller-lock")) do
+      {:error, :enoent} -> :ok
+      _ -> raise "Controller lock exists; reconcile processes before continuing"
+    end
+
+    report = preserve_report!(root, state)
+    path = Path.join(state["workspace"], ".factory-worker-proposals.json")
+
+    proposals =
+      case File.lstat(path) do
+        {:error, :enoent} ->
+          []
+
+        _ ->
+          object = read_object!(path, 16_384)
+          entries = object["proposals"]
+
+          unless Enum.sort(Map.keys(object)) == ~w(issue proposals) and
+                   object["issue"] == state["issue_key"] and is_list(entries) and
+                   length(entries) <= 10 and Enum.all?(entries, &valid_proposal?/1),
+                 do: raise("Worker proposals are malformed or sensitive-looking; review locally")
+
+          entries
+      end
+
+    review = %{
+      "issue" => state["issue_key"],
+      "issue_id" => state["issue_id"],
+      "run" => hash(Path.expand(root)),
+      "report_sha256" => hash(JSON.encode!(report)),
+      "report" => report,
+      "proposals" => proposals,
+      "classification" => if(proposals == [], do: "not supplied", else: "worker supplied"),
+      "authority" => "Non-executable; Austin reviews evidence and decides any separate action"
+    }
+
+    target = Path.join(root, "operator-review.json")
+    encoded = JSON.encode!(review)
+
+    case File.lstat(target) do
+      {:error, :enoent} ->
+        write_new!(target, encoded)
+
+      {:ok, %{type: :regular}} ->
+        unless File.read!(target) == encoded,
+          do: raise("Saved review differs; reconcile before continuing")
+
+      _ ->
+        raise("Unsafe operator review record")
+    end
+
+    review
+  end
+
+  defp valid_proposal?(entry) when is_map(entry) do
+    Enum.sort(Map.keys(entry)) == ~w(category evidence impact observation remedy) and
+      entry["category"] in ~w(quality_failure access_request improvement_suggestion) and
+      Enum.all?(Map.values(entry), fn value ->
+        is_binary(value) and byte_size(value) in 1..1000 and
+          not Regex.match?(@sensitive, value) and
+          not Regex.match?(~r/[\x00-\x1f\x7f]/, value)
+      end)
+  end
+
+  defp valid_proposal?(_), do: false
 
   def snapshot!(root) do
     {state, report} = validate_run!(root)
@@ -266,7 +351,11 @@ defmodule FactoryRun do
         env: [{~c"FACTORY_EVAL_AUTOSTOP", ~c"1"}]
       ])
 
-    {_, pid} = Port.info(port, :os_pid)
+    pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        nil -> nil
+      end
 
     try do
       wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
@@ -279,7 +368,7 @@ defmodule FactoryRun do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     if remaining <= 0 do
-      System.cmd("kill", ["-TERM", Integer.to_string(pid)], stderr_to_stdout: true)
+      if pid, do: System.cmd("kill", ["-TERM", Integer.to_string(pid)], stderr_to_stdout: true)
 
       receive do
         {^port, {:exit_status, _}} -> :ok
@@ -378,6 +467,13 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
           timeout: options[:timeout] || 900
         })
 
+      ["review"] ->
+        FactoryRun.review!(options[:root])
+
+        IO.puts(
+          "Austin: review #{Path.join(options[:root], "operator-review.json")}; proposals authorize no actions"
+        )
+
       ["snapshot"] ->
         {diff, digest} = FactoryRun.snapshot!(options[:root])
         IO.write(diff)
@@ -404,7 +500,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
 
       _ ->
-        raise "Use start, resolve, snapshot, commit, plan, or publish"
+        raise "Use start, review, resolve, snapshot, commit, plan, or publish"
     end
   rescue
     e ->

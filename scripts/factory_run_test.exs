@@ -125,6 +125,10 @@ defmodule FactoryRunTest do
     assert FactoryRun.supervise!(System.find_executable("sh"), ["-c", "exit 0"], 2_000) == 0
     assert FactoryRun.supervise!(System.find_executable("sh"), ["-c", "exit 7"], 2_000) == 7
 
+    for _ <- 1..50 do
+      assert FactoryRun.supervise!(System.find_executable("sh"), ["-c", "exit 0"], 2_000) == 0
+    end
+
     assert_raise RuntimeError, ~r/deadline exceeded/, fn ->
       FactoryRun.supervise!(System.find_executable("sh"), ["-c", "exec sleep 2"], 100)
     end
@@ -142,6 +146,124 @@ defmodule FactoryRunTest do
 
     assert File.read!(path) == "controller-output"
     assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+  end
+
+  test "review preserves classified proposals without advancing a failed run", c do
+    File.rm!(Path.join([c.root, "work", ".factory-outcome.json"]))
+
+    lock = Path.join([c.root, "work", ".controller-lock"])
+    File.mkdir!(lock)
+    assert_raise RuntimeError, ~r/Controller lock exists/, fn -> FactoryRun.review!(c.root) end
+    File.rmdir!(lock)
+
+    proposals =
+      for category <- ~w(quality_failure access_request improvement_suggestion) do
+        %{
+          "category" => category,
+          "observation" => "Observed problem",
+          "impact" => "Validation delayed",
+          "evidence" => "Local check exited 1",
+          "remedy" => "Operator to investigate; cause uncertain"
+        }
+      end
+
+    path = Path.join(c.workspace, ".factory-worker-proposals.json")
+    File.write!(path, JSON.encode!(%{"issue" => "AS-999", "proposals" => proposals}))
+    review = FactoryRun.review!(c.root)
+    assert review["issue_id"] == @issue
+
+    assert review["run"] ==
+             :crypto.hash(:sha256, Path.expand(c.root)) |> Base.encode16(case: :lower)
+
+    assert review["proposals"] == proposals
+    assert FactoryRun.review!(c.root) == review
+    saved = Path.join(c.root, "operator-review.json")
+    assert JSON.decode!(File.read!(saved)) == review
+    assert Bitwise.band(File.stat!(saved).mode, 0o777) == 0o600
+
+    for record <- ~w(resolution.json commit.json publication.json) do
+      refute File.exists?(Path.join(c.root, record))
+    end
+
+    assert String.trim(git(c.workspace, ["rev-parse", "HEAD"])) ==
+             JSON.decode!(File.read!(Path.join(c.root, "run.json")))["base_sha"]
+  end
+
+  test "missing proposals preserve legacy uncertainty without inferring a category", c do
+    review = FactoryRun.review!(c.root)
+    assert review["proposals"] == []
+    assert review["classification"] == "not supplied"
+    assert review["report"] == c.report
+  end
+
+  test "invalid proposals never become an operator review record", c do
+    path = Path.join(c.workspace, ".factory-worker-proposals.json")
+
+    for content <- [
+          "not json",
+          "[]",
+          JSON.encode!(%{"issue" => "AS-999", "proposals" => [%{}]}),
+          JSON.encode!(%{"issue" => "AS-999", "proposals" => "lin_api_example"})
+        ] do
+      File.write!(path, content)
+      assert_raise RuntimeError, fn -> FactoryRun.review!(c.root) end
+      refute File.exists?(Path.join(c.root, "operator-review.json"))
+    end
+
+    entry = %{
+      "category" => "access_request",
+      "observation" => "Denied",
+      "impact" => "Delayed",
+      "evidence" => "bearer example",
+      "remedy" => "Review"
+    }
+
+    File.write!(path, JSON.encode!(%{"issue" => "AS-999", "proposals" => [entry]}))
+    assert_raise RuntimeError, ~r/sensitive-looking/, fn -> FactoryRun.review!(c.root) end
+    refute File.exists?(Path.join(c.root, "operator-review.json"))
+    File.rm!(path)
+    File.ln_s!(Path.join(c.root, "run.json"), path)
+    assert_raise RuntimeError, ~r/unsafe/, fn -> FactoryRun.review!(c.root) end
+  end
+
+  test "review rejects proposal limits, identity mismatches and control characters", c do
+    path = Path.join(c.workspace, ".factory-worker-proposals.json")
+
+    entry = %{
+      "category" => "improvement_suggestion",
+      "observation" => "Slow check",
+      "impact" => "Delay",
+      "evidence" => "Measured locally",
+      "remedy" => "Investigate"
+    }
+
+    objects = [
+      %{"issue" => "AS-1", "proposals" => [entry]},
+      %{"issue" => "AS-999", "proposals" => List.duplicate(entry, 11)},
+      %{"issue" => "AS-999", "proposals" => [%{entry | "category" => "execute"}]},
+      %{"issue" => "AS-999", "proposals" => [%{entry | "impact" => ""}]},
+      %{"issue" => "AS-999", "proposals" => [%{entry | "remedy" => String.duplicate("x", 1001)}]},
+      %{"issue" => "AS-999", "proposals" => [%{entry | "evidence" => "hidden\nline"}]}
+    ]
+
+    for object <- objects do
+      File.write!(path, JSON.encode!(object))
+      assert_raise RuntimeError, fn -> FactoryRun.review!(c.root) end
+      refute File.exists?(Path.join(c.root, "operator-review.json"))
+    end
+
+    File.write!(path, String.duplicate("x", 16_385))
+    assert_raise RuntimeError, ~r/oversized/, fn -> FactoryRun.review!(c.root) end
+  end
+
+  test "saved review is immutable and never follows symlinks", c do
+    FactoryRun.review!(c.root)
+    path = Path.join(c.root, "operator-review.json")
+    File.write!(path, "{}")
+    assert_raise RuntimeError, ~r/Saved review differs/, fn -> FactoryRun.review!(c.root) end
+    File.rm!(path)
+    File.ln_s!(Path.join(c.root, "run.json"), path)
+    assert_raise RuntimeError, ~r/Unsafe operator review/, fn -> FactoryRun.review!(c.root) end
   end
 
   defp git(root, args) do

@@ -134,3 +134,62 @@ node scripts/prepare-factory-handoff.mjs \
 The command checks the issue branch, clean worktree, and one non-empty worker commit directly on the recorded base. Review the emitted draft payload before publishing from the host. The JSON includes the two SHAs for comparison and the GitHub request fields under `pullRequest`. Before opening the draft, confirm that the pushed worker branch and intended base still point to those SHAs.
 
 Record the actual process layout, elapsed time, resource use, sandbox behavior, and restart outcome. Use that evidence to decide which operator steps should become controller-owned operations.
+
+## Worker proposals for Austin's review
+
+The coordinator's `review` command preserves a private, immutable
+`operator-review.json` beside `run.json`, including issue key/UUID, run directory
+identity (SHA-256 of its absolute path), the original bounded report, its digest, and worker proposal categories:
+
+```sh
+elixir scripts/factory_run.exs review --root /path/to/new-run
+```
+
+This collection command also works without a successful outcome, so Austin can
+review failed or blocked attempts. It does not run quality checks, resolve blockers,
+retry execution, grant access, change policy, or contact external services.
+Successful handoff validation also collects this review record. Austin must inspect
+the record locally; no notification service or automatic proposal execution exists.
+
+Workers keep the existing five-field `.factory-worker-report.json` contract. They
+may additionally write `.factory-worker-proposals.json` using this shape:
+
+```json
+{
+  "issue": "AS-66",
+  "proposals": [
+    {
+      "category": "quality_failure",
+      "observation": "Local validation exited nonzero",
+      "impact": "Changes need further validation",
+      "evidence": "npm run qa: exit 1, formatter mismatch",
+      "remedy": "Apply formatting and rerun; operator decides any next action"
+    }
+  ]
+}
+```
+
+Categories are `quality_failure`, `access_request`, and `improvement_suggestion`.
+Use separate entries for distinct problems. Evidence must be a short sanitized
+observation, not raw logs; the remedy may explicitly state uncertainty. Maximum:
+ten entries, 1,000 bytes per nonempty string, and 16 KiB per input file. Extra keys,
+invalid categories, control characters, symlinks, malformed files, and common
+credential/email patterns are rejected without echoing their contents. The same
+control-character restriction applies to the original report. These checks reduce
+exposure but cannot guarantee detection of arbitrary secrets or personal data;
+workers must sanitize text and Austin must review before sharing it.
+
+A missing optional proposals file is accepted and recorded as `not supplied`;
+legacy improvement text is retained without guessing its category. A missing or
+invalid required worker report prevents collection. Rejected proposal contents are
+not copied into the review record. The original private workspace remains for
+manual investigation. Conflicting saved records require reconciliation and are
+never silently replaced. Collect only after the worker has stopped writing files.
+
+Keep both worker files out of Git. Retain the private run directory (review record,
+original report, and run identity) until Austin finishes review and reconciliation;
+then Austin may delete it under the local evidence-retention policy. There is no
+automatic expiry or centralized archive. Preserve a separately sanitized summary
+in `docs/evidence/` only when needed for a reviewed decision. No proposal constitutes
+approval: any permission, retry, policy change, or external action requires its
+own operator decision under the existing gates.
