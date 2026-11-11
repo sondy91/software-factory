@@ -27,7 +27,15 @@ defmodule FactoryPrepareTest do
     git(source, ["commit", "-qam", "docs: update"])
     latest = String.trim(git(source, ["rev-parse", "HEAD"]))
     git(source, ["push", "-q", remote, "HEAD:refs/heads/main"])
-    %{root: root, remote: remote, source: source, stale: stale, latest: latest, scratch: Path.join(root, "scratch")}
+
+    %{
+      root: root,
+      remote: remote,
+      source: source,
+      stale: stale,
+      latest: latest,
+      scratch: Path.join(root, "scratch")
+    }
   end
 
   test "fetches the latest base into an isolated clean checkout", c do
@@ -42,27 +50,50 @@ defmodule FactoryPrepareTest do
 
   test "does not overwrite an existing checkout or allow a dirty scratch", c do
     FactoryPrepare.prepare!(@repo, "main", @issue, c.scratch, c.remote)
-    assert_raise RuntimeError, ~r/already exists/, fn -> FactoryPrepare.prepare!(@repo, "main", @issue, c.scratch, c.remote) end
+
+    assert_raise RuntimeError, ~r/already exists/, fn ->
+      FactoryPrepare.prepare!(@repo, "main", @issue, c.scratch, c.remote)
+    end
+
     File.write!(Path.join(c.scratch, "task"), "uncommitted\n")
-    assert_raise RuntimeError, ~r/clean state changed/, fn -> FactoryPrepare.verify!(c.scratch, @issue, c.remote) end
+
+    assert_raise RuntimeError, ~r/clean state changed/, fn ->
+      FactoryPrepare.verify!(c.scratch, @issue, c.remote)
+    end
+
     assert File.read!(Path.join(c.scratch, "task")) == "uncommitted\n"
   end
 
   test "stops if the remote base advances or issue differs", c do
     FactoryPrepare.prepare!(@repo, "main", @issue, c.scratch, c.remote)
-    assert_raise RuntimeError, ~r/issue/, fn -> FactoryPrepare.verify!(c.scratch, "11111111-1111-1111-1111-111111111111", c.remote) end
+
+    assert_raise RuntimeError, ~r/issue/, fn ->
+      FactoryPrepare.verify!(c.scratch, "11111111-1111-1111-1111-111111111111", c.remote)
+    end
+
     File.write!(Path.join(c.source, "task"), "newer\n")
     git(c.source, ["commit", "-qam", "docs: newer"])
     git(c.source, ["push", "-q", c.remote, "HEAD:refs/heads/main"])
-    assert_raise RuntimeError, ~r/Remote base changed/, fn -> FactoryPrepare.verify!(c.scratch, @issue, c.remote) end
+
+    assert_raise RuntimeError, ~r/Remote base changed/, fn ->
+      FactoryPrepare.verify!(c.scratch, @issue, c.remote)
+    end
+
     assert String.trim(git(c.scratch, ["rev-parse", "HEAD"])) == c.latest
   end
 
   test "rejects checked-out branches and mismatched remote", c do
     FactoryPrepare.prepare!(@repo, "main", @issue, c.scratch, c.remote)
-    assert_raise RuntimeError, ~r/Scratch remote/, fn -> FactoryPrepare.verify!(c.scratch, @issue, "/unexpected") end
+
+    assert_raise RuntimeError, ~r/Scratch remote/, fn ->
+      FactoryPrepare.verify!(c.scratch, @issue, "/unexpected")
+    end
+
     git(c.scratch, ["switch", "-qc", "existing-branch"])
-    assert_raise RuntimeError, ~r/detached/, fn -> FactoryPrepare.verify!(c.scratch, @issue, c.remote) end
+
+    assert_raise RuntimeError, ~r/detached/, fn ->
+      FactoryPrepare.verify!(c.scratch, @issue, c.remote)
+    end
   end
 
   test "does not create scratch directories inside an existing checkout", c do
@@ -90,7 +121,10 @@ defmodule FactoryPrepareTest do
 
     on_exit(fn ->
       if old_dir, do: System.put_env("GIT_DIR", old_dir), else: System.delete_env("GIT_DIR")
-      if old_index, do: System.put_env("GIT_INDEX_FILE", old_index), else: System.delete_env("GIT_INDEX_FILE")
+
+      if old_index,
+        do: System.put_env("GIT_INDEX_FILE", old_index),
+        else: System.delete_env("GIT_INDEX_FILE")
     end)
 
     System.put_env("GIT_DIR", "/nonexistent/factory-hook-git-dir")

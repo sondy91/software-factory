@@ -23,15 +23,31 @@ pre-commit run --all-files
 pre-commit run gitleaks-history --hook-stage manual --all-files
 ```
 
-The evaluation handoff and publisher also have standalone Elixir tests. With Elixir 1.19 / OTP 28 available, run:
+The standalone preparation, handoff, and publisher scripts use Elixir **1.19.5**
+(compiled for OTP 28) and Erlang/OTP **28.5**. Install those versions locally, then
+run the same command as the GitHub `Repository quality` job:
 
 ```sh
-elixir scripts/commit_factory_result_test.exs
-elixir scripts/publish_factory_result_test.exs
-elixir scripts/prepare_factory_run_test.exs
+npm run qa:elixir
 ```
 
-These ExUnit tests are not yet part of `npm run qa` or the GitHub quality job; report them separately until Elixir is provisioned in CI. The publishing tests use a fake command runner and a local Git remote with a fake GitHub CLI; they do not perform live GitHub writes.
+This checks all `scripts/*.exs` with `mix format --check-formatted`, loads all
+`*_test.exs` suites and their implementations with compiler diagnostics, fails on
+warnings, and runs ExUnit. No Mix project, Hex, or Rebar installation is needed.
+It is separate from `npm run qa` and pre-commit; run both quality commands locally.
+CI provisions exact versions with the SHA-pinned setup-beam action on Ubuntu 24.04,
+then runs both commands on every PR and push to main. The pinned action supports
+OTP 28 on Ubuntu 24.04 and OTP-specific Elixir builds; download availability and
+hosted execution still require an observed CI run.
+
+The tests use temporary local Git repositories, mocked command runners, and a fake
+GitHub CLI. The runner restricts Git to file transport, ignores global/system Git
+configuration, and sets npm offline mode. Tests require Git and npm but no service
+credentials or network access; tool installation in CI requires network access.
+To verify failure propagation, temporarily add `test "fails", do: assert(false)`
+inside a test module and run `npm run qa:elixir`: it must exit nonzero. Restore the
+fixture before publication. The CI step has no failure suppression, so that exit
+fails `Repository quality`.
 
 `pre-commit install` installs this clone's commit hook; a Git clone alone does not activate hooks. The local hook and the GitHub `Repository quality` job share the applicable checks below. CI runs the manual stage, adding the history scan and excluding the local-only branch guard:
 
@@ -49,7 +65,7 @@ Use `npm run format` to apply formatting, inspect the diff, and stage the intend
 
 Gitleaks uses pinned upstream default rules with no blanket allowlist or ignored baseline. The commit hook inspects staged changes; `--all-files` does not turn that into a history scan. CI checks out full reachable history and runs the separate manual `gitleaks-history` hook. Run it locally before publication too. Findings are redacted; do not paste raw tokens into issues. A confirmed leaked credential must be revoked/rotated; a later deletion does not remove it from Git history. Review specific false positives rather than disabling the scanner.
 
-The `no-commit-to-branch` hook blocks local commits on `main`/`master`; it does not replace server-side branch rules. actionlint may use a system ShellCheck if available. Add an explicit pinned ShellCheck check when shell scripts are introduced; add Elixir formatting/compiler/lint/tests and Go formatting/vet/tests when that code exists. Dependency advisory checks can run separately in CI or dependency-update tooling; avoid network-dependent audits on every commit.
+The `no-commit-to-branch` hook blocks local commits on `main`/`master`; it does not replace server-side branch rules. actionlint may use a system ShellCheck if available. Add an explicit pinned ShellCheck check when shell scripts are introduced; extend the standalone Elixir checks for runtime code and add Go formatting/vet/tests when that code exists. Dependency advisory checks can run separately in CI or dependency-update tooling; avoid network-dependent audits on every commit.
 
 The checker uses real Markdown tokens, ignores links inside code examples, and checks local path targets. It does not fetch external URLs or prove cross-file anchor correctness. Mermaid parsing checks syntax, not visual layout. The `.mmd` files in [docs/diagrams](docs/diagrams) must match embedded blocks in the architecture/workflow documents.
 

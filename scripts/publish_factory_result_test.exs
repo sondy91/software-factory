@@ -23,7 +23,9 @@ defmodule FactoryPublishTest do
     git(root, ["add", "."])
     git(root, ["commit", "-qm", "docs: task"])
     commit = String.trim(git(root, ["rev-parse", "HEAD"]))
-    {:ok, state} = Agent.start_link(fn -> %{base: base, head: nil, pr: nil, pushes: 0, creates: 0} end)
+
+    {:ok, state} =
+      Agent.start_link(fn -> %{base: base, head: nil, pr: nil, pushes: 0, creates: 0} end)
 
     opts = %{
       workspace: root,
@@ -42,7 +44,11 @@ defmodule FactoryPublishTest do
   test "previews without writes, publishes once, then reconciles the existing draft", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     assert Agent.get(c.state, & &1.pushes) == 0
-    assert_raise RuntimeError, ~r/Approval/, fn -> FactoryPublish.publish!(plan, String.duplicate("0", 64), c.runner) end
+
+    assert_raise RuntimeError, ~r/Approval/, fn ->
+      FactoryPublish.publish!(plan, String.duplicate("0", 64), c.runner)
+    end
+
     url = FactoryPublish.publish!(plan, digest, c.runner)
     assert url == "https://github.com/#{@repo}/pull/42"
     assert FactoryPublish.publish!(plan, digest, c.runner) == url
@@ -52,18 +58,37 @@ defmodule FactoryPublishTest do
   test "rejects a changed base or unexpected remote branch before push", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
-    assert_raise RuntimeError, ~r/Remote base/, fn -> FactoryPublish.publish!(plan, digest, c.runner) end
+
+    assert_raise RuntimeError, ~r/Remote base/, fn ->
+      FactoryPublish.publish!(plan, digest, c.runner)
+    end
+
     Agent.update(c.state, &%{&1 | base: c.opts.base_sha, head: String.duplicate("2", 40)})
-    assert_raise RuntimeError, ~r/Remote branch/, fn -> FactoryPublish.publish!(plan, digest, c.runner) end
+
+    assert_raise RuntimeError, ~r/Remote branch/, fn ->
+      FactoryPublish.publish!(plan, digest, c.runner)
+    end
+
     assert Agent.get(c.state, & &1.pushes) == 0
   end
 
   test "refuses an existing mismatched PR and dirty local workspace", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
-    Agent.update(c.state, &%{&1 | head: c.opts.commit, pr: %{body: "wrong", commit: c.opts.commit}})
-    assert_raise RuntimeError, ~r/body does not match/, fn -> FactoryPublish.publish!(plan, digest, c.runner) end
+
+    Agent.update(
+      c.state,
+      &%{&1 | head: c.opts.commit, pr: %{body: "wrong", commit: c.opts.commit}}
+    )
+
+    assert_raise RuntimeError, ~r/body does not match/, fn ->
+      FactoryPublish.publish!(plan, digest, c.runner)
+    end
+
     File.write!(Path.join(c.opts.workspace, "extra"), "unexpected")
-    assert_raise RuntimeError, ~r/Workspace must be clean/, fn -> FactoryPublish.prepare!(c.opts, c.runner) end
+
+    assert_raise RuntimeError, ~r/Workspace must be clean/, fn ->
+      FactoryPublish.prepare!(c.opts, c.runner)
+    end
   end
 
   test "reconciles an uncertain PR-create response without a second push or PR", c do
@@ -78,15 +103,24 @@ defmodule FactoryPublishTest do
         c.runner.(command, args, options)
     end
 
-    assert_raise RuntimeError, ~r/connection lost/, fn -> FactoryPublish.publish!(plan, digest, failing_runner) end
-    assert FactoryPublish.publish!(plan, digest, c.runner) == "https://github.com/#{@repo}/pull/42"
+    assert_raise RuntimeError, ~r/connection lost/, fn ->
+      FactoryPublish.publish!(plan, digest, failing_runner)
+    end
+
+    assert FactoryPublish.publish!(plan, digest, c.runner) ==
+             "https://github.com/#{@repo}/pull/42"
+
     assert Agent.get(c.state, &{&1.pushes, &1.creates}) == {1, 1}
   end
 
   test "rejects local changes after preview", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     File.write!(Path.join(c.opts.workspace, "task"), "changed after review\n")
-    assert_raise RuntimeError, ~r/changed after preview/, fn -> FactoryPublish.publish!(plan, digest, c.runner) end
+
+    assert_raise RuntimeError, ~r/changed after preview/, fn ->
+      FactoryPublish.publish!(plan, digest, c.runner)
+    end
+
     assert Agent.get(c.state, & &1.pushes) == 0
   end
 
@@ -101,7 +135,10 @@ defmodule FactoryPublishTest do
         c.runner.(command, args, options)
     end
 
-    assert_raise RuntimeError, ~r/body does not match/, fn -> FactoryPublish.publish!(plan, digest, runner) end
+    assert_raise RuntimeError, ~r/body does not match/, fn ->
+      FactoryPublish.publish!(plan, digest, runner)
+    end
+
     assert Agent.get(c.state, & &1.pushes) == 0
   end
 
@@ -117,7 +154,13 @@ defmodule FactoryPublishTest do
 
     {_, 0} = System.cmd("git", ["init", "--bare", "-q", remote])
     git(c.opts.workspace, ["push", "-q", remote, "#{c.opts.base_sha}:refs/heads/main"])
-    git(c.opts.workspace, ["config", "url.file://#{remote}.insteadOf", "git@github.com:#{@repo}.git"])
+
+    git(c.opts.workspace, [
+      "config",
+      "url.file://#{remote}.insteadOf",
+      "git@github.com:#{@repo}.git"
+    ])
+
     executable = Path.join(stub, "gh")
 
     File.write!(executable, """
@@ -161,13 +204,25 @@ defmodule FactoryPublishTest do
       c.opts.evidence
     ]
 
-    env = [{"FACTORY_PUBLISH_TEST", ""}, {"FACTORY_STUB_DIR", stub}, {"FACTORY_STUB_SHA", c.opts.commit}, {"PATH", stub <> ":" <> System.fetch_env!("PATH")}]
+    env = [
+      {"FACTORY_PUBLISH_TEST", ""},
+      {"FACTORY_STUB_DIR", stub},
+      {"FACTORY_STUB_SHA", c.opts.commit},
+      {"PATH", stub <> ":" <> System.fetch_env!("PATH")}
+    ]
+
     {preview, 0} = System.cmd("elixir", args, env: env, stderr_to_stdout: true)
     [_, digest] = Regex.run(~r/Approval SHA-256: ([0-9a-f]{64})/, preview)
-    {result, 0} = System.cmd("elixir", args ++ ["--approve", digest], env: env, stderr_to_stdout: true)
+
+    {result, 0} =
+      System.cmd("elixir", args ++ ["--approve", digest], env: env, stderr_to_stdout: true)
+
     assert result =~ "Draft PR: https://github.com/#{@repo}/pull/42"
     assert File.read!(Path.join(stub, "body")) =~ c.opts.issue_url
-    {remote_head, 0} = System.cmd("git", ["--git-dir", remote, "rev-parse", "refs/heads/factory-eval/#{@issue}"])
+
+    {remote_head, 0} =
+      System.cmd("git", ["--git-dir", remote, "rev-parse", "refs/heads/factory-eval/#{@issue}"])
+
     assert String.trim(remote_head) == c.opts.commit
   end
 
@@ -188,15 +243,22 @@ defmodule FactoryPublishTest do
 
       "gh", ["pr", "list" | _], _ ->
         case Agent.get(state, & &1.pr) do
-          nil -> ""
-          pr -> "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{pr.commit}\tsondy91\tsoftware-factory\tFactory handoff for AS-61\n"
+          nil ->
+            ""
+
+          pr ->
+            "https://github.com/#{@repo}/pull/42\ttrue\tmain\t#{pr.commit}\tsondy91\tsoftware-factory\tFactory handoff for AS-61\n"
         end
 
       "gh", ["pr", "view" | _], _ ->
         Agent.get(state, & &1.pr.body)
 
       "gh", ["pr", "create" | _], opts ->
-        Agent.update(state, &%{&1 | pr: %{body: opts[:input], commit: &1.head}, creates: &1.creates + 1})
+        Agent.update(
+          state,
+          &%{&1 | pr: %{body: opts[:input], commit: &1.head}, creates: &1.creates + 1}
+        )
+
         "https://github.com/#{@repo}/pull/42\n"
     end
   end

@@ -24,11 +24,18 @@ defmodule FactoryCommit do
       raise "Worker branch or base does not match"
     end
 
-    if String.trim(git!(workspace, ["diff", "--cached", "--name-only"])) != "", do: raise("Index must be clean")
-    if String.trim(git!(workspace, ["ls-files", "--others", "--exclude-standard"])) != "", do: raise("Untracked files require review")
+    if String.trim(git!(workspace, ["diff", "--cached", "--name-only"])) != "",
+      do: raise("Index must be clean")
+
+    if String.trim(git!(workspace, ["ls-files", "--others", "--exclude-standard"])) != "",
+      do: raise("Untracked files require review")
+
     diff = git!(workspace, ["diff", "--binary", "--no-ext-diff", "HEAD", "--"])
     actual = :crypto.hash(:sha256, diff) |> Base.encode16(case: :lower)
-    unless diff != "" and actual == digest, do: raise("Working diff differs from the reviewed hash")
+
+    unless diff != "" and actual == digest,
+      do: raise("Working diff differs from the reviewed hash")
+
     git!(workspace, ["diff", "--check"])
     :ok
   end
@@ -39,18 +46,39 @@ defmodule FactoryCommit do
 
   defp run!(command, args, options) do
     case System.cmd(command, args, options) do
-      {output, 0} -> output
-      {_, status} -> raise "#{command} failed with exit #{status}; inspect the workspace before retrying"
+      {output, 0} ->
+        output
+
+      {_, status} ->
+        raise "#{command} failed with exit #{status}; inspect the workspace before retrying"
     end
   end
 end
 
 if System.get_env("FACTORY_HANDOFF_TEST") != "1" do
-  {options, remaining, invalid} = OptionParser.parse(System.argv(), strict: [workspace: :string, issue_id: :string, base_commit: :string, diff_hash: :string, message: :string])
+  {options, remaining, invalid} =
+    OptionParser.parse(System.argv(),
+      strict: [
+        workspace: :string,
+        issue_id: :string,
+        base_commit: :string,
+        diff_hash: :string,
+        message: :string
+      ]
+    )
 
   try do
     if remaining != [] or invalid != [], do: raise("Unexpected arguments")
-    commit = FactoryCommit.commit!(options[:workspace], options[:issue_id], options[:base_commit], options[:diff_hash], options[:message])
+
+    commit =
+      FactoryCommit.commit!(
+        options[:workspace],
+        options[:issue_id],
+        options[:base_commit],
+        options[:diff_hash],
+        options[:message]
+      )
+
     IO.puts("Operator-created commit: #{commit}")
   rescue
     error ->

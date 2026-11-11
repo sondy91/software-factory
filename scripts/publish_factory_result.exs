@@ -5,7 +5,17 @@ defmodule FactoryPublish do
   @issue_url ~r/\Ahttps:\/\/linear\.app\/austins-personal-workspace\/issue\/(AS-[0-9]+)(?:\/[a-z0-9-]+)?\z/
 
   def prepare!(opts, run \\ &run!/3) do
-    %{workspace: workspace, issue_id: issue_id, issue_url: issue_url, repo: repo, base: base, base_sha: base_sha, commit: commit, evidence: evidence} = opts
+    %{
+      workspace: workspace,
+      issue_id: issue_id,
+      issue_url: issue_url,
+      repo: repo,
+      base: base,
+      base_sha: base_sha,
+      commit: commit,
+      evidence: evidence
+    } = opts
+
     issue = if is_binary(issue_url), do: Regex.run(@issue_url, issue_url)
 
     unless ((is_binary(workspace) and valid?(@uuid, issue_id) and valid?(@repo, repo) and
@@ -33,16 +43,32 @@ defmodule FactoryPublish do
       do: raise("Commit contains no changes")
 
     title = "Factory handoff for #{Enum.at(issue, 1)}"
-    body = "Linear issue: #{issue_url}\n\nOperator-created commit: `#{commit}`\n\n## Operator-reviewed test evidence\n\n#{String.trim(evidence)}\n"
-    plan = %{workspace: Path.expand(workspace), repo: repo, base: base, base_sha: base_sha, commit: commit, branch: branch, title: title, body: body}
+
+    body =
+      "Linear issue: #{issue_url}\n\nOperator-created commit: `#{commit}`\n\n## Operator-reviewed test evidence\n\n#{String.trim(evidence)}\n"
+
+    plan = %{
+      workspace: Path.expand(workspace),
+      repo: repo,
+      base: base,
+      base_sha: base_sha,
+      commit: commit,
+      branch: branch,
+      title: title,
+      body: body
+    }
+
     {plan, hash(plan)}
   end
 
   def publish!(plan, approval, run \\ &run!/3) do
-    unless is_binary(approval) and approval == hash(plan), do: raise("Approval does not match the reviewed plan")
+    unless is_binary(approval) and approval == hash(plan),
+      do: raise("Approval does not match the reviewed plan")
+
     git = fn args -> run.("git", ["-C", plan.workspace | args], []) |> String.trim() end
 
-    unless git.(["branch", "--show-current"]) == plan.branch and git.(["rev-parse", "HEAD"]) == plan.commit and
+    unless git.(["branch", "--show-current"]) == plan.branch and
+             git.(["rev-parse", "HEAD"]) == plan.commit and
              git.(["status", "--porcelain=v1", "--untracked-files=all"]) == "",
            do: raise("Local branch or workspace changed after preview")
 
@@ -73,7 +99,25 @@ defmodule FactoryPublish do
 
       [] ->
         # Supply the exact reviewed body via stdin; no shell, temporary file or secret is needed.
-        run.("gh", ["pr", "create", "--repo", plan.repo, "--base", plan.base, "--head", plan.branch, "--draft", "--title", plan.title, "--body-file", "-"], input: plan.body)
+        run.(
+          "gh",
+          [
+            "pr",
+            "create",
+            "--repo",
+            plan.repo,
+            "--base",
+            plan.base,
+            "--head",
+            plan.branch,
+            "--draft",
+            "--title",
+            plan.title,
+            "--body-file",
+            "-"
+          ],
+          input: plan.body
+        )
 
         case existing_prs!(run, plan) do
           [url] -> url
@@ -112,10 +156,17 @@ defmodule FactoryPublish do
       [] ->
         []
 
-      [[url, "true", base, sha, owner, repo, title]] when base == plan.base and sha == plan.commit and title == plan.title ->
+      [[url, "true", base, sha, owner, repo, title]]
+      when base == plan.base and sha == plan.commit and title == plan.title ->
         unless String.downcase("#{owner}/#{repo}") == String.downcase(plan.repo) and
                  String.starts_with?(url, "https://github.com/#{plan.repo}/pull/") and
-                 String.trim(run.("gh", ["pr", "view", url, "--repo", plan.repo, "--json", "body", "--jq", ".body"], [])) == String.trim(plan.body),
+                 String.trim(
+                   run.(
+                     "gh",
+                     ["pr", "view", url, "--repo", plan.repo, "--json", "body", "--jq", ".body"],
+                     []
+                   )
+                 ) == String.trim(plan.body),
                do: raise("Existing draft PR body does not match the reviewed plan")
 
         [url]
@@ -146,7 +197,9 @@ defmodule FactoryPublish do
     end
   end
 
-  defp hash(plan), do: :crypto.hash(:sha256, :erlang.term_to_binary(plan)) |> Base.encode16(case: :lower)
+  defp hash(plan),
+    do: :crypto.hash(:sha256, :erlang.term_to_binary(plan)) |> Base.encode16(case: :lower)
+
   defp valid?(regex, value) when is_binary(value), do: Regex.match?(regex, value)
   defp valid?(_, _), do: false
 
@@ -155,7 +208,11 @@ defmodule FactoryPublish do
     {input, opts} = Keyword.pop(opts, :input)
 
     if input do
-      path = Path.join(System.tmp_dir!(), "factory-pr-#{System.unique_integer([:positive, :monotonic])}")
+      path =
+        Path.join(
+          System.tmp_dir!(),
+          "factory-pr-#{System.unique_integer([:positive, :monotonic])}"
+        )
 
       try do
         File.write!(path, input, [:exclusive])
@@ -166,8 +223,11 @@ defmodule FactoryPublish do
       end
     else
       case System.cmd(cmd, args, Keyword.put(opts, :stderr_to_stdout, true)) do
-        {output, 0} -> output
-        {_, status} -> raise "#{cmd} failed (exit #{status}); reconcile remote state before retrying"
+        {output, 0} ->
+          output
+
+        {_, status} ->
+          raise "#{cmd} failed (exit #{status}); reconcile remote state before retrying"
       end
     end
   end
@@ -176,18 +236,36 @@ end
 if System.get_env("FACTORY_PUBLISH_TEST") != "1" do
   {options, rest, invalid} =
     OptionParser.parse(System.argv(),
-      strict: [workspace: :string, issue_id: :string, issue_url: :string, repo: :string, base: :string, base_sha: :string, commit: :string, evidence: :string, approve: :string]
+      strict: [
+        workspace: :string,
+        issue_id: :string,
+        issue_url: :string,
+        repo: :string,
+        base: :string,
+        base_sha: :string,
+        commit: :string,
+        evidence: :string,
+        approve: :string
+      ]
     )
 
   try do
     if rest != [] or invalid != [], do: raise("Unexpected arguments")
-    opts = Map.new([:workspace, :issue_id, :issue_url, :repo, :base, :base_sha, :commit, :evidence], &{&1, options[&1]})
+
+    opts =
+      Map.new(
+        [:workspace, :issue_id, :issue_url, :repo, :base, :base_sha, :commit, :evidence],
+        &{&1, options[&1]}
+      )
+
     {plan, digest} = FactoryPublish.prepare!(opts)
 
     if options[:approve] do
       IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
     else
-      IO.puts("Repository: #{plan.repo}\nBranch: #{plan.branch}\nBase: #{plan.base} #{plan.base_sha}\nCommit: #{plan.commit}\nTitle: #{plan.title}\n\n#{plan.body}\nApproval SHA-256: #{digest}")
+      IO.puts(
+        "Repository: #{plan.repo}\nBranch: #{plan.branch}\nBase: #{plan.base} #{plan.base_sha}\nCommit: #{plan.commit}\nTitle: #{plan.title}\n\n#{plan.body}\nApproval SHA-256: #{digest}"
+      )
     end
   rescue
     e ->
