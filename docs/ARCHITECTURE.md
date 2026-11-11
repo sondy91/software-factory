@@ -2,6 +2,8 @@
 
 Status: proposed. No components in these diagrams are implemented by this repository yet. See [the phased plan](PLAN.md) and [ADR 0001](decisions/0001-factory-boundaries.md).
 
+The proposed boundary for delegated agent actions and credential brokering is described in [ADR 0002](decisions/0002-agent-authorization.md).
+
 ## Ownership
 
 | Component        | Owns                                                                                   | Boundary                                                    |
