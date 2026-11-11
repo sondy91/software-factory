@@ -1,0 +1,23 @@
+Software Factory
+
+The file eval/symphony-single-issue.patch contains context and changes for
+OpenAI Symphony at commit be10a1b79df723d6d7612b5651c8522704dafb2e
+(https://github.com/openai/symphony). The patch modifies the upstream Elixir
+CLI, Linear adapter and client, and orchestrator, and adds an evaluation
+module and tests. The complete upstream project is checked out separately.
+
+The following notice is retained from that pinned upstream revision:
+
+Copyright 2025 OpenAI
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+Distributed under the License is distributed on an “AS IS” BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+Limitations under the License.

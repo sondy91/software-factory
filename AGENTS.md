@@ -26,7 +26,7 @@ This is versioned guidance. Runtime owner/transition enforcement is an AS-56 acc
 
 ## Scope and engineering
 
-Phase 1 evaluates pinned upstream Symphony natively on the current Mac, using one selected scratch repository, one controller, and Codex. An initial evaluation ran with operator-controlled publication; a separately authorized Elixir publisher remains to be proven live. Linux/Kubernetes, Go/Charm controls, gRPC, and additional harnesses are later gated work.
+Phase 1 evaluates pinned upstream Symphony natively on the current Mac, using one selected scratch repository, one controller, and Codex. A live run reached a draft PR using the Elixir coordinator and real GitHub publisher, with operator review and publication gates. Linux/Kubernetes, Go/Charm controls, gRPC, and additional harnesses are later gated work.
 
 - Prefer upstream reuse until evidence justifies custom code. A worker starts as an execution role, not a new microservice.
 - The controller owns eligibility, policy, claims, retries, and authoritative state. Clients request operations; harness adapters translate native protocols.

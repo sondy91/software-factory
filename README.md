@@ -65,4 +65,4 @@ Node.js 24+, Go (for managed security/workflow hooks), and pre-commit are develo
 - [gRPC concepts](https://grpc.io/docs/what-is-grpc/core-concepts/)
 - [OpenHands agent SDK](https://github.com/OpenHands/software-agent-sdk)
 
-References point to moving upstream documents. The evaluation must pin the code actually executed. No upstream source has been copied or vendored. A project license remains to be selected before external distribution.
+References point to moving upstream documents. The evaluation pins the code actually executed. This project is licensed under [Apache-2.0](LICENSE). The Symphony evaluation patch contains upstream code context; see [NOTICE](NOTICE) for the pinned source and attribution. The full upstream checkout remains separate.
