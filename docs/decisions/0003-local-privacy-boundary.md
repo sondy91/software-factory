@@ -8,8 +8,9 @@ A remote caller may request an explicitly delegated, typed operation from a loca
 
 ```mermaid
 flowchart LR
-    Cloud["Cloud caller: typed request"] --> Gateway["Local gateway: authenticate and authorize"]
+    Cloud["Cloud caller: typed request"]
     subgraph Host["User host: private execution boundary"]
+        Gateway["Local gateway: authenticate and authorize"]
         Gateway --> Model["Local model"]
         Gateway --> Runner["Sandboxed browser and tool runner"]
         Model --> Runner
@@ -19,6 +20,7 @@ flowchart LR
         Gateway --> Filter["Typed result and field allowlist"]
         Runner --> Filter
     end
+    Cloud --> Gateway
     Runner -->|"default-deny egress; approved destinations only"| Target["Approved account service"]
     Filter -->|"approved fields only"| Cloud
 ```
