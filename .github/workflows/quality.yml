@@ -8,7 +8,7 @@ permissions:
 jobs:
   quality:
     name: Repository quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,6 +19,15 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1 resolved 2026-11-09
+        with:
+          otp-version: "28.5"
+          elixir-version: "1.19.5-otp-28"
+          version-type: strict
+          install-hex: false
+          install-rebar: false
+      - name: Run standalone Elixir quality checks
+        run: npm run qa:elixir
       - name: Install locked development tooling
         run: npm ci --ignore-scripts
       - name: Run repository checks and full-history secret scan

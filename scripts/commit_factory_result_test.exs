@@ -35,7 +35,13 @@ defmodule FactoryCommitTest do
 
   test "rejects a changed diff and untracked files", c do
     assert_raise RuntimeError, ~r/reviewed hash/, fn ->
-      FactoryCommit.commit!(c.root, @issue, c.base, String.duplicate("0", 64), "docs: improve instructions")
+      FactoryCommit.commit!(
+        c.root,
+        @issue,
+        c.base,
+        String.duplicate("0", 64),
+        "docs: improve instructions"
+      )
     end
 
     File.write!(Path.join(c.root, "extra"), "unexpected")
@@ -49,11 +55,14 @@ defmodule FactoryCommitTest do
 
   test "rejects a wrong branch or pre-staged changes", c do
     git(c.root, ["switch", "-qc", "wrong-branch"])
+
     assert_raise RuntimeError, ~r/branch or base/, fn ->
       FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
     end
+
     git(c.root, ["switch", "-q", "factory-eval/#{@issue}"])
     git(c.root, ["add", "task.txt"])
+
     assert_raise RuntimeError, ~r/Index must be clean/, fn ->
       FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
     end
