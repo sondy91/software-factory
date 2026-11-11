@@ -13,7 +13,14 @@ defmodule FactoryCommitTest do
     git(root, ["init", "-q"])
     git(root, ["config", "user.name", "Test"])
     git(root, ["config", "user.email", "test@example.com"])
-    qa = if context[:fail_qa], do: "exit 1", else: "exit 0"
+
+    qa =
+      cond do
+        context[:fail_qa] -> "exit 1"
+        context[:mutate_qa] -> "echo altered > task.txt"
+        true -> "exit 0"
+      end
+
     File.write!(Path.join(root, "package.json"), ~s({"scripts":{"qa":"#{qa}"}}))
     File.write!(Path.join(root, "task.txt"), "before\n")
     git(root, ["add", "."])
@@ -21,8 +28,7 @@ defmodule FactoryCommitTest do
     base = git(root, ["rev-parse", "HEAD"]) |> String.trim()
     git(root, ["switch", "-qc", "factory-eval/#{@issue}"])
     File.write!(Path.join(root, "task.txt"), "after\n")
-    diff = git(root, ["diff", "--binary", "--no-ext-diff", "HEAD", "--"])
-    digest = :crypto.hash(:sha256, diff) |> Base.encode16(case: :lower)
+    digest = FactoryCommit.preview!(root, @issue, base) |> FactoryCommit.digest()
     %{root: root, base: base, digest: digest}
   end
 
@@ -33,7 +39,7 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
-  test "rejects a changed diff and untracked files", c do
+  test "rejects a changed snapshot including a newly added file", c do
     assert_raise RuntimeError, ~r/reviewed hash/, fn ->
       FactoryCommit.commit!(
         c.root,
@@ -46,11 +52,75 @@ defmodule FactoryCommitTest do
 
     File.write!(Path.join(c.root, "extra"), "unexpected")
 
-    assert_raise RuntimeError, ~r/Untracked/, fn ->
+    assert_raise RuntimeError, ~r/reviewed hash/, fn ->
       FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
     end
 
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+  end
+
+  test "reviews and commits added and renamed files", c do
+    File.rename!(Path.join(c.root, "task.txt"), Path.join(c.root, "renamed.txt"))
+    File.write!(Path.join(c.root, "new file.txt"), "new content\n")
+    diff = FactoryCommit.preview!(c.root, @issue, c.base)
+    assert diff =~ "new file.txt"
+    assert diff =~ "renamed.txt"
+    assert diff =~ "task.txt"
+    assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
+
+    commit =
+      FactoryCommit.commit!(c.root, @issue, c.base, FactoryCommit.digest(diff), "docs: add files")
+
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == commit
+    assert File.read!(Path.join(c.root, "new file.txt")) == "new content\n"
+  end
+
+  test "includes modes and hostile-looking names but not ignored files", c do
+    File.write!(Path.join(c.root, ".gitignore"), "ignored\n")
+    File.write!(Path.join(c.root, "ignored"), "not for the commit\n")
+    File.write!(Path.join(c.root, "--odd name"), "new\n")
+    File.chmod!(Path.join(c.root, "--odd name"), 0o755)
+    diff = FactoryCommit.preview!(c.root, @issue, c.base)
+    assert diff =~ "--odd name"
+    assert diff =~ "new file mode 100755"
+    refute diff =~ "not for the commit"
+
+    FactoryCommit.commit!(
+      c.root,
+      @issue,
+      c.base,
+      FactoryCommit.digest(diff),
+      "docs: add executable"
+    )
+
+    assert git(c.root, ["ls-files", "--", "ignored"]) == ""
+  end
+
+  test "rejects new symlinks without staging them", c do
+    File.ln_s!("/etc/passwd", Path.join(c.root, "link"))
+
+    assert_raise RuntimeError, ~r/symlinks/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base)
+    end
+
+    assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
+  end
+
+  test "ignores inherited Git directory and index overrides", c do
+    old_dir = System.get_env("GIT_DIR")
+    old_index = System.get_env("GIT_INDEX_FILE")
+
+    on_exit(fn ->
+      if old_dir, do: System.put_env("GIT_DIR", old_dir), else: System.delete_env("GIT_DIR")
+
+      if old_index,
+        do: System.put_env("GIT_INDEX_FILE", old_index),
+        else: System.delete_env("GIT_INDEX_FILE")
+    end)
+
+    System.put_env("GIT_DIR", "/nonexistent/parent-hook-git")
+    System.put_env("GIT_INDEX_FILE", "/nonexistent/parent-hook-index")
+    assert FactoryCommit.preview!(c.root, @issue, c.base) |> FactoryCommit.digest() == c.digest
   end
 
   test "rejects a wrong branch or pre-staged changes", c do
@@ -76,6 +146,17 @@ defmodule FactoryCommitTest do
 
     assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+  end
+
+  @tag :mutate_qa
+  test "rejects changes introduced by the quality gate without touching the index", c do
+    assert_raise RuntimeError, ~r/reviewed hash/, fn ->
+      FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
+    end
+
+    assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+    assert File.read!(Path.join(c.root, "task.txt")) == "altered\n"
   end
 
   defp git(root, args) do

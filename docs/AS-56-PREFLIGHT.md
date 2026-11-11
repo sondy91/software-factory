@@ -58,10 +58,11 @@ The adapter queries just the selected issue and revalidates it on refresh. It re
 
 ## Hand the result to review
 
-This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Review the worker's changes and test output. The worker leaves its result uncommitted because Codex protects `.git`. Install the locked dependencies in the worker checkout using `npm ci --ignore-scripts`, then record the hash of the exact reviewed diff:
+This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Review the worker's changes and test output. The worker leaves its result uncommitted because Codex protects `.git`. Install the locked dependencies in the worker checkout using `npm ci --ignore-scripts`, then preview the complete candidate snapshot, including new non-ignored files:
 
 ```sh
-git -C /path/to/worker diff --binary --no-ext-diff HEAD -- | shasum -a 256
+elixir scripts/commit_factory_result.exs --preview --workspace /path/to/worker \
+  --issue-id '<issue-uuid>' --base-commit '<base-sha>'
 ```
 
 From this factory checkout, run the host-side handoff with the verified issue UUID, the recorded base SHA, the reviewed hash and a conventional commit message:
@@ -72,7 +73,7 @@ elixir scripts/commit_factory_result.exs --workspace /path/to/worker \
   --diff-hash '<reviewed-sha256>' --message 'docs: clarify preflight'
 ```
 
-The handoff rejects unexpected branches, bases, staged or untracked files, and changed diffs; it runs `npm run qa` and checks the diff again before staging and committing. The commit is operator-created, not a worker commit. QA executes the checked-out repository's scripts on the host: use only the reviewed, trusted scratch repository. If a hook or commit fails, inspect the index before retrying. Preserve worker feedback as a proposal, not permission to change access.
+The preview uses a temporary Git index, prints the patch and its snapshot hash, and leaves the real index untouched; Git may write local objects while building the snapshot. The handoff rejects unexpected branches, bases, staged changes, changed snapshots, and changed symlinks or submodules; it runs `npm run qa` and checks the snapshot again before staging and committing. Ignored files are excluded; inspect them separately when relevant. If changes race staging, the handoff stops with the index retained for inspection. The commit is operator-created, not a worker commit. QA executes the checked-out repository's scripts on the host: use only the reviewed, trusted scratch repository. If a hook or commit fails, inspect the index before retrying. Preserve worker feedback as a proposal, not permission to change access.
 
 ## Preview and publish the draft PR
 
