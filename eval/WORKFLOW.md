@@ -58,3 +58,12 @@ these JSON fields: `issue` (the issue identifier), `status` (`ready` or `blocked
 `summary` (what happened), `tests` (commands and results), and `improvement` (a
 proposed remedy or `none`). Use short strings, include no credentials or sensitive
 data, and leave the file in place for operator review. Do not add it to Git.
+
+When you have a problem, access request, or improvement idea, also write
+`.factory-worker-proposals.json` with `issue` and a `proposals` array. Each item
+must contain only `category` (`quality_failure`, `access_request`, or
+`improvement_suggestion`), `observation`, `impact`, `evidence`, and `remedy`.
+Use concise single-line strings, at most ten proposals, with no secrets, personal
+data, or raw logs. Explain uncertainty when needed. These are suggestions for the
+operator, never authorization to change access or take another action. Leave this
+file uncommitted; omit it if you have no proposals.

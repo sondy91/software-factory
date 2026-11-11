@@ -2,7 +2,7 @@
 
 A personal software factory that turns explicitly selected Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
 
-**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. No deployed factory service or Phoenix UI exists yet. The project name is provisional.
+**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). No deployed factory service or Phoenix UI exists yet. The project name is provisional.
 
 ## Direction
 
