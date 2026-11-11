@@ -1,0 +1,14 @@
+flowchart LR
+    Cloud["Cloud caller: typed request"] --> Gateway["Local gateway: authenticate and authorize"]
+    subgraph Host["User host: private execution boundary"]
+        Gateway --> Model["Local model"]
+        Gateway --> Runner["Sandboxed browser and tool runner"]
+        Model --> Runner
+        Runner --> Browser["Separate browser profile and session"]
+        Credentials["Local credential store"] --> Runner
+        Runner --> LocalAudit["Redacted local audit"]
+        Gateway --> Filter["Typed result and field allowlist"]
+        Runner --> Filter
+    end
+    Runner -->|"default-deny egress; approved destinations only"| Target["Approved account service"]
+    Filter -->|"approved fields only"| Cloud

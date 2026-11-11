@@ -1,5 +1,7 @@
 # Phased delivery plan
 
+The later local personal-automation privacy boundary is proposed in [ADR 0003](decisions/0003-local-privacy-boundary.md); it is not part of the current evaluation's implemented protections.
+
 Prepared 2026-11-02; revised 2026-11-03 for local macOS evaluation and workflow guardrails. Working name: Software Factory.
 
 ## Objective
