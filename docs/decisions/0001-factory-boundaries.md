@@ -40,7 +40,7 @@ The initial outcome is one eligible Linear issue reaching a reviewable GitHub dr
 - **Isolation:** document the actual OS/container/VM boundary. A worktree and a BEAM process are not security sandboxes.
 - **Worker lifetime:** compare a per-attempt job with a long-running worker only after remote execution is needed.
 - **gRPC:** validate Go/Elixir interoperation and versioned message compatibility with the actual run protocol; compare against HTTP/event streaming.
-- **Publication and licensing:** choose a repository license and preserve upstream attribution before distribution; confirm before pushing.
+- **Publication and licensing:** Apache-2.0 was selected for this repository; retain applicable upstream notices before distribution. See [NOTICE](../../NOTICE).
 
 ## Consequences
 
