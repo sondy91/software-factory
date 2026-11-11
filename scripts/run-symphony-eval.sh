@@ -50,8 +50,26 @@ if ! mkdir "$lock"; then
   echo "This work root has a controller lock. Reconcile the prior controller before clearing it." >&2
   exit 2
 fi
-trap 'rmdir -- "$lock"' EXIT
+controller_pid=
+cleanup() {
+  if [[ -n "$controller_pid" ]] && kill -0 "$controller_pid" 2>/dev/null; then
+    kill -TERM "$controller_pid" 2>/dev/null || true
+    wait "$controller_pid" 2>/dev/null || true
+  fi
+  rmdir -- "$lock"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 cd -- "$upstream/elixir"
 mise exec -- mix build
-mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md"
+mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md" &
+controller_pid=$!
+if wait "$controller_pid"; then
+  controller_status=0
+else
+  controller_status=$?
+fi
+controller_pid=
+exit "$controller_status"

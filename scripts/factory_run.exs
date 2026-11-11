@@ -1,0 +1,414 @@
+for {flag, file, module} <- [
+      {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
+      {"FACTORY_HANDOFF_TEST", "commit_factory_result.exs", FactoryCommit},
+      {"FACTORY_PUBLISH_TEST", "publish_factory_result.exs", FactoryPublish}
+    ] do
+  System.put_env(flag, "1")
+  unless Code.ensure_loaded?(module), do: Code.require_file(file, __DIR__)
+end
+
+defmodule FactoryRun do
+  @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+  @issue_url ~r/\Ahttps:\/\/linear\.app\/austins-personal-workspace\/issue\/(AS-[0-9]+)(?:\/[a-z0-9-]+)?\z/
+  @sensitive ~r/(?:lin_api_|gh[pousr]_|github_pat_|sk-[A-Za-z0-9]|bearer\s+|-----BEGIN |[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i
+  @factory_root Path.dirname(__DIR__)
+
+  def start!(opts) do
+    %{
+      issue_id: issue_id,
+      issue_url: url,
+      repo: repo,
+      base: base,
+      upstream: upstream,
+      root: root,
+      timeout: timeout
+    } = opts
+
+    issue = if is_binary(url), do: Regex.run(@issue_url, url)
+
+    unless is_binary(issue_id) and Regex.match?(@uuid, issue_id) and not is_nil(issue) and
+             is_binary(root) and Path.type(root) == :absolute and is_binary(upstream) and
+             Path.type(upstream) == :absolute and is_integer(timeout) and timeout in 10..3600,
+           do:
+             raise(
+               "Provide an issue UUID and URL, absolute upstream and new run paths, and timeout of 10–3600 seconds"
+             )
+
+    if System.get_env("LINEAR_API_KEY") in [nil, ""], do: raise("LINEAR_API_KEY is required")
+    if System.get_env("CODEX_HOME") in [nil, ""], do: raise("A dedicated CODEX_HOME is required")
+    expected_issue = Enum.at(issue, 1)
+
+    preflight =
+      case System.cmd(
+             "node",
+             [Path.join(@factory_root, "scripts/factory-preflight.mjs"), issue_id],
+             stderr_to_stdout: true
+           ) do
+        {output, 0} -> output
+        _ -> raise "Live preflight failed; inspect eligibility and credentials"
+      end
+
+    case JSON.decode(preflight) do
+      {:ok, %{"issue" => ^expected_issue, "eligible" => true}} -> :ok
+      _ -> raise "Live preflight did not verify the selected issue and URL"
+    end
+
+    case File.lstat(root) do
+      {:error, :enoent} -> :ok
+      _ -> raise "Run path already exists; preserve and reconcile it"
+    end
+
+    unless File.dir?(Path.dirname(root)), do: raise("Run parent directory does not exist")
+    File.mkdir!(root)
+    File.chmod!(root, 0o700)
+    scratch = Path.join(root, "scratch")
+    work = Path.join(root, "work")
+    File.mkdir!(work)
+
+    prepared =
+      FactoryPrepare.prepare!(repo, base, issue_id, scratch, "git@github.com:#{repo}.git")
+
+    state = %{
+      "issue_id" => issue_id,
+      "issue_key" => Enum.at(issue, 1),
+      "issue_url" => url,
+      "repo" => repo,
+      "base" => base,
+      "base_sha" => prepared.commit,
+      "scratch" => scratch,
+      "work" => work,
+      "workspace" => Path.join(work, Enum.at(issue, 1))
+    }
+
+    write_new!(Path.join(root, "run.json"), JSON.encode!(state))
+    script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
+    ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
+
+    result =
+      supervise!(
+        System.find_executable("bash"),
+        [script, upstream, scratch, work, issue_id, ack],
+        timeout * 1000,
+        Path.join(root, "controller-output.log")
+      )
+
+    unless result == 0,
+      do:
+        raise(
+          "Controller exited with status #{result}; preserve the run and reconcile processes and logs"
+        )
+
+    validate_run!(root)
+    IO.puts("Worker finished. Review report: #{Path.join(root, "report.json")}")
+
+    IO.puts(
+      "Run snapshot before committing: elixir scripts/factory_run.exs snapshot --root #{root}"
+    )
+
+    state
+  end
+
+  def validate_run!(root, allow_blocked \\ false) do
+    state = state!(root)
+
+    case File.lstat(Path.join(state["work"], ".controller-lock")) do
+      {:error, :enoent} -> :ok
+      _ -> raise "Controller lock exists; reconcile processes before continuing"
+    end
+
+    outcome = read_object!(Path.join(state["work"], ".factory-outcome.json"), 2048)
+
+    unless outcome["issue_id"] == state["issue_id"] and outcome["outcome"] == "finished",
+      do: raise("Worker outcome is missing, blocked, or failed; inspect the preserved run")
+
+    report_path = Path.join(state["workspace"], ".factory-worker-report.json")
+    report = read_object!(report_path, 16_384)
+    required = ~w(issue status summary tests improvement)
+
+    unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
+             report["issue"] == state["issue_key"] and
+             report["status"] in ["ready", "blocked"] and
+             Enum.all?(required, fn key ->
+               value = report[key]
+
+               is_binary(value) and byte_size(value) in 1..3000 and
+                 not Regex.match?(@sensitive, value)
+             end),
+           do:
+             raise(
+               "Worker report is malformed or contains sensitive-looking text; review it locally"
+             )
+
+    target = Path.join(root, "report.json")
+    encoded = JSON.encode!(report)
+
+    case File.read(target) do
+      {:ok, ^encoded} -> :ok
+      {:error, :enoent} -> write_new!(target, encoded)
+      _ -> raise "Saved report differs; reconcile before continuing"
+    end
+
+    if report["status"] == "blocked" and not allow_blocked do
+      unless File.regular?(Path.join(root, "resolution.json")),
+        do: raise("Worker requested input; inspect the preserved report")
+
+      resolution = read_object!(Path.join(root, "resolution.json"), 8192)
+
+      unless resolution["report_sha256"] == hash(encoded) and
+               is_binary(resolution["snapshot_sha256"]) and
+               is_binary(resolution["evidence"]) and resolution["evidence"] != "",
+             do: raise("Worker resolution does not match the preserved report")
+    end
+
+    {state, report}
+  end
+
+  def snapshot!(root) do
+    {state, report} = validate_run!(root)
+    diff = FactoryCommit.preview!(state["workspace"], state["issue_id"], state["base_sha"])
+    if diff == "", do: raise("Worker produced no reviewable changes")
+    digest = FactoryCommit.digest(diff)
+
+    if report["status"] == "blocked" do
+      resolution = read_object!(Path.join(root, "resolution.json"), 8192)
+
+      unless resolution["snapshot_sha256"] == digest,
+        do: raise("Resolved snapshot changed; reconcile the run")
+    end
+
+    {diff, digest}
+  end
+
+  def resolve!(root, evidence) do
+    {state, report} = validate_run!(root, true)
+    unless report["status"] == "blocked", do: raise("Worker did not report a blocker")
+
+    unless is_binary(evidence) and byte_size(evidence) in 1..3000 and
+             not Regex.match?(@sensitive, evidence),
+           do: raise("Provide reviewed resolution evidence without sensitive-looking text")
+
+    path = Path.join(root, "resolution.json")
+    if File.exists?(path), do: raise("Resolution record exists; reconcile before retrying")
+
+    {_, status} =
+      System.cmd("npm", ["run", "qa"],
+        cd: state["workspace"],
+        into: IO.stream(:stdio, :line),
+        stderr_to_stdout: true
+      )
+
+    unless status == 0, do: raise("Operator quality checks failed; blocker remains")
+    diff = FactoryCommit.preview!(state["workspace"], state["issue_id"], state["base_sha"])
+    if diff == "", do: raise("Worker produced no reviewable changes")
+
+    resolution = %{
+      "report_sha256" => hash(JSON.encode!(report)),
+      "snapshot_sha256" => FactoryCommit.digest(diff),
+      "evidence" => evidence
+    }
+
+    write_new!(path, JSON.encode!(resolution))
+    resolution
+  end
+
+  def commit!(root, digest, message) do
+    {state, _} = validate_run!(root)
+    record = Path.join(root, "commit.json")
+    if File.exists?(record), do: raise("Commit record exists; reconcile before retrying")
+    {_, current_digest} = snapshot!(root)
+
+    unless current_digest == digest,
+      do: raise("Commit requires the reviewed hash of the current snapshot")
+
+    commit =
+      FactoryCommit.commit!(
+        state["workspace"],
+        state["issue_id"],
+        state["base_sha"],
+        digest,
+        message
+      )
+
+    write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
+    commit
+  end
+
+  def publication!(root, evidence) do
+    {state, _} = validate_run!(root)
+    record = read_object!(Path.join(root, "commit.json"), 2048)
+
+    if not is_binary(evidence) or evidence == "" or Regex.match?(@sensitive, evidence),
+      do: raise("Provide reviewed evidence without sensitive-looking text")
+
+    FactoryPublish.prepare!(%{
+      workspace: state["workspace"],
+      issue_id: state["issue_id"],
+      issue_url: state["issue_url"],
+      repo: state["repo"],
+      base: state["base"],
+      base_sha: state["base_sha"],
+      commit: record["commit"],
+      evidence: evidence
+    })
+  end
+
+  def supervise!(executable, args, timeout_ms, log_path \\ nil)
+      when is_binary(executable) and is_list(args) and timeout_ms > 0 do
+    log = if log_path, do: File.open!(log_path, [:write, :exclusive, :binary]), else: nil
+    if log_path, do: File.chmod!(log_path, 0o600)
+
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: args,
+        env: [{~c"FACTORY_EVAL_AUTOSTOP", ~c"1"}]
+      ])
+
+    {_, pid} = Port.info(port, :os_pid)
+
+    try do
+      wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
+    after
+      if log, do: File.close(log)
+    end
+  end
+
+  defp wait!(port, pid, deadline, log) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      System.cmd("kill", ["-TERM", Integer.to_string(pid)], stderr_to_stdout: true)
+
+      receive do
+        {^port, {:exit_status, _}} -> :ok
+      after
+        5_000 -> :ok
+      end
+
+      raise "Run deadline exceeded; reconcile controller and worker processes before retrying"
+    end
+
+    receive do
+      {^port, {:data, data}} ->
+        if log, do: IO.binwrite(log, data)
+        wait!(port, pid, deadline, log)
+
+      {^port, {:exit_status, status}} ->
+        status
+    after
+      min(remaining, 1_000) -> wait!(port, pid, deadline, log)
+    end
+  end
+
+  defp state!(root) do
+    unless is_binary(root) and Path.type(root) == :absolute,
+      do: raise("Provide an absolute run root")
+
+    state = read_object!(Path.join(root, "run.json"), 8192)
+    keys = ~w(issue_id issue_key issue_url repo base base_sha scratch work workspace)
+
+    unless Enum.all?(keys, &(is_binary(state[&1]) and state[&1] != "")),
+      do: raise("Run record is incomplete")
+
+    unless Regex.match?(@uuid, state["issue_id"]) and
+             Regex.match?(~r/\AAS-[0-9]+\z/, state["issue_key"]),
+           do: raise("Run issue identity is invalid")
+
+    unless state["scratch"] == Path.join(root, "scratch") and
+             state["work"] == Path.join(root, "work") and
+             state["workspace"] == Path.join(state["work"], state["issue_key"]),
+           do: raise("Run paths do not match the recorded root")
+
+    state
+  end
+
+  defp read_object!(path, max) do
+    case File.lstat(path) do
+      {:ok, %{type: :regular, size: size}} when size > 0 and size <= max ->
+        case JSON.decode(File.read!(path)) do
+          {:ok, object} when is_map(object) -> object
+          _ -> raise "Invalid JSON record: #{Path.basename(path)}"
+        end
+
+      _ ->
+        raise "Missing, unsafe, or oversized record: #{Path.basename(path)}"
+    end
+  end
+
+  defp write_new!(path, contents) do
+    File.write!(path, contents, [:write, :exclusive])
+    File.chmod!(path, 0o600)
+  end
+
+  defp hash(value), do: :crypto.hash(:sha256, value) |> Base.encode16(case: :lower)
+end
+
+if System.get_env("FACTORY_RUN_TEST") != "1" do
+  {options, args, invalid} =
+    OptionParser.parse(System.argv(),
+      strict: [
+        repo: :string,
+        base: :string,
+        issue_id: :string,
+        issue_url: :string,
+        upstream: :string,
+        root: :string,
+        timeout: :integer,
+        snapshot_sha: :string,
+        message: :string,
+        evidence: :string,
+        approve: :string
+      ]
+    )
+
+  try do
+    if invalid != [], do: raise("Unexpected options")
+
+    case args do
+      ["start"] ->
+        FactoryRun.start!(%{
+          issue_id: options[:issue_id],
+          issue_url: options[:issue_url],
+          repo: options[:repo],
+          base: options[:base] || "main",
+          upstream: options[:upstream],
+          root: options[:root],
+          timeout: options[:timeout] || 900
+        })
+
+      ["snapshot"] ->
+        {diff, digest} = FactoryRun.snapshot!(options[:root])
+        IO.write(diff)
+        IO.puts("\nSnapshot SHA-256: #{digest}")
+
+      ["resolve"] ->
+        FactoryRun.resolve!(options[:root], options[:evidence])
+        IO.puts("Blocker resolution recorded; review the snapshot before committing")
+
+      ["commit"] ->
+        IO.puts(
+          "Operator-created commit: #{FactoryRun.commit!(options[:root], options[:snapshot_sha], options[:message])}"
+        )
+
+      ["plan"] ->
+        {plan, digest} = FactoryRun.publication!(options[:root], options[:evidence])
+
+        IO.puts(
+          "Repository: #{plan.repo}\nBranch: #{plan.branch}\nBase: #{plan.base} #{plan.base_sha}\nCommit: #{plan.commit}\nTitle: #{plan.title}\n\n#{plan.body}\nApproval SHA-256: #{digest}"
+        )
+
+      ["publish"] ->
+        {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
+        IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
+
+      _ ->
+        raise "Use start, resolve, snapshot, commit, plan, or publish"
+    end
+  rescue
+    e ->
+      IO.puts(:stderr, Exception.message(e))
+      System.halt(1)
+  end
+end

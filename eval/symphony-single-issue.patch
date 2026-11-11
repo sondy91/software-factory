@@ -1,3 +1,24 @@
+diff --git a/elixir/lib/symphony_elixir/cli.ex b/elixir/lib/symphony_elixir/cli.ex
+index 63f62b9..3ef47a3 100644
+--- a/elixir/lib/symphony_elixir/cli.ex
++++ b/elixir/lib/symphony_elixir/cli.ex
+@@ -188,8 +188,14 @@ defmodule SymphonyElixir.CLI do
+         receive do
+           {:DOWN, ^ref, :process, ^pid, reason} ->
+             case reason do
+-              :normal -> System.halt(0)
+-              _ -> System.halt(1)
++              :normal ->
++                System.halt(0)
++
++              :shutdown ->
++                if SymphonyElixir.Linear.Evaluation.successful_shutdown?(), do: System.halt(0), else: System.halt(1)
++
++              _ ->
++                System.halt(1)
+             end
+         end
+     end
 diff --git a/elixir/lib/symphony_elixir/linear/adapter.ex b/elixir/lib/symphony_elixir/linear/adapter.ex
 index d281154..1311a42 100644
 --- a/elixir/lib/symphony_elixir/linear/adapter.ex
@@ -148,10 +169,10 @@ index fb32b60..2131052 100644
    def normalize_issue_for_test(issue) when is_map(issue) do
 diff --git a/elixir/lib/symphony_elixir/linear/evaluation.ex b/elixir/lib/symphony_elixir/linear/evaluation.ex
 new file mode 100644
-index 0000000..0971d14
+index 0000000..e9a2778
 --- /dev/null
 +++ b/elixir/lib/symphony_elixir/linear/evaluation.ex
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,105 @@
 +defmodule SymphonyElixir.Linear.Evaluation do
 +  @moduledoc false
 +
@@ -165,10 +186,50 @@ index 0000000..0971d14
 +
 +  def selected_issue_id, do: System.get_env("FACTORY_EVAL_ISSUE_ID")
 +
++  def successful_shutdown? do
++    root = System.get_env("FACTORY_EVAL_WORK_ROOT")
++    issue_id = selected_issue_id()
++
++    with "1" <- System.get_env("FACTORY_EVAL_AUTOSTOP"),
++         true <- is_binary(root) and Path.type(root) == :absolute,
++         true <- is_binary(issue_id) and Regex.match?(@uuid, issue_id),
++         {:ok, data} <- File.read(Path.join(root, ".factory-outcome.json")),
++         {:ok, %{"issue_id" => ^issue_id, "outcome" => "finished"}} <- Jason.decode(data) do
++      true
++    else
++      _ -> false
++    end
++  end
++
 +  def attempted?(issue_id) do
 +    case System.get_env("FACTORY_EVAL_WORK_ROOT") do
 +      root when is_binary(root) and root != "" -> File.exists?(Path.join(root, ".attempt-" <> issue_id))
 +      _ -> false
++    end
++  end
++
++  def write_outcome!(root, issue_id, outcome, session_id) do
++    unless is_binary(root) and Path.type(root) == :absolute and Regex.match?(@uuid, issue_id) and
++             outcome in ["finished", "blocked", "failed"] do
++      raise "invalid evaluation outcome"
++    end
++
++    session = if is_binary(session_id) and Regex.match?(~r/\A[a-zA-Z0-9_-]{1,128}\z/, session_id), do: session_id, else: "unavailable"
++    result = Jason.encode!(%{issue_id: issue_id, outcome: outcome, session_id: session})
++    File.write!(Path.join(root, ".factory-outcome.json"), result, [:write, :exclusive])
++  end
++
++  def finish_if_requested(issue_id, outcome, session_id) do
++    if System.get_env("FACTORY_EVAL_AUTOSTOP") == "1" do
++      code =
++        try do
++          write_outcome!(System.get_env("FACTORY_EVAL_WORK_ROOT"), issue_id, outcome, session_id)
++          if outcome == "finished", do: 0, else: 1
++        rescue
++          _ -> 1
++        end
++
++      Task.start(fn -> System.stop(code) end)
 +    end
 +  end
 +
@@ -218,16 +279,18 @@ index 0000000..0971d14
 +  end
 +end
 diff --git a/elixir/lib/symphony_elixir/orchestrator.ex b/elixir/lib/symphony_elixir/orchestrator.ex
-index b52e991..20f20d7 100644
+index b52e991..2e637e7 100644
 --- a/elixir/lib/symphony_elixir/orchestrator.ex
 +++ b/elixir/lib/symphony_elixir/orchestrator.ex
-@@ -206,28 +206,36 @@ defmodule SymphonyElixir.Orchestrator do
+@@ -206,28 +206,39 @@ defmodule SymphonyElixir.Orchestrator do
    end
  
    defp handle_agent_down(:normal, state, issue_id, running_entry, session_id) do
 -    if input_required_blocker?(running_entry) do
 -      block_input_required_agent_down(state, issue_id, running_entry, session_id, :normal)
 +    if System.get_env("FACTORY_EVAL_ISSUE_ID") == issue_id do
++      outcome = if input_required_blocker?(running_entry), do: "blocked", else: "finished"
++      SymphonyElixir.Linear.Evaluation.finish_if_requested(issue_id, outcome, session_id)
 +      block_issue_from_entry(state, issue_id, running_entry, "Evaluation attempt completed; operator review required")
      else
 -      Logger.info("Agent task completed for issue_id=#{issue_id} session_id=#{session_id}; scheduling active-state continuation check")
@@ -262,6 +325,7 @@ index b52e991..20f20d7 100644
 -    if input_required_blocker?(running_entry) do
 -      block_input_required_agent_down(state, issue_id, running_entry, session_id, reason)
 +    if System.get_env("FACTORY_EVAL_ISSUE_ID") == issue_id do
++      SymphonyElixir.Linear.Evaluation.finish_if_requested(issue_id, "failed", session_id)
 +      block_issue_from_entry(state, issue_id, running_entry, "Evaluation attempt failed; operator review required: #{inspect(reason)}")
      else
 -      retry_agent_down(state, issue_id, running_entry, session_id, reason)
@@ -275,10 +339,10 @@ index b52e991..20f20d7 100644
  
 diff --git a/elixir/test/symphony_elixir/factory_evaluation_test.exs b/elixir/test/symphony_elixir/factory_evaluation_test.exs
 new file mode 100644
-index 0000000..1c543ae
+index 0000000..fe38ab7
 --- /dev/null
 +++ b/elixir/test/symphony_elixir/factory_evaluation_test.exs
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,175 @@
 +defmodule SymphonyElixir.FactoryEvaluationTest do
 +  use ExUnit.Case, async: false
 +
@@ -364,6 +428,48 @@ index 0000000..1c543ae
 +    File.mkdir_p!(Path.join(root, ".attempt-#{@issue_id}"))
 +    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
 +    assert {:ok, [%Issue{id: @issue_id}]} = Adapter.fetch_issues_by_ids([@issue_id])
++  end
++
++  test "records only a bounded outcome and refuses to overwrite it" do
++    root = Path.join(System.tmp_dir!(), "factory-outcome-#{System.unique_integer([:positive])}")
++    File.mkdir_p!(root)
++    on_exit(fn -> File.rm_rf!(root) end)
++    alias SymphonyElixir.Linear.Evaluation
++    Evaluation.write_outcome!(root, @issue_id, "finished", "session-123")
++
++    assert %{"issue_id" => @issue_id, "outcome" => "finished", "session_id" => "session-123"} =
++             root |> Path.join(".factory-outcome.json") |> File.read!() |> Jason.decode!()
++
++    assert_raise File.Error, fn -> Evaluation.write_outcome!(root, @issue_id, "failed", "session-123") end
++  end
++
++  test "recognizes only the selected finished evaluation during shutdown" do
++    root = Path.join(System.tmp_dir!(), "factory-exit-#{System.unique_integer([:positive])}")
++    File.mkdir_p!(root)
++    previous = for key <- ~w(FACTORY_EVAL_WORK_ROOT FACTORY_EVAL_AUTOSTOP), into: %{}, do: {key, System.get_env(key)}
++
++    on_exit(fn ->
++      for {key, value} <- previous, do: if(value, do: System.put_env(key, value), else: System.delete_env(key))
++      File.rm_rf!(root)
++    end)
++
++    System.put_env("FACTORY_EVAL_WORK_ROOT", root)
++    System.put_env("FACTORY_EVAL_AUTOSTOP", "1")
++    refute SymphonyElixir.Linear.Evaluation.successful_shutdown?()
++    SymphonyElixir.Linear.Evaluation.write_outcome!(root, @issue_id, "finished", "session")
++    assert SymphonyElixir.Linear.Evaluation.successful_shutdown?()
++    System.put_env("FACTORY_EVAL_ISSUE_ID", "other")
++    refute SymphonyElixir.Linear.Evaluation.successful_shutdown?()
++  end
++
++  test "rejects invalid outcomes and removes untrusted session text" do
++    root = Path.join(System.tmp_dir!(), "factory-outcome-#{System.unique_integer([:positive])}")
++    File.mkdir_p!(root)
++    on_exit(fn -> File.rm_rf!(root) end)
++    alias SymphonyElixir.Linear.Evaluation
++    assert_raise RuntimeError, fn -> Evaluation.write_outcome!(root, @issue_id, "other", "test") end
++    Evaluation.write_outcome!(root, @issue_id, "failed", "unsafe\ntext")
++    assert %{"session_id" => "unavailable"} = root |> Path.join(".factory-outcome.json") |> File.read!() |> Jason.decode!()
 +  end
 +
 +  test "rejects bad configuration and avoids any read for an invalid UUID" do

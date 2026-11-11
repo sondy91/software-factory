@@ -28,6 +28,36 @@ Observe the run and capture a controlled restart with the same work root and att
 
 ## Run the patched evaluation
 
+### Coordinated single-issue run
+
+The host coordinator joins the existing preparation, worker, snapshot, commit, and publisher steps. It still requires an explicitly selected eligible issue and a separately approved push. Set `LINEAR_API_KEY` and the dedicated `CODEX_HOME`, then start with a new absolute run root outside the checkouts:
+
+```sh
+elixir scripts/factory_run.exs start --repo owner/repository --base main \
+  --issue-id '<issue-uuid>' --issue-url '<linear-issue-url>' \
+  --upstream /path/to/patched-symphony --root /path/to/new-run --timeout 900
+```
+
+The coordinator preserves the run, a bounded worker report, and controller output. The run directory and output may contain sensitive information: keep them private and review before sharing. Basic secret-pattern checks are not a complete sanitizer. If a run fails or times out, inspect the logs and confirm the controller and worker processes have stopped before any recovery; do not delete its attempt marker or blindly retry. Each new run root permits another attempt.
+
+If the worker reports a blocker, review its original report and resolve the actual problem on the host. For example, install locked dependencies with `npm ci --ignore-scripts` in the worker workspace. Record the operator's resolution and run the host quality gate:
+
+```sh
+elixir scripts/factory_run.exs resolve --root /path/to/new-run \
+  --evidence 'Installed locked dependencies and resolved the reported validation blocker'
+```
+
+Resolution preserves the original report and binds the reviewed changes to it; it is an operator judgment, not automatic proof that every blocker was addressed. The host executes the repository's QA scripts, so use a trusted repository and inspect worker changes first. Preview the candidate and commit only the reviewed hash:
+
+```sh
+elixir scripts/factory_run.exs snapshot --root /path/to/new-run
+elixir scripts/factory_run.exs commit --root /path/to/new-run \
+  --snapshot-sha '<reviewed-sha256>' --message 'docs: clarify preflight'
+elixir scripts/factory_run.exs plan --root /path/to/new-run --evidence 'QA passed'
+```
+
+Review the plan and obtain explicit authorization for its push. Repeat the plan inputs with `publish --approve '<approval-sha256>'` to push and open the draft. A failed publication may already have created a remote branch or PR; inspect remote state before retrying. CI, review, issue transitions, and merging remain separate operator steps.
+
 Apply the [single-issue adapter patch](../eval/symphony-single-issue.patch) to a separate upstream checkout at the pinned commit. From that checkout, use mise to install the pinned toolchain and run the focused test.
 
 ```sh
