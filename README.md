@@ -22,6 +22,8 @@ These are proposed architectural choices, not claims about completed functionali
 3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
 4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
 
+The standalone [scoped access experiment](docs/SCOPED-ACCESS.md) tests explicit operator decisions for one local receipt operation. It is not a credential broker or a worker authorization integration.
+
 ## Tracking
 
 - [Linear project: Software Factory](https://linear.app/austins-personal-workspace/project/software-factory-e5edc669c648)
