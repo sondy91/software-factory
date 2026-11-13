@@ -113,6 +113,9 @@ defmodule FactoryRun do
   def validate_run!(root, allow_blocked \\ false) do
     state = state!(root)
 
+    if File.exists?(Path.join(root, "continuation.json")),
+      do: raise("Continuation requires operator reconciliation before delivery gates")
+
     case File.lstat(Path.join(state["work"], ".controller-lock")) do
       {:error, :enoent} -> :ok
       _ -> raise "Controller lock exists; reconcile processes before continuing"
@@ -216,6 +219,7 @@ defmodule FactoryRun do
       "report_sha256" => hash(JSON.encode!(report)),
       "report" => report,
       "proposals" => proposals,
+      "worker_outcome" => review_outcome!(state["work"]),
       "access_request" => WorkerAccess.intake!(state["workspace"], hash(Path.expand(root))),
       "classification" => if(proposals == [], do: "not supplied", else: "worker supplied"),
       "authority" => "Non-executable; Austin reviews evidence and decides any separate action"
@@ -227,22 +231,49 @@ defmodule FactoryRun do
     case File.lstat(target) do
       {:error, :enoent} ->
         write_new!(target, encoded)
+        review
 
       {:ok, %{type: :regular}} ->
-        unless File.read!(target) == encoded,
-          do: raise("Saved review differs; reconcile before continuing")
+        saved = File.read!(target)
+        legacy = Map.delete(review, "worker_outcome")
+        older = Map.delete(legacy, "access_request")
+
+        cond do
+          saved == encoded -> review
+          saved == JSON.encode!(legacy) -> legacy
+          is_nil(review["access_request"]) and saved == JSON.encode!(older) -> older
+          true -> raise "Saved review differs; reconcile before continuing"
+        end
 
       _ ->
         raise("Unsafe operator review record")
     end
+  end
 
-    review
+  defp review_outcome!(work) do
+    path = Path.join(work, ".factory-outcome.json")
+
+    case File.lstat(path) do
+      {:error, :enoent} -> nil
+      _ -> read_object!(path, 2048)
+    end
   end
 
   # Invoke from an operator-owned IEx process after inspecting the exact review.
   def access_session!(root) do
     review = review!(root)
     WorkerAccess.start_link(root, review["access_request"])
+  end
+
+  # Separate opt-in: legacy read-only sessions cannot launch a worker.
+  def continuation_session!(root) do
+    review = review!(root)
+    binding = WorkerContinuation.binding!(root, review, state!(root))
+
+    case WorkerAccess.start_link(root, review["access_request"], binding) do
+      {:ok, pid} -> {:ok, pid, binding}
+      error -> error
+    end
   end
 
   defp valid_proposal?(entry) when is_map(entry) do

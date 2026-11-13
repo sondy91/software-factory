@@ -22,7 +22,7 @@ These are proposed architectural choices, not claims about completed functionali
 3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
 4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
 
-The [scoped access handoff](docs/SCOPED-ACCESS.md) preserves bounded worker requests and separates operator decisions for a fixed read of the approved base revision. It requires an isolated operator runtime and is not a credential broker.
+The [scoped access handoff](docs/SCOPED-ACCESS.md) preserves bounded worker requests and separates operator decisions for a fixed read of the approved base revision. It also supports one explicitly approved fresh-session worker continuation with preserved lineage and no automatic retry. It requires an isolated operator runtime and is not a credential broker.
 
 ## Tracking
 

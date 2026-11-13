@@ -1,0 +1,219 @@
+System.put_env("FACTORY_RUN_TEST", "1")
+unless Code.ensure_loaded?(FactoryRun), do: Code.require_file("factory_run.exs", __DIR__)
+ExUnit.start()
+
+defmodule WorkerContinuationTest do
+  use ExUnit.Case, async: false
+  @issue "11111111-1111-1111-1111-111111111111"
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "continuation-#{System.unique_integer([:positive])}")
+    work = Path.join(root, "work")
+    workspace = Path.join(work, "AS-999")
+    File.mkdir_p!(workspace)
+    bin = Path.join(root, "bin")
+    File.mkdir!(bin)
+
+    File.write!(
+      Path.join(bin, "codex"),
+      ~S"""
+      #!/bin/bash
+      [[ -c /dev/stdin ]] || exit 9
+      printf '%s\n' "$@" > "$HOME/args"
+      [[ "$*" =~ Approved\ result:\ ([0-9a-f]{40}) ]] || exit 2
+      result="${BASH_REMATCH[1]}"
+      while [[ $# -gt 0 ]]; do
+        if [[ "$1" == -C ]]; then workspace="$2"; break; fi
+        shift
+      done
+      printf '%s' "$result" > "$workspace/task-result"
+      printf continued > "$HOME/continued"
+      """
+    )
+
+    File.chmod!(Path.join(bin, "codex"), 0o700)
+    env = for key <- ~w(HOME PATH CODEX_HOME), into: %{}, do: {key, System.get_env(key)}
+    System.put_env("HOME", root)
+    System.put_env("CODEX_HOME", root)
+    System.put_env("PATH", bin <> ":" <> env["PATH"])
+
+    on_exit(fn ->
+      for {key, value} <- env,
+          do: if(value, do: System.put_env(key, value), else: System.delete_env(key))
+
+      File.rm_rf!(root)
+    end)
+
+    state = %{
+      "issue_id" => @issue,
+      "issue_key" => "AS-999",
+      "issue_url" => "fixture",
+      "repo" => "owner/repo",
+      "base" => "main",
+      "base_sha" => String.duplicate("a", 40),
+      "scratch" => Path.join(root, "scratch"),
+      "work" => work,
+      "workspace" => workspace
+    }
+
+    File.write!(Path.join(root, "run.json"), JSON.encode!(state))
+
+    File.write!(
+      Path.join(work, ".factory-outcome.json"),
+      JSON.encode!(%{issue_id: @issue, outcome: "blocked", session_id: "native-thread-turn"})
+    )
+
+    report = %{
+      issue: "AS-999",
+      status: "blocked",
+      summary: "Need base to finish task",
+      tests: "pending",
+      improvement: "none"
+    }
+
+    File.write!(Path.join(workspace, ".factory-worker-report.json"), JSON.encode!(report))
+    run = :crypto.hash(:sha256, root) |> Base.encode16(case: :lower)
+
+    r = %{
+      "id" => "base-one",
+      "run" => run,
+      "operation" => "read",
+      "target" => "run.base_sha",
+      "reason" => "Compare base",
+      "evidence" => "Stopped at base check",
+      "expires_at" => System.system_time(:second) + 120
+    }
+
+    File.write!(Path.join(workspace, ".factory-worker-access.json"), JSON.encode!(r))
+    %{root: root, workspace: workspace, work: work, r: r, bin: bin}
+  end
+
+  test "review, explicit approval, fixed result and one bounded continuation", c do
+    review = FactoryRun.review!(c.root)
+    assert review["access_request"] == c.r
+    refute File.exists?(Path.join(c.root, "continued"))
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    assert b["session"] == "native-thread-turn"
+    assert b["issue_id"] == @issue
+    assert b["request"] == c.r
+    assert {:error, :not_approved} = WorkerAccess.continue(pid, c.r, b)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    assert :ok = WorkerAccess.continue(pid, c.r, b)
+    assert File.read!(Path.join(c.root, "continued")) == "continued"
+    assert File.read!(Path.join(c.workspace, "task-result")) == String.duplicate("a", 40)
+    args = File.read!(Path.join(c.root, "args"))
+    assert args =~ String.duplicate("a", 40)
+    assert args =~ "--sandbox\nworkspace-write"
+    refute args =~ "--ignore-rules"
+    refute args =~ "--ignore-user-config"
+    assert args =~ "native-thread-turn"
+    refute args =~ c.r["id"]
+    assert {:error, :not_approved} = WorkerAccess.continue(pid, c.r, b)
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self(), b})
+    assert_raise RuntimeError, ~r/reconciliation/, fn -> FactoryRun.validate_run!(c.root) end
+  end
+
+  test "denial and foreign caller cannot deliver", c do
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+
+    assert {:error, :not_operator} =
+             Task.async(fn -> WorkerAccess.continue(pid, c.r, b) end) |> Task.await()
+
+    :ok = WorkerAccess.decide(pid, c.r, :deny)
+    assert {:error, :not_approved} = WorkerAccess.continue(pid, c.r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "stale lineage invalidates approval", c do
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+
+    assert {:error, :stale_or_changed} =
+             WorkerAccess.continue(pid, c.r, %{b | "session" => "other"})
+
+    assert {:error, :not_approved} = WorkerAccess.continue(pid, c.r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "changed request, outcome or active controller prevents launch", c do
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    File.mkdir!(Path.join(c.work, ".controller-lock"))
+    assert {:error, :stale_or_changed} = WorkerAccess.continue(pid, c.r, b)
+    File.rmdir!(Path.join(c.work, ".controller-lock"))
+
+    File.write!(
+      Path.join(c.workspace, ".factory-worker-access.json"),
+      JSON.encode!(%{c.r | "reason" => "changed"})
+    )
+
+    assert {:error, :stale_or_changed} = WorkerAccess.continue(pid, c.r, b)
+    File.write!(Path.join(c.work, ".factory-outcome.json"), "{}")
+    assert {:error, :stale_or_changed} = WorkerAccess.continue(pid, c.r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "expired approval cannot deliver", c do
+    r = %{c.r | "expires_at" => System.system_time(:second) + 1}
+    File.write!(Path.join(c.workspace, ".factory-worker-access.json"), JSON.encode!(r))
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, r, :approve)
+    Process.sleep(1100)
+    assert {:error, :stale_or_changed} = WorkerAccess.continue(pid, r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "failure retains locks and prevents retry or restart", c do
+    File.write!(Path.join(c.bin, "codex"), "#!/bin/bash\nexit 3\n")
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    assert {:error, :reconcile} = WorkerAccess.continue(pid, c.r, b)
+    assert File.dir?(Path.join(c.work, ".controller-lock"))
+    assert File.read!(Path.join(c.root, "access-session.jsonl")) =~ "uncertain"
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self(), b})
+  end
+
+  test "existing issue claim prevents simultaneous worker", c do
+    claim = Path.join([c.root, "Library/Application Support/SoftwareFactory/claims", @issue])
+    File.mkdir_p!(claim)
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    assert {:error, :reconcile} = WorkerAccess.continue(pid, c.r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "restart before delivery is fenced", c do
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self(), b})
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "changed source record blocks delivery before launching", c do
+    {:ok, pid, b} = FactoryRun.continuation_session!(c.root)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    File.write!(Path.join(c.root, "run.json"), "{}")
+    assert {:error, :stale_or_changed} = WorkerAccess.continue(pid, c.r, b)
+    refute File.exists?(Path.join(c.root, "continued"))
+  end
+
+  test "missing native session is reviewable but cannot continue", c do
+    path = Path.join(c.work, ".factory-outcome.json")
+
+    File.write!(
+      path,
+      JSON.encode!(%{issue_id: @issue, outcome: "blocked", session_id: "unavailable"})
+    )
+
+    assert FactoryRun.review!(c.root)["worker_outcome"]["session_id"] == "unavailable"
+
+    assert_raise RuntimeError, ~r/stopped selected worker session/, fn ->
+      FactoryRun.continuation_session!(c.root)
+    end
+
+    refute File.exists?(Path.join(c.root, "access-session.jsonl"))
+  end
+end

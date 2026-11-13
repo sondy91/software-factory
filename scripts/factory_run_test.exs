@@ -291,6 +291,20 @@ defmodule FactoryRunTest do
     assert_raise RuntimeError, ~r/Unsafe operator review/, fn -> FactoryRun.review!(c.root) end
   end
 
+  test "legacy saved reviews remain usable without inventing a saved outcome", c do
+    review = FactoryRun.review!(c.root)
+    legacy = Map.delete(review, "worker_outcome")
+    path = Path.join(c.root, "operator-review.json")
+    File.write!(path, JSON.encode!(legacy))
+    assert FactoryRun.review!(c.root) == legacy
+    assert {_, _} = FactoryRun.snapshot!(c.root)
+    assert JSON.decode!(File.read!(path)) == legacy
+    older = Map.delete(legacy, "access_request")
+    File.write!(path, JSON.encode!(older))
+    assert FactoryRun.review!(c.root) == older
+    assert {_, _} = FactoryRun.snapshot!(c.root)
+  end
+
   defp git(root, args) do
     {output, 0} = System.cmd("git", ["-C", root | args], stderr_to_stdout: true)
     output
