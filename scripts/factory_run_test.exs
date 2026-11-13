@@ -54,6 +54,31 @@ defmodule FactoryRunTest do
     %{root: root, workspace: workspace, report: report}
   end
 
+  test "actual handoff preserves exact access request and opens operator session", c do
+    run = :crypto.hash(:sha256, c.root) |> Base.encode16(case: :lower)
+
+    r = %{
+      "id" => "base",
+      "run" => run,
+      "operation" => "read",
+      "target" => "run.base_sha",
+      "reason" => "Compare base",
+      "evidence" => "Worker needs selected revision",
+      "expires_at" => System.system_time(:second) + 120
+    }
+
+    path = Path.join(c.workspace, ".factory-worker-access.json")
+    File.write!(path, JSON.encode!(r))
+    assert FactoryRun.review!(c.root)["access_request"] == r
+    saved = JSON.decode!(File.read!(Path.join(c.root, "operator-review.json")))
+    assert saved["access_request"] == r
+    {:ok, pid} = FactoryRun.access_session!(c.root)
+    assert :ok = WorkerAccess.decide(pid, saved["access_request"], :approve)
+    assert {:ok, %{base_sha: _}} = WorkerAccess.execute(pid, r)
+    File.write!(path, JSON.encode!(%{r | "reason" => "changed"}))
+    assert_raise RuntimeError, ~r/Saved review differs/, fn -> FactoryRun.review!(c.root) end
+  end
+
   test "preserves a bounded report and gates commit and publication", c do
     {diff, digest} = FactoryRun.snapshot!(c.root)
     assert diff =~ "after"
@@ -269,5 +294,137 @@ defmodule FactoryRunTest do
   defp git(root, args) do
     {output, 0} = System.cmd("git", ["-C", root | args], stderr_to_stdout: true)
     output
+  end
+end
+
+defmodule WorkerAccessHandoffTest do
+  use ExUnit.Case, async: true
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "access-handoff-#{System.unique_integer([:positive])}")
+    workspace = Path.join(root, "worker")
+    File.mkdir_p!(workspace)
+    File.write!(Path.join(root, "run.json"), JSON.encode!(%{base_sha: String.duplicate("a", 40)}))
+    run = :crypto.hash(:sha256, root) |> Base.encode16(case: :lower)
+
+    r = %{
+      "id" => "one",
+      "run" => run,
+      "operation" => "read",
+      "target" => "run.base_sha",
+      "reason" => "Verify approved base",
+      "evidence" => "Need controller base revision",
+      "expires_at" => System.system_time(:second) + 120
+    }
+
+    File.write!(Path.join(workspace, ".factory-worker-access.json"), JSON.encode!(r))
+    on_exit(fn -> File.rm_rf!(root) end)
+    %{root: root, workspace: workspace, run: run, r: r}
+  end
+
+  test "worker intake, operator identity, fixed read and replay fence", c do
+    assert WorkerAccess.intake!(c.workspace, c.run) == c.r
+    {:ok, pid} = WorkerAccess.start_link(c.root, c.r)
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+
+    assert {:error, :not_operator} =
+             Task.async(fn -> WorkerAccess.decide(pid, c.r, :approve) end) |> Task.await()
+
+    assert {:error, :not_operator} =
+             Task.async(fn -> GenServer.call(pid, {:execute, c.r}) end) |> Task.await()
+
+    assert :ok = WorkerAccess.decide(pid, c.r, :approve)
+    assert {:ok, %{base_sha: sha}} = WorkerAccess.execute(pid, c.r)
+    assert sha == String.duplicate("a", 40)
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self()})
+  end
+
+  test "denied and changed approvals cannot execute", c do
+    {:ok, pid} = WorkerAccess.start_link(c.root, c.r)
+    assert :ok = WorkerAccess.decide(pid, c.r, :deny)
+    assert {:error, :not_approved} = WorkerAccess.decide(pid, c.r, :approve)
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+
+    assert {:error, :stale_or_changed} =
+             WorkerAccess.execute(pid, %{c.r | "evidence" => "changed"})
+
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+  end
+
+  test "changed approved request invalidates authority", c do
+    {:ok, pid} = WorkerAccess.start_link(c.root, c.r)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    assert {:error, :stale_or_changed} = WorkerAccess.execute(pid, %{c.r | "run" => "other"})
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+  end
+
+  test "source changes and interruption preserve reconciliation fence", c do
+    {:ok, pid} = WorkerAccess.start_link(c.root, c.r)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    File.write!(Path.join(c.root, "run.json"), "{}")
+    assert {:error, :reconcile} = WorkerAccess.execute(pid, c.r)
+    assert File.read!(Path.join(c.root, "access-session.jsonl")) =~ "uncertain"
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, c.r)
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self()})
+  end
+
+  test "interrupted approved session never resumes", c do
+    {:ok, pid} = WorkerAccess.start_link(c.root, c.r)
+    :ok = WorkerAccess.decide(pid, c.r, :approve)
+    GenServer.stop(pid)
+    assert {:stop, :reconcile} = WorkerAccess.init({c.root, c.r, self()})
+  end
+
+  test "bounded policy rejects forged scope, run, extra authority, expiry and symlinks", c do
+    for r <- [
+          nil,
+          %{},
+          Map.put(c.r, "approved", true),
+          %{c.r | "run" => "other"},
+          %{c.r | "target" => "/etc/passwd"},
+          %{c.r | "operation" => "shell"},
+          %{c.r | "expires_at" => 0},
+          %{c.r | "expires_at" => System.system_time(:second) + 301},
+          %{c.r | "evidence" => String.duplicate("x", 4097)}
+        ] do
+      refute WorkerAccess.valid?(r, c.run)
+    end
+
+    path = Path.join(c.workspace, ".factory-worker-access.json")
+    File.write!(path, String.duplicate("x", 16_385))
+    assert_raise RuntimeError, fn -> WorkerAccess.intake!(c.workspace, c.run) end
+    File.rm!(path)
+    File.ln_s!(Path.join(c.root, "run.json"), path)
+    assert_raise RuntimeError, fn -> WorkerAccess.intake!(c.workspace, c.run) end
+  end
+
+  test "expiry invalidates an approved request", c do
+    r = %{c.r | "expires_at" => System.system_time(:second) + 1}
+    {:ok, pid} = WorkerAccess.start_link(c.root, r)
+    :ok = WorkerAccess.decide(pid, r, :approve)
+    Process.sleep(1100)
+    assert {:error, :stale_or_changed} = WorkerAccess.execute(pid, r)
+  end
+
+  test "intake preserves expired requests for review without authorizing them", c do
+    expired = %{c.r | "expires_at" => System.system_time(:second) - 1}
+    File.write!(Path.join(c.workspace, ".factory-worker-access.json"), JSON.encode!(expired))
+    assert WorkerAccess.intake!(c.workspace, c.run) == expired
+    assert {:stop, :invalid_request} = WorkerAccess.init({c.root, expired, self()})
+  end
+
+  test "intake rejects obvious secrets and control characters", c do
+    path = Path.join(c.workspace, ".factory-worker-access.json")
+
+    for evidence <- ["lin_api_example", "line one\nline two"] do
+      File.write!(path, JSON.encode!(%{c.r | "evidence" => evidence}))
+
+      assert_raise RuntimeError, ~r/sensitive-looking/, fn ->
+        WorkerAccess.intake!(c.workspace, c.run)
+      end
+    end
   end
 end

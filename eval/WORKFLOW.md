@@ -21,7 +21,7 @@ hooks:
     git clone --no-local --no-tags -- "$FACTORY_EVAL_SOURCE" .
     git remote remove origin
     git switch -c "factory-eval/$FACTORY_EVAL_ISSUE_ID"
-    printf '/.factory-worker-report.json\n' >> .git/info/exclude
+    printf '/.factory-worker-report.json\n/.factory-worker-proposals.json\n/.factory-worker-access.json\n' >> .git/info/exclude
   before_run: |
     set -eu
     mkdir "$FACTORY_EVAL_WORK_ROOT/.attempt-$FACTORY_EVAL_ISSUE_ID"
@@ -67,3 +67,12 @@ Use concise single-line strings, at most ten proposals, with no secrets, persona
 data, or raw logs. Explain uncertainty when needed. These are suggestions for the
 operator, never authorization to change access or take another action. Leave this
 file uncommitted; omit it if you have no proposals.
+
+If you need the operator's recorded base revision, you may also leave
+`.factory-worker-access.json` with exactly `id`, `run`, `operation`, `target`,
+`reason`, `evidence`, and `expires_at`. Use the environment variable
+`FACTORY_EVAL_RUN_BINDING` for `run`, `read` for `operation`, and `run.base_sha`
+for `target`; the expiry is a Unix timestamp no more than 300 seconds ahead.
+Use short single-line text with no secrets. This is a request, not approval. The
+operator reviews it after your turn and may relay a result separately; the current
+single-turn evaluation does not automatically resume you. Do not add it to Git.
