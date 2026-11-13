@@ -40,6 +40,17 @@ elixir scripts/factory_run.exs start --repo owner/repository --base main \
 
 The coordinator preserves the run, a bounded worker report, and controller output. The run directory and output may contain sensitive information: keep them private and review before sharing. Basic secret-pattern checks are not a complete sanitizer. If a run fails or times out, inspect the logs and confirm the controller and worker processes have stopped before any recovery; do not delete its attempt marker or blindly retry. Each new run root permits another attempt.
 
+The launcher also acquires an atomic issue claim under `~/Library/Application Support/SoftwareFactory/claims`. Runs using the same macOS account and home directory cannot dispatch that issue concurrently, even with different work roots. A normal controller exit releases the claim; an error, interruption, or incomplete setup retains it. This is a single-host, single-account guard, not a distributed lock or protection against another account, a different home directory, or a launcher that bypasses it.
+
+To recover a retained claim, inspect its work-root and launcher-pid files, the controller lock, logs, and worker processes. Confirm independently that the launcher, controller, and worker have all stopped; a missing PID alone does not establish that its children stopped, and a reused PID needs investigation. Once reconciled, archive the claim with a short non-sensitive evidence note:
+
+```sh
+bash scripts/factory_claim.sh reconcile '<issue-uuid>' \
+  --confirmed-stopped-and-reviewed 'Operator verified the run and all processes stopped'
+```
+
+The command refuses a currently present recorded launcher PID and retains an archive of the claim and note. It does not kill processes or remove the prior run's attempt marker. The operator remains responsible for checking child processes and side effects before allowing another attempt. A `.reconcile-<issue-uuid>` directory left after an interrupted reconciliation blocks another reconciliation; inspect the claim, archive and running processes, then remove that empty guard only after confirming no reconciliation is running.
+
 If the worker reports a blocker, review its original report and resolve the actual problem on the host. For example, install locked dependencies with `npm ci --ignore-scripts` in the worker workspace. Record the operator's resolution and run the host quality gate:
 
 ```sh
