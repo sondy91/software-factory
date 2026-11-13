@@ -1,3 +1,6 @@
+unless Code.ensure_loaded?(WorkerContinuation),
+  do: Code.require_file("worker_continuation.exs", __DIR__)
+
 defmodule WorkerAccess do
   @moduledoc "Fixed-policy handoff read; operator identity is the owning BEAM process."
   use GenServer
@@ -54,11 +57,19 @@ defmodule WorkerAccess do
   def start_link(root, request),
     do: GenServer.start_link(__MODULE__, {root, request, self()})
 
+  def start_link(root, request, binding),
+    do: GenServer.start_link(__MODULE__, {root, request, self(), binding})
+
+  def continue(pid, request, binding),
+    do: GenServer.call(pid, {:continue, request, binding}, 310_000)
+
   def decide(pid, request, verdict), do: GenServer.call(pid, {:decide, request, verdict})
   def execute(pid, request), do: GenServer.call(pid, {:execute, request})
 
   @impl true
-  def init({root, r, owner}) do
+  def init({root, r, owner}), do: init({root, r, owner, nil})
+
+  def init({root, r, owner, binding}) do
     run = :crypto.hash(:sha256, Path.expand(root)) |> Base.encode16(case: :lower)
     journal = Path.join(root, "access-session.jsonl")
 
@@ -71,6 +82,7 @@ defmodule WorkerAccess do
 
           {:ok,
            %{
+             binding: binding,
              root: root,
              r: r,
              owner: owner,
@@ -94,6 +106,27 @@ defmodule WorkerAccess do
 
   def handle_call({action, r, value}, from, s) when action == :decide do
     handle_action({:decide, value}, r, from, s)
+  end
+
+  def handle_call({:continue, r, binding}, from, s) do
+    if is_map(s.binding) and binding == s.binding and WorkerContinuation.unchanged?(binding) do
+      case handle_action(:execute, r, from, s) do
+        {:reply, {:ok, result}, s} ->
+          s = record!(s, :delivering)
+
+          try do
+            :ok = WorkerContinuation.launch!(binding, result)
+            {:reply, :ok, record!(s, :continued)}
+          rescue
+            _ -> {:reply, {:error, :reconcile}, record!(s, :uncertain)}
+          end
+
+        other ->
+          other
+      end
+    else
+      {:reply, {:error, :stale_or_changed}, record!(s, :invalidated)}
+    end
   end
 
   def handle_call({:execute, r}, from, s), do: handle_action(:execute, r, from, s)

@@ -173,3 +173,105 @@ The end-to-end handoff and negative tests are in `factory_run_test.exs`, includi
 worker self-approval, missing/denied/changed/expired decisions, policy escapes,
 source changes, interruption and replay. Run `npm run qa:elixir`. These tests prove
 local program behavior, not the host sandbox configuration.
+
+## Bounded worker continuation (AS-76)
+
+The operator may now deliver the fixed read and start **one new Codex session** in
+that same selected workspace. This is an explicit continuation, not a native
+resume: Symphony's recorded session can combine thread and turn identifiers, so
+we do not guess a Codex thread ID. The original run, issue UUID/key, exact request
+and evidence, stopped native session, blocked report and outcome remain in the
+private review and continuation records. The new logical identity is
+`<run-binding>:continuation-1`; native Codex JSON events, including its new thread
+identity when emitted, are retained in `continuation-output.jsonl`.
+
+Use a trusted checkout and the operator-owned IEx process described above:
+
+```elixir
+review = FactoryRun.review!(root)
+# Inspect request, evidence, blocked report and worker_outcome; no access executes.
+{:ok, access, binding} = FactoryRun.continuation_session!(root)
+request = review["access_request"]
+# Explicit operator decision; use :deny to reject without starting a worker.
+:ok = WorkerAccess.decide(access, request, :approve)
+:ok = WorkerAccess.continue(access, request, binding)
+```
+
+Choose this entry point instead of `access_session!`/`execute` when continuation is
+intended. A legacy read-only access session cannot launch a worker. A blocked
+report and a matching finished/blocked outcome with an available native session
+are required. Missing outcomes remain reviewable but cannot continue. Legacy saved
+reviews without an outcome remain usable for their original delivery flow but cannot
+authorize this continuation. Existing review records are not rewritten. A live
+controller lock prevents intake. Failed controller exits can retain issue claims;
+the operator must verify that the controller **and its worker descendants** have
+stopped and reconcile the existing claim using the existing claim procedure
+before launching. A vanished lock or exited launcher alone does not prove this.
+
+Decisions and delivery bind the complete request and lineage, not just its ID.
+Changed report, source record, outcome, review, lineage or request fails closed.
+Denial, expiry and prior consumption grant nothing. Approval is consumed before
+the read and an exclusive `continuation.json` intent is written before launch.
+The intent includes the fixed approved result and exact lineage. The launcher
+uses the same issue claim registry and controller lock as the original launcher;
+an existing claim prevents another worker for this selected issue, even in a
+different run root. Callers must use that same registry; it is not a distributed
+lock or a factory-wide limit for unrelated issues. GenServer serialization and
+the exclusive access journal prevent parallel calls and duplicate delivery for
+this run. No new request or second continuation is accepted within it.
+
+The fixed launcher runs `codex exec` with a fresh session, approval mode `never`,
+`workspace-write` and sandbox network access disabled. It loads the dedicated
+profile's configuration and applicable rules; inspect these before use. It passes only the fixed base revision and lineage with instructions to
+continue the existing task using the workspace's blocked report and changes.
+It does not transfer the old conversation. If that context is insufficient the
+worker must report blocked again. It does not pass request evidence as executable
+instructions, load Linear credentials, add filesystem paths, or enable a bypass
+sandbox mode. Its environment contains only PATH, HOME and the dedicated
+CODEX_HOME. Model authentication still uses that profile; use a minimal dedicated
+profile, trusted executable/PATH, and inspect project configuration separately.
+
+The attempt has a 300-second controller deadline and no retry loop. Nonzero exit,
+timeout, crash or missing response leaves an uncertain journal/intent and may
+leave a claim, lock or descendant process. Deadline termination targets the
+launcher, not a guaranteed complete process tree. Preserve all records and stop
+and reconcile descendants before any new run. Do not delete fences to retry.
+A zero exit means the harness exited successfully, not that the task or its tests
+passed. Inspect its updated worker report, diff and native events. Original
+report/review evidence stays immutable; the existing validation/commit/publication
+gates reject runs with a continuation intent until the operator reconciles them.
+There is no automatic publication, report replacement, resolution or tracker change.
+
+After the continuation and its descendants have stopped, the operator can inspect
+the new report, event log, changes and tests alongside the preserved original records.
+If the work is complete, use the standalone `commit_factory_result.exs` preview and
+reviewed-hash handoff described in [the evaluation preflight](AS-56-PREFLIGHT.md#hand-the-result-to-review),
+then use the standalone publisher with explicit reviewed evidence. This manual route
+does not modify or remove the continuation fence; it is not an automatic resume of
+the coordinator's delivery gates. If anything is uncertain, preserve the workspace
+and reconcile before committing or attempting another run.
+
+Actual isolation remains a native child process plus requested Codex sandbox
+settings. This code does not configure or prove an independent macOS sandbox,
+restrict same-user host access, or authenticate a human operator. In particular,
+`workspace-write` alone does not ensure that the private run root, HOME or profile
+are unreadable. The earlier requirement for an independently enforced boundary
+between worker and operator runtime still applies. Do not rely on these flags as
+proof of credential protection or hostile-worker containment. OS isolation and
+provider/network behavior need a separately observed live evaluation before a
+security claim. This feature approves only the fixed read, not additional shell,
+filesystem, network or credential privileges for the continued task.
+
+`worker_continuation_test.exs` exercises review through decision, fixed result,
+launcher and continuation using a fake Codex executable that performs a local
+write. It also covers denial, expiry, stale lineage/request/outcome, active locks,
+existing claims, duplicate delivery, failed launch and restart fences. The full
+suite covers source changes and operator caller identity. These are local protocol
+and process tests, not a live model run or proof of OS isolation.
+
+An operator also ran a disposable real-Codex proof with a synthetic issue and
+40-character test revision. After the operator approved the fixed read, a new
+session wrote the exact revision into a local file and reported ready. An earlier
+proof exposed an open-stdin hang; the launcher now supplies EOF and that interrupted
+proof's claim and logs were retained for reconciliation. This proof did not open a
+PR, establish native-session resumption, or verify hostile-worker isolation.

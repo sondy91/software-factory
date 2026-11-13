@@ -40,9 +40,10 @@ then runs both commands on every PR and push to main. The pinned action supports
 OTP 28 on Ubuntu 24.04 and OTP-specific Elixir builds; download availability and
 hosted execution still require an observed CI run.
 
-The tests use temporary local Git repositories, mocked command runners, and a fake
-GitHub CLI. The runner restricts Git to file transport, ignores global/system Git
-configuration, and sets npm offline mode. Tests require Git and npm but no service
+The tests use temporary local Git repositories, mocked command runners, and fake
+GitHub/Codex CLIs. Continuation tests launch a real local child process with a
+fixed fake harness; they do not call a model or prove OS sandbox isolation. The
+runner restricts Git to file transport, ignores global/system Git configuration, and sets npm offline mode. Tests require Git and npm but no service
 credentials or network access; tool installation in CI requires network access.
 To verify failure propagation, temporarily add `test "fails", do: assert(false)`
 inside a test module and run `npm run qa:elixir`: it must exit nonzero. Restore the
