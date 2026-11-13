@@ -1,3 +1,5 @@
+unless Code.ensure_loaded?(WorkerAccess), do: Code.require_file("worker_access.exs", __DIR__)
+
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
       {"FACTORY_HANDOFF_TEST", "commit_factory_result.exs", FactoryCommit},
@@ -214,6 +216,7 @@ defmodule FactoryRun do
       "report_sha256" => hash(JSON.encode!(report)),
       "report" => report,
       "proposals" => proposals,
+      "access_request" => WorkerAccess.intake!(state["workspace"], hash(Path.expand(root))),
       "classification" => if(proposals == [], do: "not supplied", else: "worker supplied"),
       "authority" => "Non-executable; Austin reviews evidence and decides any separate action"
     }
@@ -234,6 +237,12 @@ defmodule FactoryRun do
     end
 
     review
+  end
+
+  # Invoke from an operator-owned IEx process after inspecting the exact review.
+  def access_session!(root) do
+    review = review!(root)
+    WorkerAccess.start_link(root, review["access_request"])
   end
 
   defp valid_proposal?(entry) when is_map(entry) do

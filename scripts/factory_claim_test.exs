@@ -111,7 +111,12 @@ defmodule FactoryClaimTest do
       "if [ \"$3\" = rev-parse ]; then echo be10a1b79df723d6d7612b5651c8522704dafb2e; fi\nexit 0"
     )
 
-    executable(bin, "node", "exit 0")
+    executable(
+      bin,
+      "node",
+      "printf '%s' \"$FACTORY_EVAL_RUN_BINDING\" > \"$HOME/binding\"\nexit 0"
+    )
+
     executable(bin, "mise", "case \"$*\" in *bin/symphony*) exit \"$FAKE_STATUS\";; esac\nexit 0")
     launcher = Path.join(__DIR__, "run-symphony-eval.sh")
 
@@ -132,6 +137,10 @@ defmodule FactoryClaimTest do
 
     assert {_, 0} =
              System.cmd("bash", args, env: [{"FAKE_STATUS", "0"} | env], stderr_to_stdout: true)
+
+    canonical_root = File.cd!(c.root, fn -> File.cwd!() end)
+    binding = :crypto.hash(:sha256, canonical_root) |> Base.encode16(case: :lower)
+    assert File.read!(Path.join(c.root, "binding")) == binding
 
     assert {_, 4} =
              System.cmd("bash", args, env: [{"FAKE_STATUS", "4"} | env], stderr_to_stdout: true)

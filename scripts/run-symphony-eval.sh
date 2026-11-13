@@ -43,6 +43,7 @@ fi
 export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"
+export FACTORY_EVAL_RUN_BINDING="$(printf '%s' "$(dirname -- "$work_root")" | shasum -a 256 | cut -d ' ' -f 1)"
 node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
 
 source "$factory_root/scripts/factory_claim.sh"

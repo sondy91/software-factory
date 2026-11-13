@@ -90,3 +90,86 @@ Tests use temporary directories, no network and no credentials. They exercise re
 local receipt writes, denial, exact input binding, expiry, malformed/out-of-scope
 requests, replay, concurrency and reconciliation after a target already exists.
 These checks prove module behavior, not OS isolation or an authenticated workflow.
+
+## Worker handoff (AS-75)
+
+The AS-74 receipt experiment above remains standalone. The factory handoff now
+uses `WorkerAccess` for one different, useful read: return the approved `base_sha`
+from the operator's run record so a worker can compare its checkout with the
+selected base. No worker-selected path, shell, network, credential or write is
+available. Only the 40-character revision is returned to the operator, who can
+relay that value to the worker. Execution never changes the source record.
+
+The launcher supplies `FACTORY_EVAL_RUN_BINDING` (SHA-256 of the absolute run root,
+as in `operator-review.json`). Use a canonical absolute run root; alternate symlink
+spellings can cause a binding mismatch and fail closed. The worker writes a JSON object to
+`.factory-worker-access.json` in its workspace, for example:
+
+```json
+{
+  "id": "base-check-1",
+  "run": "operator-supplied-run-binding",
+  "operation": "read",
+  "target": "run.base_sha",
+  "reason": "Compare my checkout with the selected base",
+  "evidence": "The task needs the controller-approved base revision",
+  "expires_at": 1900000000
+}
+```
+
+Use a real Unix expiry within 300 seconds of intake; the example grants nothing.
+The file is limited to 16 KiB, text fields to 4096 bytes, and extra fields fail
+closed. A regular file is required. Run, operation and target must match fixed
+policy. Common secret patterns and control characters are rejected; these checks
+are not a complete sanitizer. Expired requests remain reviewable but cannot open
+an access session. `FactoryRun.review!/1` reads this untrusted input after the controller
+stops and preserves the exact request, evidence and expiry in the private
+`operator-review.json`. Subsequent changes stop review for reconciliation.
+Keep all access files out of Git; for scratch repositories without this repo's
+ignore rules, the operator must add the filename to `.git/info/exclude`.
+
+In an operator-owned IEx runtime, load the trusted checkout, suppressing the CLI:
+
+```elixir
+System.put_env("FACTORY_RUN_TEST", "1")
+Code.require_file("scripts/factory_run.exs")
+review = FactoryRun.review!(root)
+request = review["access_request"]
+# Inspect exact request as untrusted data; do not evaluate worker text.
+{:ok, session} = FactoryRun.access_session!(root)
+:ok = WorkerAccess.decide(session, request, :approve)
+{:ok, %{base_sha: revision}} = WorkerAccess.execute(session, request)
+```
+
+Only the BEAM process opening the session can decide or execute; normal calls
+from another process return `not_operator`. Worker files cannot supply a verdict,
+operator identity, executable function or approval. Use `:deny` to reject; missing,
+denied, expired, changed and consumed decisions cannot execute. This is a local
+operator-session identity, not a remote identity provider or human login. The
+operator must inspect the exact request before calling decide.
+
+The trust boundary is the operator-owned VM and private run root, **outside the
+worker's writable/readable sandbox**. Never execute worker code inside this VM,
+enable distributed Erlang, or load these modules from a worker-modified checkout.
+BEAM messages and introspection are not security boundaries against hostile code
+inside the VM. Same-user macOS processes can potentially read/modify files or
+attach to processes; mode bits alone do not authenticate an operator or enforce
+this separation. Use an independently enforced sandbox or separate OS identity
+before relying on this against a hostile worker. This implementation does not
+configure that isolation or claim the current evaluation enforces it. A worker
+with direct access to the private root could bypass this boundary entirely.
+
+A private exclusive `access-session.jsonl` fences the entire run against reopening,
+including a new request ID. It preserves exact pending input and subsequent
+verdicts. Approval is consumed before reading; changed source data or read errors
+leave `uncertain`. Interrupted sessions, missing responses and existing journals
+require manual reconciliation, never automatic retry or journal deletion. Preserve
+the root and inspect the journal, review and source. Writes are not a power-loss
+transaction; no durable exactly-once claim is made. After reconciliation, a new
+operator-authorized run is necessary for another request. Review collection alone
+never performs an access operation or expands policy.
+
+The end-to-end handoff and negative tests are in `factory_run_test.exs`, including
+worker self-approval, missing/denied/changed/expired decisions, policy escapes,
+source changes, interruption and replay. Run `npm run qa:elixir`. These tests prove
+local program behavior, not the host sandbox configuration.
