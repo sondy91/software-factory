@@ -45,18 +45,26 @@ export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"
 node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
 
+source "$factory_root/scripts/factory_claim.sh"
+claim_registry="$HOME/Library/Application Support/SoftwareFactory/claims"
+factory_claim_acquire "$claim_registry" "$FACTORY_EVAL_ISSUE_ID" "$work_root" "$$"
+claim="$claim_registry/$FACTORY_EVAL_ISSUE_ID"
 lock="$work_root/.controller-lock"
 if ! mkdir "$lock"; then
   echo "This work root has a controller lock. Reconcile the prior controller before clearing it." >&2
   exit 2
 fi
 controller_pid=
+completed=0
 cleanup() {
   if [[ -n "$controller_pid" ]] && kill -0 "$controller_pid" 2>/dev/null; then
     kill -TERM "$controller_pid" 2>/dev/null || true
     wait "$controller_pid" 2>/dev/null || true
   fi
   rmdir -- "$lock"
+  if [[ "$completed" == 1 ]]; then
+    factory_claim_release "$claim" "$$" || echo "Claim retained for reconciliation: $claim" >&2
+  fi
 }
 trap cleanup EXIT
 trap 'exit 143' TERM
@@ -72,4 +80,5 @@ else
   controller_status=$?
 fi
 controller_pid=
+if [[ "$controller_status" == 0 ]]; then completed=1; fi
 exit "$controller_status"
