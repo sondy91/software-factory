@@ -1,0 +1,10 @@
+flowchart LR
+    Operator["Austin: browser"] --> UI["Phoenix LiveView: operator console"]
+    UI --> Query["Read model: provenance and freshness"]
+    Query --> Records["Selected local run records"]
+    Query --> External["Existing Linear and GitHub evidence"]
+    UI -. "later: authenticated command" .-> Controller["Controller: validate and record decision"]
+    Controller -. "later: scoped request" .-> Broker["Policy and credential broker"]
+    Broker -. "approved operation only" .-> Provider["Protected service"]
+    Worker["Isolated worker"] -. "untrusted request and report" .-> Controller
+    Controller --> Audit["Redacted local decision history"]
