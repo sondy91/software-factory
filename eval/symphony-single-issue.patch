@@ -169,10 +169,10 @@ index fb32b60..2131052 100644
    def normalize_issue_for_test(issue) when is_map(issue) do
 diff --git a/elixir/lib/symphony_elixir/linear/evaluation.ex b/elixir/lib/symphony_elixir/linear/evaluation.ex
 new file mode 100644
-index 0000000..e9a2778
+index 0000000..b75d1c1
 --- /dev/null
 +++ b/elixir/lib/symphony_elixir/linear/evaluation.ex
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,117 @@
 +defmodule SymphonyElixir.Linear.Evaluation do
 +  @moduledoc false
 +
@@ -181,6 +181,7 @@ index 0000000..e9a2778
 +  @project "software-factory-e5edc669c648"
 +  @owner "5d1cde63-c19f-4de7-b168-031ea547bee4"
 +  @label "factory-eval"
++  @queue_label "factory-run"
 +  @terminal_states ["Done", "Canceled", "Duplicate"]
 +  @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
 +
@@ -273,10 +274,21 @@ index 0000000..e9a2778
 +  end
 +
 +  defp eligible?(%Issue{} = issue) do
-+    issue.state == "Todo" and issue.assignee_id == @owner and @label in issue.labels and
-+      is_binary(issue.description) and String.trim(issue.description) != "" and
++    mode = System.get_env("FACTORY_EVAL_MODE", "manual")
++    label = if mode == "queue", do: @queue_label, else: @label
++
++    mode in ["manual", "queue"] and issue.state == "Todo" and issue.assignee_id == @owner and
++      label in issue.labels and valid_description?(issue.description, mode) and
 +      Enum.all?(issue.blocked_by, &(&1.state in @terminal_states))
 +  end
++
++  defp valid_description?(description, "queue") when is_binary(description) do
++    byte_size(description) <= 8_000 and
++      Regex.match?(~r/^\s*(?:\#{1,6}\s+)?Acceptance criteria\s*:?\s+\S/im, description)
++  end
++
++  defp valid_description?(description, _mode),
++    do: is_binary(description) and String.trim(description) != ""
 +end
 diff --git a/elixir/lib/symphony_elixir/orchestrator.ex b/elixir/lib/symphony_elixir/orchestrator.ex
 index b52e991..2e637e7 100644
@@ -339,10 +351,10 @@ index b52e991..2e637e7 100644
  
 diff --git a/elixir/test/symphony_elixir/factory_evaluation_test.exs b/elixir/test/symphony_elixir/factory_evaluation_test.exs
 new file mode 100644
-index 0000000..fe38ab7
+index 0000000..f0722cd
 --- /dev/null
 +++ b/elixir/test/symphony_elixir/factory_evaluation_test.exs
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,195 @@
 +defmodule SymphonyElixir.FactoryEvaluationTest do
 +  use ExUnit.Case, async: false
 +
@@ -411,6 +423,26 @@ index 0000000..fe38ab7
 +    assert {:error, :evaluation_unexpected_issue} = Adapter.fetch_issues_by_states(["Todo"])
 +    assert [] = Adapter.agent_tool_specs()
 +    assert %{"success" => false} = Adapter.execute_agent_tool("linear_graphql", %{}, [])
++  end
++
++  test "queue refresh requires its own label and explicit acceptance criteria" do
++    previous = System.get_env("FACTORY_EVAL_MODE")
++    System.put_env("FACTORY_EVAL_MODE", "queue")
++
++    on_exit(fn ->
++      if previous, do: System.put_env("FACTORY_EVAL_MODE", previous), else: System.delete_env("FACTORY_EVAL_MODE")
++    end)
++
++    Process.put(:fixture_reply, {:ok, [issue()]})
++    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
++    opted_in = %{issue() | labels: ["factory-run"]}
++    Process.put(:fixture_reply, {:ok, [opted_in]})
++    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
++    ready = %{opted_in | description: "## Acceptance criteria\n\n- Write one note."}
++    Process.put(:fixture_reply, {:ok, [ready]})
++    assert {:ok, [%Issue{dispatchable: true}]} = Adapter.fetch_issues_by_states(["Todo"])
++    Process.put(:fixture_reply, {:ok, [%{ready | labels: []}]})
++    assert {:ok, [%Issue{dispatchable: false}]} = Adapter.fetch_issues_by_ids([@issue_id])
 +  end
 +
 +  test "an existing attempt marker prevents redispatch but permits status refresh" do

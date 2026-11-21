@@ -44,7 +44,7 @@ When actions are introduced, the controller must revalidate run identity, policy
 
 ### 1. Read-only operator console — current phase
 
-Build one local Phoenix/LiveView application using the existing Elixir stack. Start from a user-approved Excalidraw wireframe and synthetic fixtures, then add a narrowly scoped adapter for **explicitly selected** local run roots. Do not auto-discover arbitrary directories, start workers, mutate Linear/GitHub, approve requests or execute worker content. The console may open source links but must not fetch or display credentials, raw transcripts, or unsanitized logs by default.
+The [local Phoenix foundation and synthetic fixtures](../console/README.md) can be prepared while the wireframe is pending. Build the console interface from the user-approved Excalidraw wireframe, then add a narrowly scoped adapter for **explicitly selected** local run roots. Do not auto-discover arbitrary directories, start workers, mutate Linear/GitHub, approve requests or execute worker content. The console may open source links but must not fetch or display credentials, raw transcripts, or unsanitized logs by default.
 
 The first usable slice has an attention list and run detail for a small set of representative fixtures: running, blocked with a proposed remedy, awaiting a decision, ready for PR review, failed, and uncertain. It displays the source and age of each observation and labels unavailable or stale data. An explicitly selected real run can be viewed after a safe adapter is implemented; a missing, malformed, changed or unsafe record must produce an honest unavailable state, not a crash or a fabricated success.
 

@@ -1,8 +1,8 @@
 # Software Factory
 
-A personal software factory that turns explicitly selected Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
+A personal software factory that turns opted-in Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
 
-**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). No deployed factory service or Phoenix UI exists yet. The project name is provisional.
+**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). A local Phoenix/LiveView foundation serves a placeholder for the synthetic operator console. The project name is provisional.
 
 ## Direction
 
@@ -21,6 +21,8 @@ These are proposed architectural choices, not claims about completed functionali
 2. Read the [phased delivery plan](docs/PLAN.md) and [evaluation instructions](docs/AS-56-PREFLIGHT.md).
 3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
 4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
+
+Use the [local queue](docs/AS-56-PREFLIGHT.md#automatic-pickup) to pick up `factory-run` issues in Todo and hand their results to an operator for review.
 
 The proposed [operator console and authorization plan](docs/OPERATOR-CONSOLE-PLAN.md) covers UI inspiration, a read-only first slice, and later approval and broker boundaries.
 
@@ -51,9 +53,10 @@ docs/
   decisions/            Architectural decision records
   diagrams/             Standalone Mermaid sources
 scripts/                Evaluation handoff and development checks
+console/                Local Phoenix/LiveView foundation and synthetic run snapshots
 ```
 
-There is no application runtime yet. Development-only quality tooling is available:
+See the [console setup](console/README.md) for local serving and checks. Set up the repository quality tooling with:
 
 ```sh
 npm ci --ignore-scripts

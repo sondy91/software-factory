@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { preflight } from "./factory-preflight.mjs";
+import { preflight, queueCandidates } from "./factory-preflight.mjs";
 
 const issueId = "7e444266-4adc-4eac-a0ba-2f8455d6e683";
 const token = "fixture-token";
@@ -71,4 +71,72 @@ test("rejects wrong or absent issue identities and does not reveal response erro
   await assert.rejects(preflight(issueId, token, request), {
     message: "Linear did not return a usable issue lookup.",
   });
+});
+
+test("queue pages rank opted-in work by priority, age and stable ID without exposing descriptions", async () => {
+  const labels = { nodes: [{ name: "factory-run" }], pageInfo: { hasNextPage: false } };
+  const row = (n, fields = {}) =>
+    issue({
+      id: `10000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
+      identifier: `AS-${n}`,
+      priority: 2,
+      createdAt: "2026-11-01T12:00:00Z",
+      labels,
+      ...fields,
+    });
+  const rows = await queueCandidates(token, async (_url, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    assert.match(query, /^\s*query FactoryQueue/);
+    assert.equal(variables.projectSlug, "software-factory-e5edc669c648");
+    const first = variables.after === null;
+    if (!first) assert.equal(variables.after, "next");
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          issues: {
+            nodes: first
+              ? [row(2), row(4, { priority: 1 }), row(5, { createdAt: "2026-10-01T12:00:00Z" })]
+              : [
+                  row(1),
+                  row(3, { priority: 0 }),
+                  row(6, { labels: issue().labels }),
+                  row(7, { state: { name: "Backlog" } }),
+                  row(8, { description: "Just a title" }),
+                ],
+            pageInfo: { hasNextPage: first, endCursor: first ? "next" : null },
+          },
+        },
+      }),
+    };
+  });
+  assert.deepEqual(
+    rows.filter((row) => !row.reasons.length).map((row) => row.issue),
+    ["AS-4", "AS-5", "AS-1", "AS-2", "AS-3"],
+  );
+  assert.deepEqual(
+    rows
+      .filter((row) => row.reasons.length)
+      .map((row) => row.issue)
+      .sort(),
+    ["AS-6", "AS-7", "AS-8"],
+  );
+  assert.ok(rows.every((row) => Object.keys(row).length === 3));
+  await assert.rejects(queueCandidates(token, reply([])), /pagination/);
+});
+
+test("selected queue preflight rejects a label removal, status change and unresolved blocker", async () => {
+  const labels = { nodes: [{ name: "factory-run" }], pageInfo: { hasNextPage: false } };
+  const blocked = {
+    nodes: [{ type: "blocks", issue: { state: { name: "Todo" } } }],
+    pageInfo: { hasNextPage: false },
+  };
+  for (const [candidate, eligible] of [
+    [issue({ labels }), true],
+    [issue(), false],
+    [issue({ labels, state: { name: "In Progress" } }), false],
+    [issue({ labels, inverseRelations: blocked }), false],
+  ]) {
+    assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
+  }
 });

@@ -30,3 +30,7 @@ node_modules/
 /.factory-worker-report.json
 /.factory-worker-proposals.json
 /.factory-worker-access.json
+
+# Local Phoenix console build outputs
+/console/_build/
+/console/deps/

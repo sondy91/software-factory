@@ -5,8 +5,6 @@ tracker:
     project_slug: software-factory-e5edc669c648
     assignee: 5d1cde63-c19f-4de7-b168-031ea547bee4
     api_key: $LINEAR_API_KEY
-  required_labels:
-    - factory-eval
   active_states:
     - Todo
   terminal_states:

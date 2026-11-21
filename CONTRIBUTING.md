@@ -13,7 +13,7 @@
 
 ## Development setup and quality checks
 
-The application is not implemented yet. Node.js 24+, pre-commit 4.7.0, and Go (used to build pinned Gitleaks/actionlint hooks) are development-only tooling for repository quality; no JavaScript application is introduced. Install pre-commit with your package manager, for example `brew install pre-commit` on this Mac, then:
+Node.js 24+, pre-commit 4.7.0, and Go (used to build pinned Gitleaks/actionlint hooks) are development-only tooling for repository quality; no JavaScript application is introduced. Install pre-commit with your package manager, for example `brew install pre-commit` on this Mac, then:
 
 ```sh
 npm ci --ignore-scripts
@@ -36,7 +36,7 @@ This checks all `scripts/*.exs` with `mix format --check-formatted`, loads all
 warnings, and runs ExUnit. No Mix project, Hex, or Rebar installation is needed.
 It is separate from `npm run qa` and pre-commit; run both quality commands locally.
 CI provisions exact versions with the SHA-pinned setup-beam action on Ubuntu 24.04,
-then runs both commands on every PR and push to main. The pinned action supports
+then runs the standalone and [console checks](console/README.md#checks) on every PR and push to main. The pinned action supports
 OTP 28 on Ubuntu 24.04 and OTP-specific Elixir builds; download availability and
 hosted execution still require an observed CI run.
 
