@@ -40,10 +40,12 @@ defmodule FactoryRun do
     if System.get_env("CODEX_HOME") in [nil, ""], do: raise("A dedicated CODEX_HOME is required")
     expected_issue = Enum.at(issue, 1)
 
+    mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []
+
     preflight =
       case System.cmd(
              "node",
-             [Path.join(@factory_root, "scripts/factory-preflight.mjs"), issue_id],
+             [Path.join(@factory_root, "scripts/factory-preflight.mjs"), issue_id] ++ mode_args,
              stderr_to_stdout: true
            ) do
         {output, 0} -> output
@@ -89,7 +91,7 @@ defmodule FactoryRun do
     result =
       supervise!(
         System.find_executable("bash"),
-        [script, upstream, scratch, work, issue_id, ack],
+        [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
         timeout * 1000,
         Path.join(root, "controller-output.log")
       )
@@ -103,8 +105,10 @@ defmodule FactoryRun do
     validate_run!(root)
     IO.puts("Worker finished. Austin: review #{Path.join(root, "operator-review.json")}")
 
+    quoted_root = "'" <> String.replace(root, "'", "'\\''") <> "'"
+
     IO.puts(
-      "Run snapshot before committing: elixir scripts/factory_run.exs snapshot --root #{root}"
+      "Run snapshot before committing: elixir scripts/factory_run.exs snapshot --root #{quoted_root}"
     )
 
     state
