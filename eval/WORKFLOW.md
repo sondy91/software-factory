@@ -45,6 +45,15 @@ Implement the selected scratch task in this workspace.
 
 Run the relevant local tests and report the results. Leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit. Leave all Linear state and GitHub operations to the host operator. If the issue asks you to commit, explain that the evaluation uses this operator handoff instead.
 
+When the factory provides a Hex bundle, run the verified installer inside the sandbox from the selected project directory:
+
+```sh
+cd "$FACTORY_EVAL_HEX_PROJECT"
+elixir "$FACTORY_EVAL_HEX_INSTALLER" install "$FACTORY_EVAL_HEX_BUNDLE"
+```
+
+If the project needs a different lockfile or the installer fails, report the blocker so the operator can stage the exact dependencies. Keep Hex offline.
+
 If a check fails, access is denied, or you notice an inefficiency, include a short
 improvement report in your final response: what happened, its impact, relevant
 evidence, and a proposed remedy (or what remains uncertain). Distinguish a failed

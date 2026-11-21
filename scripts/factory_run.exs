@@ -9,6 +9,16 @@ for {flag, file, module} <- [
   unless Code.ensure_loaded?(module), do: Code.require_file(file, __DIR__)
 end
 
+unless Code.ensure_loaded?(FactoryHexIntake) do
+  System.put_env("FACTORY_HEX_INTAKE_TEST", "1")
+
+  try do
+    Code.require_file("factory_hex_intake.exs", __DIR__)
+  after
+    System.delete_env("FACTORY_HEX_INTAKE_TEST")
+  end
+end
+
 defmodule FactoryRun do
   @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
   @issue_url ~r/\Ahttps:\/\/linear\.app\/austins-personal-workspace\/issue\/(AS-[0-9]+)(?:\/[a-z0-9-]+)?\z/
@@ -85,6 +95,7 @@ defmodule FactoryRun do
     }
 
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
+    hex_env = FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
 
@@ -93,7 +104,8 @@ defmodule FactoryRun do
         System.find_executable("bash"),
         [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
         timeout * 1000,
-        Path.join(root, "controller-output.log")
+        Path.join(root, "controller-output.log"),
+        hex_env
       )
 
     unless result == 0,
@@ -381,7 +393,7 @@ defmodule FactoryRun do
     })
   end
 
-  def supervise!(executable, args, timeout_ms, log_path \\ nil)
+  def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
     log = if log_path, do: File.open!(log_path, [:write, :exclusive, :binary]), else: nil
     if log_path, do: File.chmod!(log_path, 0o600)
@@ -392,7 +404,7 @@ defmodule FactoryRun do
         :exit_status,
         :stderr_to_stdout,
         args: args,
-        env: [{~c"FACTORY_EVAL_AUTOSTOP", ~c"1"}]
+        env: [{~c"FACTORY_EVAL_AUTOSTOP", ~c"1"} | env]
       ])
 
     pid =
@@ -489,6 +501,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         upstream: :string,
         root: :string,
         timeout: :integer,
+        hex_project: :string,
         snapshot_sha: :string,
         message: :string,
         evidence: :string,
@@ -508,6 +521,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
           base: options[:base] || "main",
           upstream: options[:upstream],
           root: options[:root],
+          hex_project: options[:hex_project],
           timeout: options[:timeout] || 900
         })
 

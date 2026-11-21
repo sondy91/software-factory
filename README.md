@@ -28,6 +28,8 @@ The proposed [operator console and authorization plan](docs/OPERATOR-CONSOLE-PLA
 
 The [scoped access handoff](docs/SCOPED-ACCESS.md) preserves bounded worker requests and separates operator decisions for a fixed read of the approved base revision. It also supports one explicitly approved fresh-session worker continuation with preserved lineage and no automatic retry. It requires an isolated operator runtime and is not a credential broker.
 
+Use [public Hex dependency intake](docs/HEX-DEPENDENCY-INTAKE.md) to stage a checked lockfile through the local Nexus cache for offline installation in a worker.
+
 ## Tracking
 
 - [Linear project: Software Factory](https://linear.app/austins-personal-workspace/project/software-factory-e5edc669c648)
