@@ -69,6 +69,26 @@ elixir scripts/factory_run.exs plan --root /path/to/new-run --evidence 'QA passe
 
 Review the plan and obtain explicit authorization for its push. Repeat the plan inputs with `publish --approve '<approval-sha256>'` to push and open the draft. A failed publication may already have created a remote branch or PR; inspect remote state before retrying. CI, review, issue transitions, and merging remain separate operator steps.
 
+### Automatic pickup
+
+Set an issue in the Software Factory project to Todo, assign it to Austin, and add the team’s `factory-run` label to opt it in. Resolve its blockers and give the description an `Acceptance criteria` heading followed by the criteria. Keep the description to 8,000 bytes or less. Use `factory-eval` for individually selected evaluations.
+
+Use the same read-only `LINEAR_API_KEY` and dedicated `CODEX_HOME` as the selected run. Prepare the pinned Symphony checkout with the patch below, then run these commands from the factory checkout using the pinned toolchain:
+
+```sh
+elixir scripts/factory_queue.exs dry-run
+elixir scripts/factory_queue.exs run-once /path/to/patched-symphony
+elixir scripts/factory_queue.exs watch /path/to/patched-symphony
+```
+
+The dry run lists the next candidate and reasons for skipping other issues. Selection uses priority, then oldest creation time, then issue UUID. Each dispatch starts from the current `origin/main` of `sondy91/software-factory` and rechecks eligibility before starting the worker. The watcher waits 60 seconds between attempts. The queue allows one active dispatch across invocations using the same macOS account and home. Manually selected runs use the separate per-issue claim described above.
+
+When a dispatch prints `ready_for_review`, use its run path with the coordinator’s snapshot and review commands above. The queue leaves worker changes uncommitted and keeps the issue’s Linear state intact. The run directory contains the worker report and controller output.
+
+The private registry under `~/Library/Application Support/SoftwareFactory/queue` records each attempted issue in `dispatches/<issue-uuid>/`. A later poll skips that issue even if it remains eligible in Linear. If a dispatch prints `needs_attention` or a subsequent invocation reports an active dispatch, inspect `active/intent.json` if present, the dispatch record, the run, and the separate per-issue claim. After confirming the launcher, controller, and worker have stopped and reviewing the result, archive the `active` directory outside the registry to resume the queue. Keep the dispatch record in place. For an intentional retry of that same issue, reconcile any retained claim with the command above and archive the dispatch record as well. Preserve the original run for review.
+
+### Preparing the Symphony checkout
+
 Apply the [single-issue adapter patch](../eval/symphony-single-issue.patch) to a separate upstream checkout at the pinned commit. From that checkout, use mise to install the pinned toolchain and run the focused test.
 
 ```sh
