@@ -24,10 +24,19 @@ jobs:
           otp-version: "28.5"
           elixir-version: "1.19.5-otp-28"
           version-type: strict
-          install-hex: false
-          install-rebar: false
+          install-hex: true
+          install-rebar: true
       - name: Run standalone Elixir quality checks
         run: npm run qa:elixir
+      - name: Check the Phoenix console foundation
+        working-directory: console
+        env:
+          MIX_ENV: test
+        run: |
+          mix deps.get --check-locked
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+          mix test
       - name: Install locked development tooling
         run: npm ci --ignore-scripts
       - name: Run repository checks and full-history secret scan

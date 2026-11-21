@@ -14,5 +14,7 @@
     "logs/**",
     "deps/**",
     "_build/**",
+    "console/deps/**",
+    "console/_build/**",
   ],
 }

@@ -2,7 +2,7 @@
 
 A personal software factory that turns opted-in Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
 
-**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). No deployed factory service or Phoenix UI exists yet. The project name is provisional.
+**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). A local Phoenix/LiveView foundation serves a placeholder for the synthetic operator console. The project name is provisional.
 
 ## Direction
 
@@ -51,9 +51,10 @@ docs/
   decisions/            Architectural decision records
   diagrams/             Standalone Mermaid sources
 scripts/                Evaluation handoff and development checks
+console/                Local Phoenix/LiveView foundation and synthetic run snapshots
 ```
 
-There is no application runtime yet. Development-only quality tooling is available:
+See the [console setup](console/README.md) for local serving and checks. Set up the repository quality tooling with:
 
 ```sh
 npm ci --ignore-scripts
