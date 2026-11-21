@@ -2,6 +2,12 @@
 
 The operator stages an exact public Hex lockfile through a local Nexus CE raw proxy. The worker installs the resulting bundle in its isolated Mix project with Hex offline and the existing sandbox network restrictions. Use this for a clean worker checkout or for verification of a stopped run's reviewed lockfile.
 
+## Start a factory run with Hex dependencies
+
+Add `--hex-project console` to the coordinator's [`start` command](AS-56-PREFLIGHT.md#coordinated-single-issue-run) for a project under `console/`. Use `--hex-project .` for a repository-root Mix project. Set the run root in the private factory data directory outside worker write access. The coordinator fetches the current base, checks and stages that project's `mix.lock` through local Nexus, and passes the bundle path to the sandboxed worker. Failed intake stops the run before the worker starts. The worker uses the verified offline installer from that project's directory.
+
+A dependency change made during a run needs a new intake for the changed lock. The manual staging commands below also support an existing stopped run.
+
 ## Stage and install
 
 Use Hex 2.7.0 with Elixir 1.19.5 or 1.20.5 on Erlang/OTP 28. Stage from a trusted factory checkout. Pass the worker's lockfile as data and choose a new absolute bundle path in an operator-owned directory outside the worker's writable workspace.

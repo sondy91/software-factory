@@ -10,6 +10,67 @@ defmodule FactoryHexIntake do
   @checksum ~r/\A[0-9a-f]{64}\z/
   @package ~r/\A[a-z][a-z0-9_]{0,63}\z/
   @mirror ~r/\Ahttp:\/\/127\.0\.0\.1:([0-9]{1,5})\/repository\/factory-hex\z/
+  @local_nexus "http://127.0.0.1:18081/repository/factory-hex"
+
+  def worker_env!(scratch, root, project, stage \\ &stage_for_worker!/2)
+  def worker_env!(_scratch, _root, nil, _stage), do: []
+
+  def worker_env!(scratch, root, project, stage) do
+    project_dir = project_directory!(scratch, project)
+    lock = Path.join(project_dir, "mix.lock")
+    bundle = Path.join(root, "hex-intake")
+    :ok = stage.(lock, bundle)
+
+    entries = [
+      {"FACTORY_EVAL_HEX_PROJECT", project},
+      {"FACTORY_EVAL_HEX_BUNDLE", bundle},
+      {"FACTORY_EVAL_HEX_INSTALLER", __ENV__.file},
+      {"HEX_HOME", Path.join(bundle, "hex")},
+      {"HEX_MIRROR_URL", @local_nexus},
+      {"HEX_OFFLINE", "1"}
+    ]
+
+    [
+      {~c"FACTORY_HEX_INTAKE_TEST", false}
+      | Enum.map(entries, fn {name, value} ->
+          {String.to_charlist(name), String.to_charlist(value)}
+        end)
+    ]
+  end
+
+  defp project_directory!(scratch, "."), do: scratch
+
+  defp project_directory!(scratch, relative) do
+    parts = String.split(relative, "/")
+
+    unless Enum.all?(parts, &Regex.match?(~r/\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\z/, &1)),
+      do: raise("Provide a relative Hex project directory under the prepared checkout")
+
+    Enum.reduce(parts, scratch, fn part, parent ->
+      directory = Path.join(parent, part)
+
+      unless match?({:ok, %{type: :directory}}, File.lstat(directory)),
+        do: raise("The Hex project must be a real directory in the prepared checkout")
+
+      directory
+    end)
+  end
+
+  defp stage_for_worker!(lock, bundle) do
+    env =
+      Enum.map(
+        ~w(FACTORY_HEX_INTAKE_TEST LINEAR_API_KEY GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN),
+        &{&1, nil}
+      )
+
+    case System.cmd("elixir", [__ENV__.file, "stage", lock, bundle, @local_nexus],
+           env: env,
+           stderr_to_stdout: true
+         ) do
+      {_, 0} -> :ok
+      {output, _} -> raise "Hex intake stopped before worker start: #{String.trim(output)}"
+    end
+  end
 
   def lock!(source) when byte_size(source) in 1..65_536 do
     case Code.string_to_quoted(source, emit_warnings: false) do

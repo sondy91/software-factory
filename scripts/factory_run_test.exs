@@ -173,6 +173,46 @@ defmodule FactoryRunTest do
     assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
   end
 
+  test "Hex staging hands an offline cache from the fresh checkout to the supervised worker", c do
+    scratch = Path.join(c.root, "scratch")
+    File.mkdir_p!(Path.join(scratch, "console"))
+    File.write!(Path.join([scratch, "console", "mix.lock"]), "locked")
+    bundle = Path.join(c.root, "hex-intake")
+    log = Path.join(c.root, "hex-env.log")
+
+    stage = fn lock, path ->
+      assert path == bundle
+      assert lock == Path.join([scratch, "console", "mix.lock"])
+      assert File.read!(lock) == "locked"
+      :ok
+    end
+
+    assert [] == FactoryHexIntake.worker_env!(scratch, c.root, nil, stage)
+    env = FactoryHexIntake.worker_env!(scratch, c.root, "console", stage)
+
+    assert 0 ==
+             FactoryRun.supervise!(
+               System.find_executable("sh"),
+               ["-c", ~s|printf '%s\\n' "$HEX_OFFLINE" "$HEX_HOME" "$FACTORY_EVAL_HEX_PROJECT"|],
+               2_000,
+               log,
+               env
+             )
+
+    assert ["1", Path.join(bundle, "hex"), "console"] ==
+             log |> File.read!() |> String.split("\n", trim: true)
+
+    File.ln_s!(c.workspace, Path.join(scratch, "link"))
+
+    for path <- ["../console", "/console", "link"] do
+      assert_raise RuntimeError, fn ->
+        FactoryHexIntake.worker_env!(scratch, c.root, path, fn _, _ ->
+          flunk("unsafe lock path")
+        end)
+      end
+    end
+  end
+
   test "review preserves classified proposals without advancing a failed run", c do
     File.rm!(Path.join([c.root, "work", ".factory-outcome.json"]))
 
