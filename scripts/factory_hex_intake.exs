@@ -115,6 +115,8 @@ defmodule FactoryHexIntake do
     end
   end
 
+  def cooldown!(nil), do: 7
+
   def cooldown!(value) do
     case Integer.parse(value) do
       {days, ""} when days in 1..90 -> days
@@ -316,7 +318,7 @@ if System.get_env("FACTORY_HEX_INTAKE_TEST") != "1" do
   try do
     case System.argv() do
       ["stage", lock, bundle, mirror | opts] when length(opts) <= 1 ->
-        days = FactoryHexIntake.cooldown!(List.first(opts, "14"))
+        days = FactoryHexIntake.cooldown!(List.first(opts))
         path = FactoryHexIntake.stage!(lock, bundle, mirror, days)
         IO.puts("Approved Hex bundle: #{path}")
 

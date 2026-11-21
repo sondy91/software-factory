@@ -34,6 +34,7 @@ defmodule FactoryHexIntakeTest do
   test "uses only the loopback Nexus repository and validates cooldown configuration" do
     target = "http://127.0.0.1:18081/repository/factory-hex"
     assert FactoryHexIntake.mirror!(target) == target
+    assert FactoryHexIntake.cooldown!(nil) == 7
     assert FactoryHexIntake.cooldown!("14") == 14
 
     for url <- [
@@ -52,17 +53,18 @@ defmodule FactoryHexIntakeTest do
 
   test "requires fresh signed metadata, exact checksums, release age, and clear audit evidence" do
     [entry] = FactoryHexIntake.lock!(@lock)
+    cooldown = FactoryHexIntake.cooldown!(nil)
 
     registry = %{
       failed: false,
-      published_at: @now - 14 * 86_400,
+      published_at: @now - cooldown * 86_400,
       retired: nil,
       advisories: [],
       inner: Base.decode16!(@inner, case: :lower),
       outer: Base.decode16!(@outer, case: :lower)
     }
 
-    assert :ok = FactoryHexIntake.authorize!(entry, registry, @now, 14)
+    assert :ok = FactoryHexIntake.authorize!(entry, registry, @now, cooldown)
 
     for {change, reason} <- [
           {%{failed: true}, ~r/lookup failed/},
@@ -75,7 +77,7 @@ defmodule FactoryHexIntakeTest do
           {%{retired: :invalid}, ~r/retirement/}
         ] do
       assert_raise RuntimeError, reason, fn ->
-        FactoryHexIntake.authorize!(entry, Map.merge(registry, change), @now, 14)
+        FactoryHexIntake.authorize!(entry, Map.merge(registry, change), @now, cooldown)
       end
     end
   end
