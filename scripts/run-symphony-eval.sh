@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ack=--i-understand-that-this-will-be-running-without-the-usual-guardrails
-if [[ $# -ne 5 || "${5:-}" != "$ack" ]]; then
-  echo "Usage: bash scripts/run-symphony-eval.sh <upstream-checkout> <scratch-checkout> <work-root> <linear-issue-uuid> $ack" >&2
+if [[ ( $# -ne 5 && $# -ne 6 ) || "${5:-}" != "$ack" || ( $# -eq 6 && "$6" != --queue-mode ) ]]; then
+  echo "Usage: bash scripts/run-symphony-eval.sh <upstream-checkout> <scratch-checkout> <work-root> <linear-issue-uuid> $ack [--queue-mode]" >&2
   exit 2
 fi
 
@@ -44,7 +44,13 @@ export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"
 export FACTORY_EVAL_RUN_BINDING="$(printf '%s' "$(dirname -- "$work_root")" | shasum -a 256 | cut -d ' ' -f 1)"
-node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
+if [[ $# -eq 6 ]]; then
+  export FACTORY_EVAL_MODE=queue
+  node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID" --queue-mode
+else
+  export FACTORY_EVAL_MODE=manual
+  node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
+fi
 
 source "$factory_root/scripts/factory_claim.sh"
 claim_registry="$HOME/Library/Application Support/SoftwareFactory/claims"
