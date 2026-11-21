@@ -36,6 +36,9 @@ defmodule FactoryHexIntakeTest do
     assert FactoryHexIntake.mirror!(target) == target
     assert FactoryHexIntake.cooldown!(nil) == 7
     assert FactoryHexIntake.cooldown!("14") == 14
+    assert FactoryHexIntake.cooldown_mode!(nil) == :audit
+    assert FactoryHexIntake.cooldown_mode!("enforce") == :enforce
+    assert_raise RuntimeError, fn -> FactoryHexIntake.cooldown_mode!("off") end
 
     for url <- [
           "https://repo.hex.pm",
@@ -64,7 +67,14 @@ defmodule FactoryHexIntakeTest do
       outer: Base.decode16!(@outer, case: :lower)
     }
 
-    assert :ok = FactoryHexIntake.authorize!(entry, registry, @now, cooldown)
+    assert :ok = FactoryHexIntake.authorize!(entry, registry, @now, cooldown, :enforce)
+
+    fresh = %{registry | published_at: registry.published_at + 1}
+
+    assert %{package: "example", version: "1.2.3", eligible_at: eligible_at} =
+             FactoryHexIntake.authorize!(entry, fresh, @now, cooldown, :audit)
+
+    assert eligible_at == @now + 1
 
     for {change, reason} <- [
           {%{failed: true}, ~r/lookup failed/},
@@ -77,7 +87,19 @@ defmodule FactoryHexIntakeTest do
           {%{retired: :invalid}, ~r/retirement/}
         ] do
       assert_raise RuntimeError, reason, fn ->
-        FactoryHexIntake.authorize!(entry, Map.merge(registry, change), @now, cooldown)
+        FactoryHexIntake.authorize!(entry, Map.merge(registry, change), @now, cooldown, :enforce)
+      end
+    end
+
+    for change <- [
+          %{failed: true},
+          %{outer: <<0>>},
+          %{published_at: nil},
+          %{advisories: ["GHSA-fixture"]},
+          %{retired: :invalid}
+        ] do
+      assert_raise RuntimeError, fn ->
+        FactoryHexIntake.authorize!(entry, Map.merge(fresh, change), @now, cooldown, :audit)
       end
     end
   end

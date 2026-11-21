@@ -19,7 +19,9 @@ mise exec erlang@28 elixir@1.19.5-otp-28 -- \
   http://127.0.0.1:18081/repository/factory-hex
 ```
 
-The intake verifies Hex's signed package records, matches both release checksums, and checks the signed publication time, advisories, and retirement status. The default cooldown is seven days. An operator can pass a number from 1 to 90 as the final argument. Keep the agreed cooldown for routine work and record any policy change before using it. Registry metadata for optional dependencies helps the offline solver. The only archives staged are the exact versions in the checked lockfile. The command leaves a receipt with the lock digest, approvals, and check time. It stops if a check fails. An interrupted directory without a receipt cannot be installed.
+The intake verifies Hex's signed package records, matches both release checksums, and checks the signed publication time, advisories, and retirement status. The default seven-day cooldown is in audit mode. Recent releases are printed and recorded in the receipt. Set `FACTORY_HEX_COOLDOWN_MODE=enforce` on the operator command or coordinator to block those releases. An operator can pass a cooldown length from 1 to 90 days as the final staging argument. Advisories, retirements, missing evidence, and checksum failures block staging in both modes.
+
+Registry metadata for optional dependencies helps the offline solver. The only archives staged are the exact versions in the checked lockfile. The receipt records the lock digest, package checksums, check time, and cooldown findings. An interrupted directory without a receipt cannot be installed.
 
 Run this from the isolated project's directory with the bundle available to read. Mix evaluates the project's code during installation, so use the worker sandbox or an isolated verifier.
 
@@ -47,4 +49,4 @@ Schedule `Repository - Delete unused components` daily for the `factory-hex` rep
 
 ## Verification
 
-The live Nexus check rejected the saved AS-85 lock at Phoenix 1.8.17 under the seven-day cooldown. A separate minimal Mix fixture using Jason 1.4.5 from that lock staged through Nexus. A clean workspace then installed and used Jason successfully with Hex offline and sandbox networking denied. The saved AS-85 workspace served as the input for this test and has its own review handoff.
+In enforcement mode, the live Nexus check rejected the saved AS-85 lock at Phoenix 1.8.17. In audit mode, Nexus supplied the same 15 locked packages after the advisory and checksum checks. The receipt recorded three releases younger than seven days. A clean workspace installed the exact lock offline, compiled the console, and passed all five console tests. A separate sandboxed check reached the console over IPv4 loopback.

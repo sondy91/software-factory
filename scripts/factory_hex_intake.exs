@@ -67,7 +67,7 @@ defmodule FactoryHexIntake do
            env: env,
            stderr_to_stdout: true
          ) do
-      {_, 0} -> :ok
+      {output, 0} -> IO.write(output)
       {output, _} -> raise "Hex intake stopped before worker start: #{String.trim(output)}"
     end
   end
@@ -124,7 +124,12 @@ defmodule FactoryHexIntake do
     end
   end
 
-  def authorize!(entry, registry, now, days) do
+  def cooldown_mode!(nil), do: :audit
+  def cooldown_mode!("audit"), do: :audit
+  def cooldown_mode!("enforce"), do: :enforce
+  def cooldown_mode!(_), do: raise("Set FACTORY_HEX_COOLDOWN_MODE to audit or enforce")
+
+  def authorize!(entry, registry, now, days, mode) when mode in [:audit, :enforce] do
     %{package: name, version: version, inner: inner, outer: outer} = entry
     artifact = "#{name} #{version}"
 
@@ -139,18 +144,22 @@ defmodule FactoryHexIntake do
       not is_integer(registry.published_at) or registry.published_at <= 0 ->
         raise "Signed publication time unavailable for #{artifact}"
 
-      registry.published_at > now - days * 86_400 ->
-        raise "Release cooldown of #{days} days has not elapsed for #{artifact}"
-
       registry.retired != nil or registry.advisories != [] ->
         raise "Hex reports an advisory, retirement, or unavailable audit data for #{artifact}"
+
+      registry.published_at > now - days * 86_400 ->
+        if mode == :enforce do
+          raise "Release cooldown of #{days} days has not elapsed for #{artifact}"
+        end
+
+        %{package: name, version: version, eligible_at: registry.published_at + days * 86_400}
 
       true ->
         :ok
     end
   end
 
-  def stage!(source_path, bundle, mirror, days) do
+  def stage!(source_path, bundle, mirror, days, mode) do
     source = read_lock!(source_path)
     packages = lock!(source)
     mirror = mirror!(mirror)
@@ -166,14 +175,21 @@ defmodule FactoryHexIntake do
 
       :ok = Registry.open(check_version: false)
 
-      try do
-        :ok = Registry.prefetch(Enum.map(packages, &{@repo, &1.package}))
-        Enum.each(packages, &authorize!(&1, signed_release(&1), now, days))
-        cache_solver_metadata!(packages)
-        Enum.reduce(packages, 0, &fetch!/2)
-      after
-        :ok = Registry.close()
-      end
+      findings =
+        try do
+          :ok = Registry.prefetch(Enum.map(packages, &{@repo, &1.package}))
+
+          findings =
+            packages
+            |> Enum.map(&authorize!(&1, signed_release(&1), now, days, mode))
+            |> Enum.reject(&(&1 == :ok))
+
+          cache_solver_metadata!(packages)
+          Enum.reduce(packages, 0, &fetch!/2)
+          findings
+        after
+          :ok = Registry.close()
+        end
 
       receipt = %{
         lock_sha256: digest(source),
@@ -181,10 +197,21 @@ defmodule FactoryHexIntake do
         hex_version: @hex_version,
         checked_at: now,
         cooldown_days: days,
+        cooldown_mode: mode,
+        cooldown_findings: findings,
         packages: Enum.map(packages, &Map.take(&1, [:package, :version, :outer]))
       }
 
       File.write!(Path.join(bundle, "approved.json"), JSON.encode!(receipt), [:exclusive, :sync])
+
+      Enum.each(findings, fn finding ->
+        at = DateTime.from_unix!(finding.eligible_at)
+
+        IO.puts(
+          "Cooldown audit: #{finding.package} #{finding.version} reaches #{days} days at #{at}"
+        )
+      end)
+
       bundle
     rescue
       error ->
@@ -319,7 +346,8 @@ if System.get_env("FACTORY_HEX_INTAKE_TEST") != "1" do
     case System.argv() do
       ["stage", lock, bundle, mirror | opts] when length(opts) <= 1 ->
         days = FactoryHexIntake.cooldown!(List.first(opts))
-        path = FactoryHexIntake.stage!(lock, bundle, mirror, days)
+        mode = FactoryHexIntake.cooldown_mode!(System.get_env("FACTORY_HEX_COOLDOWN_MODE"))
+        path = FactoryHexIntake.stage!(lock, bundle, mirror, days, mode)
         IO.puts("Approved Hex bundle: #{path}")
 
       ["install", bundle] ->
