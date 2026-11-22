@@ -106,7 +106,7 @@ defmodule FactoryQueue do
 
     outcome =
       try do
-        launch.(%{
+        opts = %{
           issue_id: id,
           issue_url: @issue_url <> issue,
           repo: @repo,
@@ -115,24 +115,29 @@ defmodule FactoryQueue do
           root: run,
           timeout: 900,
           queue: true
-        })
+        }
 
-        :ready_for_review
+        case launch.(opts) do
+          :blocked -> :blocked
+          _ -> :ready_for_review
+        end
       rescue
         _ -> :needs_attention
       end
 
     write_new!(Path.join(dispatch, "outcome.json"), %{status: outcome})
 
-    if outcome == :ready_for_review,
+    if outcome in [:ready_for_review, :blocked],
       do: File.rm!(Path.join(active_path(root), "intent.json"))
 
     {outcome, issue, run}
   end
 
   defp launch!(opts) do
-    FactoryRun.start!(opts)
-    FactoryRun.snapshot!(opts.root)
+    case FactoryRun.start!(opts) do
+      {:blocked, _} -> :blocked
+      _ -> FactoryRun.snapshot!(opts.root)
+    end
   end
 
   defp occupied?(path) do

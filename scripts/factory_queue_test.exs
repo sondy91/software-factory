@@ -78,6 +78,21 @@ defmodule FactoryQueueTest do
     assert {:ready_for_review, _, _} = Task.await(task)
   end
 
+  test "a confirmed blocker is recorded without blocking the next issue", %{root: root} do
+    next = %{"id" => "22222222-2222-2222-2222-222222222222", "issue" => "AS-998", "reasons" => []}
+    discover = fn -> [@row, next] end
+
+    assert {:blocked, "AS-999", _} =
+             FactoryQueue.run_once!(root, "/upstream", discover, fn _ -> :blocked end)
+
+    outcome = Path.join([root, "dispatches", @id, "outcome.json"])
+    assert JSON.decode!(File.read!(outcome)) == %{"status" => "blocked"}
+    assert %{candidate: ^next, busy: false} = FactoryQueue.preview(root, discover.())
+
+    assert {:ready_for_review, "AS-998", _} =
+             FactoryQueue.run_once!(root, "/upstream", discover, fn _ -> :ok end)
+  end
+
   test "a failed launch preserves evidence and fences later dispatch after restart", %{root: root} do
     assert {:needs_attention, "AS-999", _} =
              FactoryQueue.run_once!(root, "/upstream", fn -> [@row] end, fn _ ->

@@ -114,7 +114,27 @@ defmodule FactoryRun do
           "Controller exited with status #{result}; preserve the run and reconcile processes and logs"
         )
 
-    validate_run!(root)
+    {_, report} = validate_run!(root, opts[:queue] == true)
+
+    if opts[:queue] == true and report["status"] == "blocked" do
+      claim =
+        Path.join([
+          System.user_home!(),
+          "Library/Application Support/SoftwareFactory/claims",
+          issue_id
+        ])
+
+      unless File.lstat(claim) == {:error, :enoent},
+        do: raise("Blocked worker still has an issue claim; reconcile before continuing")
+
+      {:blocked, state}
+    else
+      show_review!(root)
+      state
+    end
+  end
+
+  defp show_review!(root) do
     IO.puts("Worker finished. Austin: review #{Path.join(root, "operator-review.json")}")
 
     quoted_root = "'" <> String.replace(root, "'", "'\\''") <> "'"
@@ -122,8 +142,6 @@ defmodule FactoryRun do
     IO.puts(
       "Run snapshot before committing: elixir scripts/factory_run.exs snapshot --root #{quoted_root}"
     )
-
-    state
   end
 
   def validate_run!(root, allow_blocked \\ false) do

@@ -1,0 +1,121 @@
+System.put_env("FACTORY_SERVICE_TEST", "1")
+Code.require_file("factory_service.exs", __DIR__)
+ExUnit.start()
+
+defmodule FactoryServiceTest do
+  use ExUnit.Case, async: true
+
+  @old String.duplicate("a", 40)
+  @new String.duplicate("b", 40)
+  @third String.duplicate("c", 40)
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "factory-service-#{System.unique_integer([:positive])}")
+    File.mkdir!(root)
+    on_exit(fn -> File.rm_rf!(root) end)
+    %{root: root, queue: Path.join(root, "queue")}
+  end
+
+  defp ops(main) do
+    trace = fn step, sha -> send(self(), {step, sha}) end
+
+    %{
+      main: fn -> main end,
+      ancestor: fn older, newer -> send(self(), {:ancestor, older, newer}) end,
+      ci: &trace.(:ci, &1),
+      stage: &trace.(:stage, &1),
+      validate: &trace.(:validate, &1),
+      health: &trace.(:health, &1),
+      dispatch: fn sha ->
+        trace.(:dispatch, sha)
+        {"ready_for_review", "AS-999"}
+      end
+    }
+  end
+
+  test "seed persists, then a healthy update is selected before dispatch", %{root: root, queue: q} do
+    ops = ops(@new)
+    assert %{sha: @old} = FactoryService.poll!(root, q, ops, {:seed, @old})
+    assert_receive {:ancestor, @old, @new}
+    refute_receive {:dispatch, _}, 0
+
+    assert %{sha: @new, phase: "ready_for_review", update: %{"result" => "promoted"}} =
+             FactoryService.poll!(root, q, ops, :tick)
+
+    assert_receive {:ancestor, @old, @new}
+    assert_receive {:ci, @new}
+    assert_receive {:stage, @new}
+    assert_receive {:validate, @new}
+    assert_receive {:health, @new}
+    assert_receive {:validate, @new}
+    assert_receive {:dispatch, @new}
+
+    assert %{
+             current: %{"sha" => @new, "previous" => @old},
+             last_dispatch: %{"issue" => "AS-999", "sha" => @new}
+           } = FactoryService.status(root, q)
+  end
+
+  test "CI and health failures keep the prior release available", %{root: root, queue: q} do
+    ops = ops(@new)
+    FactoryService.poll!(root, q, ops, {:seed, @old})
+
+    rejected = %{ops | ci: fn _ -> raise "CI pending" end}
+
+    assert %{sha: @old, update: %{"result" => "failed", "error" => "CI pending"}} =
+             FactoryService.poll!(root, q, rejected, :tick)
+
+    assert_receive {:dispatch, @old}
+    refute_receive {:stage, @new}, 0
+
+    broken = %{ops | health: fn _ -> raise "Health failed" end}
+
+    assert %{sha: @old, update: %{"result" => "failed", "error" => "Health failed"}} =
+             FactoryService.poll!(root, q, broken, :tick)
+
+    assert_receive {:dispatch, @old}
+    refute_receive {:dispatch, @new}, 0
+  end
+
+  test "hold survives a new poll and blocks updates, rollback and dispatch", %{
+    root: root,
+    queue: q
+  } do
+    FactoryService.poll!(root, q, ops(@new), {:seed, @old})
+    FactoryService.poll!(root, q, ops(@new), :update)
+    File.mkdir_p!(Path.join(q, "active"))
+    File.write!(Path.join(q, "active/intent.json"), ~s({"issue":"AS-999"}))
+
+    ops = %{ops(@third) | main: fn -> flunk("fetched while held") end}
+    assert %{phase: "held"} = FactoryService.poll!(root, q, ops, :tick)
+    assert %{phase: "held"} = FactoryService.poll!(root, q, ops, :update)
+
+    assert_raise RuntimeError, ~r/active or unreconciled/, fn ->
+      FactoryService.rollback!(root, q, ops)
+    end
+
+    assert %{
+             queue_held: true,
+             queue_intent: %{"issue" => "AS-999"},
+             current: %{"sha" => @new}
+           } = FactoryService.status(root, q)
+  end
+
+  test "pause prevents pickup and rollback quarantines the reverted main", %{root: root, queue: q} do
+    ops = ops(@new)
+    FactoryService.poll!(root, q, ops, {:seed, @old})
+    File.write!(Path.join(root, "paused"), "")
+    assert %{phase: "paused"} = FactoryService.poll!(root, q, ops, :tick)
+    assert %{sha: @new} = FactoryService.poll!(root, q, ops, :update)
+    refute_receive {:dispatch, _}, 0
+
+    assert %{phase: "rolled_back", sha: @old} = FactoryService.rollback!(root, q, ops)
+    File.rm!(Path.join(root, "paused"))
+
+    assert %{sha: @old, update: %{"result" => "quarantined"}} =
+             FactoryService.poll!(root, q, ops, :tick)
+
+    assert_receive {:dispatch, @old}
+    assert %{sha: @third} = FactoryService.poll!(root, q, ops(@third), :tick)
+  end
+end
