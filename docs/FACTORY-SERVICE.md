@@ -20,7 +20,7 @@ From the factory checkout, install the launcher and supervisor into a private di
 
 ```sh
 service="$HOME/Library/Application Support/SoftwareFactory/service"
-install -d -m 700 "$service/bin"
+install -d -m 700 "$service" "$service/bin"
 install -m 700 scripts/factory_service.sh "$service/bin/factory_service.sh"
 install -m 600 scripts/factory_service.exs "$service/bin/factory_service.exs"
 factory_service="$service/bin/factory_service.sh"
