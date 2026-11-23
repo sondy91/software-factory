@@ -64,4 +64,6 @@ This reduces repeated discovery and tool output without a measured token-saving 
 
 The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller's write credential is separate from the read-only tracker credential. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
+A worker's `ready` report hands the candidate to the operator. Use it to locate the saved changes and test evidence, then review the exact snapshot and publication plan. Once the operator approves publication, the run coordinator verifies the linked PR and passing CI before recording In Review.
+
 Before enabling evaluation, prove a selected eligible Todo issue can dispatch, an unassigned/reassigned/blocked/backlog issue cannot dispatch, a premature Done transition is rejected, and a rework request resumes the existing PR. Configure one selected scratch repository/issue first; no broad backlog polling is authorized by this document.
