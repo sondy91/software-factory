@@ -169,10 +169,10 @@ index fb32b60..2131052 100644
    def normalize_issue_for_test(issue) when is_map(issue) do
 diff --git a/elixir/lib/symphony_elixir/linear/evaluation.ex b/elixir/lib/symphony_elixir/linear/evaluation.ex
 new file mode 100644
-index 0000000..b75d1c1
+index 0000000..ea4ae75
 --- /dev/null
 +++ b/elixir/lib/symphony_elixir/linear/evaluation.ex
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,118 @@
 +defmodule SymphonyElixir.Linear.Evaluation do
 +  @moduledoc false
 +
@@ -276,8 +276,9 @@ index 0000000..b75d1c1
 +  defp eligible?(%Issue{} = issue) do
 +    mode = System.get_env("FACTORY_EVAL_MODE", "manual")
 +    label = if mode == "queue", do: @queue_label, else: @label
++    expected_state = if mode == "queue", do: "In Progress", else: "Todo"
 +
-+    mode in ["manual", "queue"] and issue.state == "Todo" and issue.assignee_id == @owner and
++    mode in ["manual", "queue"] and issue.state == expected_state and issue.assignee_id == @owner and
 +      label in issue.labels and valid_description?(issue.description, mode) and
 +      Enum.all?(issue.blocked_by, &(&1.state in @terminal_states))
 +  end
@@ -351,10 +352,10 @@ index b52e991..2e637e7 100644
  
 diff --git a/elixir/test/symphony_elixir/factory_evaluation_test.exs b/elixir/test/symphony_elixir/factory_evaluation_test.exs
 new file mode 100644
-index 0000000..f0722cd
+index 0000000..b3ed446
 --- /dev/null
 +++ b/elixir/test/symphony_elixir/factory_evaluation_test.exs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,199 @@
 +defmodule SymphonyElixir.FactoryEvaluationTest do
 +  use ExUnit.Case, async: false
 +
@@ -425,7 +426,7 @@ index 0000000..f0722cd
 +    assert %{"success" => false} = Adapter.execute_agent_tool("linear_graphql", %{}, [])
 +  end
 +
-+  test "queue refresh requires its own label and explicit acceptance criteria" do
++  test "queue refresh requires its own label, acceptance criteria and a claimed issue" do
 +    previous = System.get_env("FACTORY_EVAL_MODE")
 +    System.put_env("FACTORY_EVAL_MODE", "queue")
 +
@@ -440,8 +441,12 @@ index 0000000..f0722cd
 +    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo"])
 +    ready = %{opted_in | description: "## Acceptance criteria\n\n- Write one note."}
 +    Process.put(:fixture_reply, {:ok, [ready]})
-+    assert {:ok, [%Issue{dispatchable: true}]} = Adapter.fetch_issues_by_states(["Todo"])
-+    Process.put(:fixture_reply, {:ok, [%{ready | labels: []}]})
++    assert {:ok, []} = Adapter.fetch_issues_by_states(["Todo", "In Progress"])
++    claimed = %{ready | state: "In Progress"}
++    Process.put(:fixture_reply, {:ok, [claimed]})
++    assert {:ok, [%Issue{dispatchable: true}]} = Adapter.fetch_issues_by_states(["Todo", "In Progress"])
++    assert {:ok, [%Issue{dispatchable: true}]} = Adapter.fetch_issues_by_ids([@issue_id])
++    Process.put(:fixture_reply, {:ok, [%{claimed | labels: []}]})
 +    assert {:ok, [%Issue{dispatchable: false}]} = Adapter.fetch_issues_by_ids([@issue_id])
 +  end
 +

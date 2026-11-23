@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { preflight, queueCandidates } from "./factory-preflight.mjs";
+import { preflight, queueCandidates, transition } from "./factory-preflight.mjs";
 
 const issueId = "7e444266-4adc-4eac-a0ba-2f8455d6e683";
 const token = "fixture-token";
+const teamId = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
+const progressId = "55555555-5555-5555-5555-555555555555";
+const reviewId = "66666666-6666-6666-6666-666666666666";
 
 function issue(overrides) {
   return {
@@ -22,6 +25,84 @@ function issue(overrides) {
 function reply(nodes) {
   return async () => ({ ok: true, json: async () => ({ data: { issues: { nodes } } }) });
 }
+
+function transitionIssue(overrides = {}) {
+  return issue({
+    labels: { nodes: [{ name: "factory-run" }], pageInfo: { hasNextPage: false } },
+    team: {
+      id: teamId,
+      states: {
+        nodes: [
+          { id: progressId, name: "In Progress" },
+          { id: reviewId, name: "In Review" },
+        ],
+        pageInfo: { hasNextPage: false },
+      },
+    },
+    ...overrides,
+  });
+}
+
+test("transition reads with the tracker key and writes only the exact target state with the writer", async () => {
+  for (const [action, from, to, stateId] of [
+    ["claim", "Todo", "In Progress", progressId],
+    ["review", "In Progress", "In Review", reviewId],
+  ]) {
+    const selected = transitionIssue({ state: { name: from } });
+    const calls = [];
+    const request = async (_url, options) => {
+      const { query, variables } = JSON.parse(options.body);
+      calls.push(options.headers.Authorization);
+      if (/^\s*query/.test(query)) return reply([selected])();
+      assert.deepEqual(variables, { id: issueId, stateId });
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            issueUpdate: {
+              success: true,
+              issue: {
+                ...selected,
+                state: { id: stateId, name: to },
+                project: { slugId: "software-factory-e5edc669c648" },
+              },
+            },
+          },
+        }),
+      };
+    };
+    assert.equal(await transition(issueId, "AS-999", action, token, "writer", request), to);
+    assert.deepEqual(calls, [token, "writer"]);
+  }
+});
+
+test("denies stale claims and unsafe reviews before making a mutation", async () => {
+  for (const [action, selected] of [
+    ["claim", transitionIssue({ labels: issue().labels })],
+    ["claim", transitionIssue({ state: { name: "In Progress" } })],
+    ["review", transitionIssue()],
+    ["review", transitionIssue({ state: { name: "Done" } })],
+    ["review", transitionIssue({ state: { name: "In Review" }, assignee: null })],
+  ]) {
+    let calls = 0;
+    const request = async () => {
+      calls++;
+      return reply([selected])();
+    };
+    await assert.rejects(transition(issueId, "AS-999", action, token, "writer", request));
+    assert.equal(calls, 1);
+  }
+  const reviewed = transitionIssue({ state: { name: "In Review" } });
+  let reads = 0;
+  assert.equal(
+    await transition(issueId, "AS-999", "review", token, "writer", async () => {
+      reads++;
+      return reply([reviewed])();
+    }),
+    "In Review",
+  );
+  assert.equal(reads, 1);
+});
 
 test("queries only the explicitly selected project and issue with a read-only operation", async () => {
   const result = await preflight(issueId, token, async (url, options) => {

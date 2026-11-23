@@ -393,6 +393,42 @@ defmodule FactoryRun do
     })
   end
 
+  def sync_review!(root, plan, remaining_checks \\ 0) do
+    state = state!(root)
+
+    unless plan.repo == "sondy91/software-factory" and plan.base == "main",
+      do: raise("Linear review synchronization is scoped to Software Factory main")
+
+    case FactoryPublish.reviewable_pr!(plan) do
+      {:ok, url} ->
+        case System.cmd(
+               "node",
+               [
+                 Path.join(__DIR__, "factory-preflight.mjs"),
+                 "--review",
+                 state["issue_id"],
+                 state["issue_key"]
+               ],
+               stderr_to_stdout: true
+             ) do
+          {"In Review" <> _, 0} ->
+            IO.puts("Linear In Review: #{url}")
+
+          {message, _} ->
+            raise "Draft PR exists, but Linear review sync failed: #{String.trim(message)}"
+        end
+
+      :pending when remaining_checks > 0 ->
+        Process.sleep(10_000)
+        sync_review!(root, plan, remaining_checks - 1)
+
+      :pending ->
+        IO.puts(
+          "Linear review sync is pending passing CI. Retry with sync-review using the same run and evidence."
+        )
+    end
+  end
+
   def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
     log = if log_path, do: File.open!(log_path, [:write, :exclusive, :binary]), else: nil
@@ -557,8 +593,15 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
         IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
 
+        if plan.repo == "sondy91/software-factory" and plan.base == "main",
+          do: FactoryRun.sync_review!(options[:root], plan, 24)
+
+      ["sync-review"] ->
+        {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
+        FactoryRun.sync_review!(options[:root], plan)
+
       _ ->
-        raise "Use start, review, resolve, snapshot, commit, plan, or publish"
+        raise "Use start, review, resolve, snapshot, commit, plan, publish, or sync-review"
     end
   rescue
     e ->

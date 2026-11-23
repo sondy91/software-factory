@@ -194,6 +194,13 @@ if System.get_env("FACTORY_QUEUE_TEST") != "1" do
         if System.get_env("CODEX_HOME") in [nil, ""],
           do: raise("A dedicated CODEX_HOME is required")
 
+        case System.cmd("node", [Path.join(__DIR__, "factory-preflight.mjs"), "--require-writer"],
+               stderr_to_stdout: true
+             ) do
+          {_, 0} -> :ok
+          {message, _} -> raise String.trim(message)
+        end
+
         result =
           if mode == "watch",
             do: FactoryQueue.watch!(root, upstream),

@@ -46,7 +46,8 @@ export FACTORY_EVAL_WORK_ROOT="$work_root"
 export FACTORY_EVAL_RUN_BINDING="$(printf '%s' "$(dirname -- "$work_root")" | shasum -a 256 | cut -d ' ' -f 1)"
 if [[ $# -eq 6 ]]; then
   export FACTORY_EVAL_MODE=queue
-  node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID" --queue-mode
+  issue_json="$(node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID" --queue-mode)"
+  issue_key="$(node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).issue' <<< "$issue_json")"
 else
   export FACTORY_EVAL_MODE=manual
   node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
@@ -79,6 +80,9 @@ trap 'exit 130' INT
 
 cd -- "$upstream/elixir"
 mise exec -- mix build
+if [[ "$FACTORY_EVAL_MODE" == queue ]]; then
+  node "$factory_root/scripts/factory-preflight.mjs" --claim "$FACTORY_EVAL_ISSUE_ID" "$issue_key"
+fi
 mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md" &
 controller_pid=$!
 if wait "$controller_pid"; then

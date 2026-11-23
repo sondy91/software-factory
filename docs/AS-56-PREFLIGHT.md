@@ -73,7 +73,7 @@ Review the plan and obtain explicit authorization for its push. Repeat the plan 
 
 Set an issue in the Software Factory project to Todo, assign it to Austin, and add the team’s `factory-run` label to opt it in. Resolve its blockers and give the description an `Acceptance criteria` heading followed by the criteria. Keep the description to 8,000 bytes or less. Use `factory-eval` for individually selected evaluations.
 
-Use the same read-only `LINEAR_API_KEY` and dedicated `CODEX_HOME` as the selected run. Prepare the pinned Symphony checkout with the patch below, then run these commands from the factory checkout using the pinned toolchain:
+Use the same read-only `LINEAR_API_KEY` and dedicated `CODEX_HOME` as the selected run. Add a separate Linear credential permitted to read and update issues on team AS to your macOS login Keychain. Use `software-factory-linear-write` as the item name and your macOS short username as the account. The host reads it when claiming work and synchronizing review. Verify the host can access it with `node scripts/factory-preflight.mjs --require-writer`. Then prepare the pinned Symphony checkout with the patch below and run these commands from the factory checkout using the pinned toolchain:
 
 ```sh
 elixir scripts/factory_queue.exs dry-run
@@ -83,7 +83,7 @@ elixir scripts/factory_queue.exs watch /path/to/patched-symphony
 
 The dry run lists the next candidate and reasons for skipping other issues. Selection uses priority, then oldest creation time, then issue UUID. Each dispatch starts from the current `origin/main` of `sondy91/software-factory` and rechecks eligibility before starting the worker. The watcher waits 60 seconds between attempts. The queue allows one active dispatch across invocations using the same macOS account and home. Manually selected runs use the separate per-issue claim described above.
 
-When a dispatch prints `ready_for_review`, use its run path with the coordinator’s snapshot and review commands above. The queue leaves worker changes uncommitted and keeps the issue’s Linear state intact. The run directory contains the worker report and controller output.
+The host moves the issue to In Progress after acquiring the exclusive issue claim and rechecking its eligibility. When a dispatch prints `ready_for_review`, use its run path with the coordinator’s snapshot and review commands above. The worker leaves its changes uncommitted. The run directory contains the worker report and controller output.
 
 The private registry under `~/Library/Application Support/SoftwareFactory/queue` records each attempted issue in `dispatches/<issue-uuid>/`. A later poll skips that issue even if it remains eligible in Linear. If a dispatch prints `needs_attention` or a subsequent invocation reports an active dispatch, inspect `active/intent.json` if present, the dispatch record, the run, and the separate per-issue claim. After confirming the launcher, controller, and worker have stopped and reviewing the result, archive the `active` directory outside the registry to resume the queue. Keep the dispatch record in place. For an intentional retry of that same issue, reconcile any retained claim with the command above and archive the dispatch record as well. Preserve the original run for review.
 
@@ -119,7 +119,7 @@ The adapter queries just the selected issue and revalidates it on refresh. It re
 
 ## Hand the result to review
 
-This evaluation leaves Linear and GitHub writes with the operator. The fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Review the worker's changes and test output. The worker leaves its result uncommitted because Codex protects `.git`. Install the locked dependencies in the worker checkout using `npm ci --ignore-scripts`, then preview the complete candidate snapshot, including new non-ignored files:
+In a manually selected evaluation, the fixture stays in Todo while Symphony runs. After the controller stops, re-read the fixture and record In Progress when taking over the result. Automatic queue claims already record In Progress. Review the worker's changes and test output. The worker leaves its result uncommitted because Codex protects `.git`. Install the locked dependencies in the worker checkout using `npm ci --ignore-scripts`, then preview the complete candidate snapshot, including new non-ignored files:
 
 ```sh
 elixir scripts/commit_factory_result.exs --preview --workspace /path/to/worker \
@@ -149,7 +149,7 @@ elixir scripts/publish_factory_result.exs --workspace /path/to/worker \
 
 The preview prints a plan and its approval hash. After Austin explicitly authorizes that specific push, repeat the exact command with `--approve '<approval-sha256>'`. The program verifies the clean branch and commit, checks the remote base and branch, pushes the selected commit without force, verifies remote state, and creates a draft PR. It reuses an existing matching draft after an interrupted attempt; mismatches stop for manual reconciliation. The operator must verify the issue-to-UUID mapping, commit provenance, and test evidence; the publisher does not independently establish those facts. The approval hash binds the reviewed inputs but is not an authorization system. The preview itself makes no external writes.
 
-The remote checks and push are separate operations, so a concurrent remote writer may race them; use a dedicated branch and reconcile any unexpected remote result. A failure after push or PR creation can leave an external side effect: inspect the remote before retrying. No CI result or Linear transition is inferred. Wait for required checks on that exact commit and attach the PR before moving the fixture to In Review. Verify the new Linear state after the update. This publisher never merges.
+The remote checks and push are separate operations, so a concurrent remote writer may race them; use a dedicated branch and reconcile any unexpected remote result. A failure after push or PR creation can leave an external side effect: inspect the remote before retrying. For Software Factory runs, the coordinator's `publish` command polls GitHub checks for about four minutes. It verifies the PR body and commit before moving the issue to In Review after CI passes. If synchronization is pending or interrupted, run `elixir scripts/factory_run.exs sync-review --root <run> --evidence 'same reviewed evidence'` to recheck GitHub and synchronize Linear. The standalone publisher creates the draft, with review synchronization available through the run coordinator.
 
 Prepare a reviewable draft PR payload from the worker checkout. Use the issue UUID and URL from the same verified Linear record. Use the scratch base SHA recorded before launch and the worker SHA reported after the run. Supply a short, reviewed evidence summary.
 
