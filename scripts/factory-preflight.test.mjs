@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { preflight, queueCandidates, transition } from "./factory-preflight.mjs";
+import {
+  controllerWriteKey,
+  preflight,
+  queueCandidates,
+  transition,
+} from "./factory-preflight.mjs";
 
 const issueId = "7e444266-4adc-4eac-a0ba-2f8455d6e683";
 const token = "fixture-token";
 const teamId = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
+const projectId = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const progressId = "55555555-5555-5555-5555-555555555555";
 const reviewId = "66666666-6666-6666-6666-666666666666";
 
@@ -29,6 +35,7 @@ function reply(nodes) {
 function transitionIssue(overrides = {}) {
   return issue({
     labels: { nodes: [{ name: "factory-run" }], pageInfo: { hasNextPage: false } },
+    project: { id: projectId, slugId: "e5edc669c648" },
     team: {
       id: teamId,
       states: {
@@ -43,16 +50,29 @@ function transitionIssue(overrides = {}) {
   });
 }
 
-test("transition reads with the tracker key and writes only the exact target state with the writer", async () => {
+test("the configured key can write and an optional Keychain item overrides it", () => {
+  const missingKeychain = () => {
+    throw new Error("No override");
+  };
+  assert.equal(controllerWriteKey(" fixture-token\n", missingKeychain), token);
+  assert.equal(
+    controllerWriteKey(token, () => "\nwriter\n"),
+    "writer",
+  );
+  assert.throws(() => controllerWriteKey("", missingKeychain), /Configure LINEAR_API_KEY/);
+});
+
+test("transition verifies project UUID and permits the same key for reads and writes", async () => {
   for (const [action, from, to, stateId] of [
     ["claim", "Todo", "In Progress", progressId],
     ["review", "In Progress", "In Review", reviewId],
   ]) {
     const selected = transitionIssue({ state: { name: from } });
     const calls = [];
-    const request = async (_url, options) => {
+    const acknowledge = (project) => async (_url, options) => {
       const { query, variables } = JSON.parse(options.body);
       calls.push(options.headers.Authorization);
+      assert.match(query, /project \{ id \}/);
       if (/^\s*query/.test(query)) return reply([selected])();
       assert.deepEqual(variables, { id: issueId, stateId });
       return {
@@ -64,21 +84,36 @@ test("transition reads with the tracker key and writes only the exact target sta
               issue: {
                 ...selected,
                 state: { id: stateId, name: to },
-                project: { slugId: "software-factory-e5edc669c648" },
+                project,
               },
             },
           },
         }),
       };
     };
-    assert.equal(await transition(issueId, "AS-999", action, token, "writer", request), to);
-    assert.deepEqual(calls, [token, "writer"]);
+    assert.equal(
+      await transition(issueId, "AS-999", action, token, token, acknowledge(selected.project)),
+      to,
+    );
+    assert.deepEqual(calls, [token, token]);
+    await assert.rejects(
+      transition(
+        issueId,
+        "AS-999",
+        action,
+        token,
+        token,
+        acknowledge({ ...selected.project, id: issueId }),
+      ),
+      /did not acknowledge/,
+    );
   }
 });
 
 test("denies stale claims and unsafe reviews before making a mutation", async () => {
   for (const [action, selected] of [
     ["claim", transitionIssue({ labels: issue().labels })],
+    ["claim", transitionIssue({ project: { id: issueId } })],
     ["claim", transitionIssue({ state: { name: "In Progress" } })],
     ["review", transitionIssue()],
     ["review", transitionIssue({ state: { name: "Done" } })],

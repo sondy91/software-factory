@@ -62,7 +62,7 @@ This reduces repeated discovery and tool output without a measured token-saving 
 
 ## Current enforcement and next proof
 
-The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller's write credential is separate from the read-only tracker credential. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
+The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller can use one Linear credential for its reads and updates. The worker's Codex process starts with Linear credentials removed. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
 A worker's `ready` report hands the candidate to the operator. Use it to locate the saved changes and test evidence, then review the exact snapshot and publication plan. Once the operator approves publication, the run coordinator verifies the linked PR and passing CI before recording In Review.
 

@@ -14,7 +14,7 @@ flowchart LR
 
 ## Install
 
-Use the existing [pinned and patched Symphony checkout](AS-56-PREFLIGHT.md#preparing-the-symphony-checkout), factory Git repository, authenticated GitHub CLI and SSH access, and the dedicated read-only Linear key and Codex profile. The service uses mise (Erlang 28 and Elixir 1.19.5-otp-28), Node for the existing tracker adapter, and the local Codex CLI.
+Use the existing [pinned and patched Symphony checkout](AS-56-PREFLIGHT.md#preparing-the-symphony-checkout), factory Git repository, authenticated GitHub CLI and SSH access, and dedicated Codex profile. The configured Linear key needs read and write access to team AS. A [Keychain write override](AS-56-PREFLIGHT.md#automatic-pickup) is available for separate credentials. The service uses mise (Erlang 28 and Elixir 1.19.5-otp-28), Node for the existing tracker adapter, and the local Codex CLI.
 
 From the factory checkout, install the launcher and supervisor into a private directory:
 

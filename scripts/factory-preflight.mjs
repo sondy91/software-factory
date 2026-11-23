@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
 
 const PROJECT_SLUG = "software-factory-e5edc669c648";
+const PROJECT_ID = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const OWNER_ID = "5d1cde63-c19f-4de7-b168-031ea547bee4";
 const TEAM_ID = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
 const OPT_IN_LABEL = "factory-eval";
@@ -42,6 +43,7 @@ const TRANSITION_ISSUE = `
     issues(filter: {id: {eq: $id}, project: {slugId: {eq: $projectSlug}}}, first: 1) {
       nodes {
         ${DETAILS}
+        project { id }
         team { id states(first: 50) { nodes { id name } pageInfo { hasNextPage } } }
       }
     }
@@ -52,7 +54,7 @@ const UPDATE_STATE = `
   mutation FactoryUpdateState($id: String!, $stateId: String!) {
     issueUpdate(id: $id, input: { stateId: $stateId }) {
       success
-      issue { id identifier state { id name } assignee { id } team { id } project { slugId } }
+      issue { id identifier state { id name } assignee { id } team { id } project { id } }
     }
   }
 `;
@@ -106,6 +108,16 @@ async function readIssues(query, variables, token, request) {
   return issues;
 }
 
+function matchesRun(issue, issueId, identifier) {
+  return (
+    issue?.id === issueId &&
+    issue.identifier === identifier &&
+    issue.project?.id === PROJECT_ID &&
+    issue.team?.id === TEAM_ID &&
+    issue.assignee?.id === OWNER_ID
+  );
+}
+
 export async function transition(
   issueId,
   identifier,
@@ -129,14 +141,8 @@ export async function transition(
     request,
   );
   const [issue] = nodes;
-  if (
-    nodes.length !== 1 ||
-    issue.id !== issueId ||
-    issue.identifier !== identifier ||
-    issue.team?.id !== TEAM_ID ||
-    issue.assignee?.id !== OWNER_ID
-  ) {
-    throw new Error("Linear issue identity or owner does not match the run.");
+  if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier)) {
+    throw new Error("Linear issue identity, project or owner does not match the run.");
   }
   if (!claim && issue.state?.name === to) return to;
   if (issue.state?.name !== from || (claim && eligibility(issue, "queue").length !== 0)) {
@@ -151,11 +157,7 @@ export async function transition(
   const updated = issueUpdate?.issue;
   if (
     issueUpdate?.success !== true ||
-    updated?.id !== issueId ||
-    updated.identifier !== identifier ||
-    updated.assignee?.id !== OWNER_ID ||
-    updated.team?.id !== TEAM_ID ||
-    updated.project?.slugId !== PROJECT_SLUG ||
+    !matchesRun(updated, issueId, identifier) ||
     updated.state?.id !== stateId ||
     updated.state?.name !== to
   ) {
@@ -164,27 +166,31 @@ export async function transition(
   return to;
 }
 
-function controllerWriteKey() {
+function keychainWriteKey() {
+  return execFileSync(
+    "/usr/bin/security",
+    [
+      "find-generic-password",
+      "-a",
+      userInfo().username,
+      "-s",
+      "software-factory-linear-write",
+      "-w",
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 },
+  );
+}
+
+export function controllerWriteKey(configuredKey, readKeychain = keychainWriteKey) {
   try {
-    const key = execFileSync(
-      "/usr/bin/security",
-      [
-        "find-generic-password",
-        "-a",
-        userInfo().username,
-        "-s",
-        "software-factory-linear-write",
-        "-w",
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 },
-    ).trim();
-    if (!key || key === process.env.LINEAR_API_KEY?.trim()) throw new Error();
-    return key;
+    const override = readKeychain()?.trim();
+    if (override) return override;
   } catch {
-    throw new Error(
-      "Configure the controller's separate software-factory-linear-write Keychain item.",
-    );
+    // The Keychain override is optional when the configured key can write.
   }
+  const key = configuredKey?.trim();
+  if (key) return key;
+  throw new Error("Configure LINEAR_API_KEY with read and write access to team AS.");
 }
 
 export async function preflight(issueId, token, request = fetch, mode = "manual") {
@@ -315,9 +321,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const [, , value, mode, ...extra] = process.argv;
     if (value === "--require-writer" && !mode) {
-      controllerWriteKey();
+      controllerWriteKey(process.env.LINEAR_API_KEY);
     } else if ((value === "--claim" || value === "--review") && mode && extra.length === 1) {
-      const writeKey = controllerWriteKey();
+      const writeKey = controllerWriteKey(process.env.LINEAR_API_KEY);
       console.log(
         await transition(
           mode,
