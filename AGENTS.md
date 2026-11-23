@@ -22,7 +22,7 @@ Start a new session with `G'day Govna!`. Apply `/Users/austinsonderman/AGENTS.md
 - `In Review` requires a linked PR, evidence, and passing required checks. `Done` requires an observed approved merge. A finished agent turn, commit, or opened PR alone is insufficient.
 - Cache static policy and status IDs per session. Refresh the selected issue's state, owner, blockers, and readiness before dispatch/mutation; verify relevant PR/CI evidence and the mutation result. Refresh mappings on mismatch; never guess a transition.
 
-This is versioned guidance. Runtime owner/transition enforcement is an AS-56 acceptance requirement, not implemented functionality.
+The local controller enforces owner and status checks for queue claims and review synchronization. Operators handle the remaining transitions.
 
 ## Scope and engineering
 

@@ -1,7 +1,10 @@
 import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { userInfo } from "node:os";
 
 const PROJECT_SLUG = "software-factory-e5edc669c648";
 const OWNER_ID = "5d1cde63-c19f-4de7-b168-031ea547bee4";
+const TEAM_ID = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
 const OPT_IN_LABEL = "factory-eval";
 const TERMINAL_STATES = new Set(["Done", "Canceled", "Duplicate"]);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -34,15 +37,41 @@ const QUEUE = `
   }
 `;
 
+const TRANSITION_ISSUE = `
+  query FactoryTransitionIssue($id: ID!, $projectSlug: String!) {
+    issues(filter: {id: {eq: $id}, project: {slugId: {eq: $projectSlug}}}, first: 1) {
+      nodes {
+        ${DETAILS}
+        team { id states(first: 50) { nodes { id name } pageInfo { hasNextPage } } }
+      }
+    }
+  }
+`;
+
+const UPDATE_STATE = `
+  mutation FactoryUpdateState($id: String!, $stateId: String!) {
+    issueUpdate(id: $id, input: { stateId: $stateId }) {
+      success
+      issue { id identifier state { id name } assignee { id } team { id } project { slugId } }
+    }
+  }
+`;
+
 function completeNodes(connection) {
   return connection?.pageInfo?.hasNextPage === false && Array.isArray(connection.nodes)
     ? connection.nodes
     : null;
 }
 
-async function readIssues(query, variables, token, request) {
+async function linear(
+  query,
+  variables,
+  token,
+  request,
+  failure = "Linear did not confirm the requested operation.",
+) {
   if (!token?.trim()) {
-    throw new Error("Set LINEAR_API_KEY to a read-only evaluation credential.");
+    throw new Error("Linear credential is missing.");
   }
 
   let result;
@@ -62,11 +91,100 @@ async function readIssues(query, variables, token, request) {
     throw new Error("Linear request failed. Check connectivity and credential access.");
   }
 
-  const nodes = result?.data?.issues?.nodes;
-  if (result?.errors || !Array.isArray(nodes)) {
-    throw new Error("Linear did not return a usable issue lookup.");
+  if (result?.errors || !result?.data) {
+    throw new Error(failure);
   }
-  return result.data.issues;
+  return result.data;
+}
+
+async function readIssues(query, variables, token, request) {
+  const failure = "Linear did not return a usable issue lookup.";
+  const { issues } = await linear(query, variables, token, request, failure);
+  if (!Array.isArray(issues?.nodes)) {
+    throw new Error(failure);
+  }
+  return issues;
+}
+
+export async function transition(
+  issueId,
+  identifier,
+  action,
+  readToken,
+  writeToken,
+  request = fetch,
+) {
+  if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
+    throw new Error("Invalid transition issue identity.");
+  }
+  if (action !== "claim" && action !== "review") throw new Error("Invalid transition action.");
+
+  const claim = action === "claim";
+  const from = claim ? "Todo" : "In Progress";
+  const to = claim ? "In Progress" : "In Review";
+  const { nodes } = await readIssues(
+    TRANSITION_ISSUE,
+    { id: issueId, projectSlug: PROJECT_SLUG },
+    readToken,
+    request,
+  );
+  const [issue] = nodes;
+  if (
+    nodes.length !== 1 ||
+    issue.id !== issueId ||
+    issue.identifier !== identifier ||
+    issue.team?.id !== TEAM_ID ||
+    issue.assignee?.id !== OWNER_ID
+  ) {
+    throw new Error("Linear issue identity or owner does not match the run.");
+  }
+  if (!claim && issue.state?.name === to) return to;
+  if (issue.state?.name !== from || (claim && eligibility(issue, "queue").length !== 0)) {
+    throw new Error("Linear issue no longer meets the transition requirements.");
+  }
+  const targets = completeNodes(issue.team.states)?.filter((state) => state?.name === to);
+  if (targets?.length !== 1 || !UUID.test(targets[0]?.id ?? "")) {
+    throw new Error("Could not verify the target Linear workflow state.");
+  }
+  const stateId = targets[0].id;
+  const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
+  const updated = issueUpdate?.issue;
+  if (
+    issueUpdate?.success !== true ||
+    updated?.id !== issueId ||
+    updated.identifier !== identifier ||
+    updated.assignee?.id !== OWNER_ID ||
+    updated.team?.id !== TEAM_ID ||
+    updated.project?.slugId !== PROJECT_SLUG ||
+    updated.state?.id !== stateId ||
+    updated.state?.name !== to
+  ) {
+    throw new Error("Linear did not acknowledge the expected state change. Reconcile the run.");
+  }
+  return to;
+}
+
+function controllerWriteKey() {
+  try {
+    const key = execFileSync(
+      "/usr/bin/security",
+      [
+        "find-generic-password",
+        "-a",
+        userInfo().username,
+        "-s",
+        "software-factory-linear-write",
+        "-w",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 },
+    ).trim();
+    if (!key || key === process.env.LINEAR_API_KEY?.trim()) throw new Error();
+    return key;
+  } catch {
+    throw new Error(
+      "Configure the controller's separate software-factory-linear-write Keychain item.",
+    );
+  }
 }
 
 export async function preflight(issueId, token, request = fetch, mode = "manual") {
@@ -196,7 +314,20 @@ export async function queueCandidates(token, request = fetch) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [, , value, mode, ...extra] = process.argv;
-    if (value === "--queue" && !mode) {
+    if (value === "--require-writer" && !mode) {
+      controllerWriteKey();
+    } else if ((value === "--claim" || value === "--review") && mode && extra.length === 1) {
+      const writeKey = controllerWriteKey();
+      console.log(
+        await transition(
+          mode,
+          extra[0],
+          value === "--claim" ? "claim" : "review",
+          process.env.LINEAR_API_KEY || writeKey,
+          writeKey,
+        ),
+      );
+    } else if (value === "--queue" && !mode) {
       console.log(JSON.stringify(await queueCandidates(process.env.LINEAR_API_KEY)));
     } else {
       if (!value || extra.length || (mode && mode !== "--queue-mode")) {

@@ -7,6 +7,7 @@ tracker:
     api_key: $LINEAR_API_KEY
   active_states:
     - Todo
+    - In Progress
   terminal_states:
     - Done
     - Canceled

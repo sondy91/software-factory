@@ -62,6 +62,6 @@ This reduces repeated discovery and tool output without a measured token-saving 
 
 ## Current enforcement and next proof
 
-Today this is versioned policy, not a running state-machine implementation. Pre-commit and CI enforce repository quality, not Linear transitions or assignee rules. AS-56 must verify the pinned Symphony configuration and implement/adapt any missing dispatch/transition guards before a live issue run. Do not call a prompt instruction a hard guardrail.
+The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller's write credential is separate from the read-only tracker credential. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
 Before enabling evaluation, prove a selected eligible Todo issue can dispatch, an unassigned/reassigned/blocked/backlog issue cannot dispatch, a premature Done transition is rejected, and a rework request resumes the existing PR. Configure one selected scratch repository/issue first; no broad backlog polling is authorized by this document.

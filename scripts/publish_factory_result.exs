@@ -129,7 +129,45 @@ defmodule FactoryPublish do
     end
   end
 
-  defp existing_prs!(run, plan) do
+  def reviewable_pr!(plan, run \\ &run!/3) do
+    case existing_prs!(run, plan, false) do
+      [url] ->
+        json =
+          run.(
+            "gh",
+            ["pr", "view", url, "--repo", plan.repo, "--json", "headRefOid,statusCheckRollup"],
+            []
+          )
+
+        %{"headRefOid" => commit, "statusCheckRollup" => checks} = JSON.decode!(json)
+        unless commit == plan.commit, do: raise("PR head changed before review synchronization")
+
+        if is_list(checks) and Enum.any?(checks, &quality_passed?/1) and
+             Enum.all?(checks, &passed_check?/1),
+           do: {:ok, url},
+           else: :pending
+
+      _ ->
+        raise "Publish the reviewed draft before synchronizing Linear"
+    end
+  end
+
+  defp quality_passed?(%{
+         "name" => "Repository quality",
+         "status" => "COMPLETED",
+         "conclusion" => "SUCCESS"
+       }),
+       do: true
+
+  defp quality_passed?(_), do: false
+
+  defp passed_check?(%{"status" => "COMPLETED", "conclusion" => result}),
+    do: result in ["SUCCESS", "NEUTRAL", "SKIPPED"]
+
+  defp passed_check?(%{"state" => "SUCCESS"}), do: true
+  defp passed_check?(_), do: false
+
+  defp existing_prs!(run, plan, require_draft \\ true) do
     output =
       run.(
         "gh",
@@ -156,8 +194,9 @@ defmodule FactoryPublish do
       [] ->
         []
 
-      [[url, "true", base, sha, owner, repo, title]]
-      when base == plan.base and sha == plan.commit and title == plan.title ->
+      [[url, draft, base, sha, owner, repo, title]]
+      when (draft == "true" or (draft == "false" and not require_draft)) and base == plan.base and
+             sha == plan.commit and title == plan.title ->
         unless String.downcase("#{owner}/#{repo}") == String.downcase(plan.repo) and
                  String.starts_with?(url, "https://github.com/#{plan.repo}/pull/") and
                  String.trim(

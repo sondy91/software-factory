@@ -72,6 +72,47 @@ defmodule FactoryPublishTest do
     assert Agent.get(c.state, & &1.pushes) == 0
   end
 
+  test "review synchronization requires a matching PR head and passing Quality CI", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    url = FactoryPublish.publish!(plan, digest, c.runner)
+
+    success = %{
+      "name" => "Repository quality",
+      "status" => "COMPLETED",
+      "conclusion" => "SUCCESS"
+    }
+
+    runner = fn sha, checks ->
+      fn
+        "gh",
+        ["pr", "view", ^url, "--repo", @repo, "--json", "headRefOid,statusCheckRollup"],
+        [] ->
+          JSON.encode!(%{"headRefOid" => sha, "statusCheckRollup" => checks})
+
+        command, args, options ->
+          c.runner.(command, args, options)
+      end
+    end
+
+    assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [])) == :pending
+
+    assert FactoryPublish.reviewable_pr!(
+             plan,
+             runner.(plan.commit, [%{success | "conclusion" => "FAILURE"}])
+           ) == :pending
+
+    assert FactoryPublish.reviewable_pr!(
+             plan,
+             runner.(plan.commit, [success, %{"state" => "PENDING"}])
+           ) == :pending
+
+    assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [success])) == {:ok, url}
+
+    assert_raise RuntimeError, ~r/PR head changed/, fn ->
+      FactoryPublish.reviewable_pr!(plan, runner.(String.duplicate("a", 40), [success]))
+    end
+  end
+
   test "refuses an existing mismatched PR and dirty local workspace", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
 
