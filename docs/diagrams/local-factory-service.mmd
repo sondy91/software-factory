@@ -1,0 +1,7 @@
+flowchart LR
+    LaunchAgent --> Supervisor
+    Supervisor --> Main["Fetch origin/main"]
+    Main --> Gates["Merged PR, CI, pinned Symphony, queue health"]
+    Gates --> Release["Active release and previous release"]
+    Release --> Worker["Queue run-once"]
+    Worker --> Run["Persistent dispatch record and worker result"]

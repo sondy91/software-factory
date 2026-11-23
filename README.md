@@ -22,7 +22,7 @@ These are proposed architectural choices, not claims about completed functionali
 3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
 4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
 
-Use the [local queue](docs/AS-56-PREFLIGHT.md#automatic-pickup) to pick up `factory-run` issues in Todo and hand their results to an operator for review.
+Use the [local queue](docs/AS-56-PREFLIGHT.md#automatic-pickup) to pick up `factory-run` issues in Todo and hand their results to an operator for review. The [macOS service](docs/FACTORY-SERVICE.md) can poll the queue at login and adopt passing releases from `main` between runs.
 
 The proposed [operator console and authorization plan](docs/OPERATOR-CONSOLE-PLAN.md) covers UI inspiration, a read-only first slice, and later approval and broker boundaries.
 
