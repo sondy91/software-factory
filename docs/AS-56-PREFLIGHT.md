@@ -73,7 +73,7 @@ Review the plan and obtain explicit authorization for its push. Repeat the plan 
 
 Set an issue in the Software Factory project to Todo, assign it to Austin, and add the team’s `factory-run` label to opt it in. Resolve its blockers and give the description an `Acceptance criteria` heading followed by the criteria. Keep the description to 8,000 bytes or less. Use `factory-eval` for individually selected evaluations.
 
-Use the same read-only `LINEAR_API_KEY` and dedicated `CODEX_HOME` as the selected run. Add a separate Linear credential permitted to read and update issues on team AS to your macOS login Keychain. Use `software-factory-linear-write` as the item name and your macOS short username as the account. The host reads it when claiming work and synchronizing review. Verify the host can access it with `node scripts/factory-preflight.mjs --require-writer`. Then prepare the pinned Symphony checkout with the patch below and run these commands from the factory checkout using the pinned toolchain:
+Set `LINEAR_API_KEY` to a credential with read and write access to team AS, and use the dedicated `CODEX_HOME`. The same key can cover queue lookup, claim and review synchronization. For separate credentials, store the writer in your macOS login Keychain as `software-factory-linear-write`, with your macOS short username as the account. The controller uses that item as a write override when present. Check credential availability with `node scripts/factory-preflight.mjs --require-writer`. Then prepare the pinned Symphony checkout with the patch below and run these commands from the factory checkout using the pinned toolchain:
 
 ```sh
 elixir scripts/factory_queue.exs dry-run
