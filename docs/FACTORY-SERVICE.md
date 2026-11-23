@@ -92,3 +92,16 @@ launchctl bootstrap "gui/$(id -u)" "$plist"
 Promotion requires the exact latest main SHA to match a merged PR into main and a successful main-push Quality run. It also requires a clean detached checkout, its matching Symphony pin and patch, and a healthy read-only queue poll. The service retains the last active release when a candidate fails validation. A release requiring a different upstream pin or patch needs a matching operator-prepared Symphony checkout. Updating the stable launcher or supervisor itself requires reinstalling those two files.
 
 The LaunchAgent runs under your macOS account. The existing workflow provides the Codex workspace sandbox and shell network policy. See the [evaluation runbook](AS-56-PREFLIGHT.md#preparing-the-symphony-checkout) for the worker's trust boundary.
+
+### Verify the active release after a merge
+
+After the service has had a chance to poll, run the installed launcher:
+
+```sh
+factory_service="$HOME/Library/Application Support/SoftwareFactory/service/bin/factory_service.sh"
+"$factory_service" status
+```
+
+Compare `current.sha` in the JSON output with the full commit SHA on `main` for the latest reviewed PR merge. A match confirms the service is running that release. `current.sha` identifies the active release used for subsequent polls until the service promotes another release or rolls back.
+
+`last_poll.update` reports the promotion result for the latest poll. Its `result` can be `promoted`, `unchanged`, `quarantined`, or `failed`. The field can be null if the poll skipped the update, for example while paused or held.
