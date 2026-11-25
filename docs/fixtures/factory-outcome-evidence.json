@@ -1,0 +1,221 @@
+{
+  "synthetic": true,
+  "outcome": {
+    "id": "linear:00000000-0000-4000-8000-000000000104",
+    "criteria_revision": "fixture-criteria-v1",
+    "required_criteria": ["release_status_documented"],
+    "policy_version": "factory-outcome@1",
+    "repository_id": "123456",
+    "pr_number": 42,
+    "base_ref": "main",
+    "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "required_checks": [
+      {
+        "workflow": "Quality",
+        "job": "Repository quality"
+      }
+    ]
+  },
+  "observations": {
+    "criteria": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": "event-1",
+      "kind": "criterion.accepted",
+      "source": "factory_host",
+      "occurrence_key": "criterion:decision-1:release_status_documented",
+      "occurred_at": "2026-01-01T12:00:00Z",
+      "recorded_at": "2026-01-01T12:00:02Z",
+      "verifier": {
+        "kind": "human_operator",
+        "id": "operator:fixture-reviewer"
+      },
+      "evidence": [
+        {
+          "kind": "criterion_decision",
+          "id": "decision-1",
+          "criterion_id": "release_status_documented",
+          "criteria_revision": "fixture-criteria-v1"
+        }
+      ]
+    },
+    "checks": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": "event-2",
+      "kind": "check.completed",
+      "source": "github",
+      "occurrence_key": "repo:123456:check:300:revision:1",
+      "occurred_at": "2026-01-01T12:01:00Z",
+      "recorded_at": "2026-01-01T12:01:02Z",
+      "verifier": {
+        "kind": "authenticated_adapter",
+        "id": "adapter:github"
+      },
+      "evidence": [
+        {
+          "kind": "check_run",
+          "id": "300",
+          "repository_id": "123456",
+          "pr_number": 42,
+          "workflow": "Quality",
+          "job": "Repository quality",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "review": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": "event-3",
+      "kind": "review.accepted",
+      "source": "factory_host",
+      "occurrence_key": "candidate-review:decision-2:revision:1",
+      "occurred_at": "2026-01-01T12:02:00Z",
+      "recorded_at": "2026-01-01T12:02:02Z",
+      "verifier": {
+        "kind": "human_operator",
+        "id": "operator:fixture-reviewer"
+      },
+      "evidence": [
+        {
+          "kind": "candidate_review",
+          "id": "decision-2",
+          "repository_id": "123456",
+          "pr_number": 42,
+          "criteria_revision": "fixture-criteria-v1",
+          "decision": "accepted"
+        }
+      ]
+    },
+    "merge": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": "event-4",
+      "kind": "merge.observed",
+      "source": "github",
+      "occurrence_key": "repo:123456:pr:42:merge:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "occurred_at": "2026-01-01T12:03:00Z",
+      "recorded_at": "2026-01-01T12:03:02Z",
+      "verifier": {
+        "kind": "authenticated_adapter",
+        "id": "adapter:github"
+      },
+      "evidence": [
+        {
+          "kind": "pull_request_merge",
+          "id": "42",
+          "repository_id": "123456",
+          "pr_number": 42,
+          "base_ref": "main",
+          "merge_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    "checks_redelivered": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": null,
+      "kind": "check.completed",
+      "source": "github",
+      "occurrence_key": "repo:123456:check:300:revision:1",
+      "occurred_at": "2026-01-01T12:01:00Z",
+      "recorded_at": "2026-01-01T12:04:00Z",
+      "verifier": {
+        "kind": "authenticated_adapter",
+        "id": "adapter:github"
+      },
+      "evidence": [
+        {
+          "kind": "check_run",
+          "id": "300",
+          "repository_id": "123456",
+          "pr_number": 42,
+          "workflow": "Quality",
+          "job": "Repository quality",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "worker_claim": {
+      "schema_version": 1,
+      "outcome_id": "linear:00000000-0000-4000-8000-000000000104",
+      "run_id": "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id": "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_version": "factory-outcome@1",
+      "event_id": null,
+      "kind": "review.accepted",
+      "source": "worker",
+      "occurrence_key": "worker-report:report-9:revision:1",
+      "occurred_at": "2026-01-01T12:01:05Z",
+      "recorded_at": "2026-01-01T12:01:06Z",
+      "verifier": {
+        "kind": "worker",
+        "id": "worker:fixture"
+      },
+      "evidence": [
+        {
+          "kind": "worker_report",
+          "id": "report-9"
+        }
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "name": "verified outcome",
+      "inputs": ["criteria", "checks", "review", "merge"],
+      "expected": {
+        "state": "verified",
+        "verified_outcome_count": 1,
+        "accepted": 4,
+        "duplicates": 0,
+        "rejected": 0
+      }
+    },
+    {
+      "name": "duplicate check arrives after merge",
+      "inputs": ["criteria", "checks", "review", "merge", "checks_redelivered"],
+      "expected": {
+        "state": "verified",
+        "verified_outcome_count": 1,
+        "accepted": 4,
+        "duplicates": 1,
+        "rejected": 0
+      }
+    },
+    {
+      "name": "worker claims review without human acceptance",
+      "inputs": ["criteria", "checks", "worker_claim", "merge"],
+      "expected": {
+        "state": "unverified",
+        "missing": ["review.accepted"],
+        "verified_outcome_count": 0,
+        "accepted": 3,
+        "duplicates": 0,
+        "rejected": 1
+      }
+    }
+  ]
+}

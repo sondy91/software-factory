@@ -1,0 +1,7 @@
+flowchart LR
+    Linear["Linear issue and workflow history"] --> Observe["Authenticated observation adapters"]
+    Host["Host run and operator decisions"] --> Observe
+    GitHub["GitHub candidate, checks and merge"] --> Observe
+    Observe --> Journal["Durable evidence and occurrence keys"]
+    Journal --> Projection["Outcome verification state"]
+    Projection --> Console["Read-only console"]
