@@ -1,0 +1,42 @@
+.input-field { display: grid; gap: .4rem; min-width: 0; }
+.input-field--group { border: 0; margin: 0; padding: 0; }
+.input-field__label { font-weight: 600; }
+.input-field__control { box-sizing: border-box; width: 100%; padding: .6rem .75rem; color: var(--text, inherit); background-color: var(--surface, transparent); border: 1px solid var(--line, #777); border-radius: .4rem; font: inherit; font-size: 14px; line-height: 1.5; }
+.input-field__control:focus-visible, .input-field input:focus-visible { outline: 2px solid var(--accent, #5573c2); outline-offset: 2px; }
+.input-field--invalid .input-field__control { border-color: var(--danger, #b42318); }
+.input-field__choice { display: flex; align-items: center; gap: .55rem; cursor: pointer; }
+.input-field__choice input { accent-color: var(--accent, #5573c2); }
+.input-field__choice:has(input:disabled) { cursor: not-allowed; opacity: .6; }
+.input-field__switch { appearance: none; width: 2.2rem; height: 1.25rem; flex: none; border: 1px solid var(--line, #777); border-radius: 1rem; background: var(--surface, #ddd); cursor: pointer; position: relative; }
+.input-field__switch::before { content: ""; position: absolute; width: .85rem; height: .85rem; left: .15rem; top: .12rem; border-radius: 50%; background: var(--text, #333); }
+.input-field__switch:checked { background: var(--accent, #5573c2); }
+.input-field__switch:checked::before { transform: translateX(.9rem); background: var(--accent-ink); }
+.input-field__help, .input-field__error { margin: 0; font-size: .875rem; }
+.input-field__help { color: var(--muted, #666); }
+.input-field__error { color: var(--danger, #b42318); }
+.input-field :disabled { opacity: .65; }
+.input-field__label--hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+
+.input-field { font-size: 14px; }
+.input-field select.input-field__control { padding-right: 40px; background-position: right 12px center; }
+.input-field textarea.input-field__control { resize: vertical; min-height: 80px; }
+.input-field .input-field__control:focus-visible { outline-offset: 0; border-color: var(--accent); }
+@media(max-width:760px) { .input-field__control { font-size:16px; } }
+@media(forced-colors:active) {
+  .input-field__switch { appearance: auto; }
+  .input-field__switch::before { display: none; }
+}
+
+.input-field__checkbox,
+.input-field__choice input[type=radio] {
+  width: 1rem;
+  height: 1rem;
+  min-width: 1rem;
+  margin: 0;
+  padding: 0;
+}
+.input-field__switch { margin: 0; padding: 0; }
+
+.input-field select.input-field__control {appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-size:16px;background-position:right 12px center;padding-right:40px;}
+@media(forced-colors:active){.input-field select.input-field__control {appearance:auto;-webkit-appearance:auto;background-image:none;}}

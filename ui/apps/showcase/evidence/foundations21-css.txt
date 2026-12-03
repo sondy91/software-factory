@@ -1,0 +1,2 @@
+PASS compiled display primitive selectors and reduced-motion rules: priv/static/assets/app.css
+PASS compiled display primitive selectors and reduced-motion rules: priv/static/assets/storybook.css

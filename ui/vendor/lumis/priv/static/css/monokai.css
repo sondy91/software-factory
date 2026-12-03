@@ -1,0 +1,368 @@
+/* monokai
+ * revision: 759be78d722e306e4a3aac9cc0738f1be86a1ab8
+ * license: MIT
+ */
+.lumis {
+  color: #f8f8f0;
+  background-color: #26292c;
+}
+.l-attribute {
+  color: #a6e22e;
+}
+.l-attribute-builtin {
+  color: #f8f8f0;
+}
+.l-boolean {
+  color: #ae81ff;
+}
+.l-character {
+  color: #e6db74;
+}
+.l-character-special {
+  color: #ae81ff;
+}
+.l-comment {
+  color: #9ca0a4;
+  font-style: italic;
+}
+.l-comment-documentation {
+  color: #9ca0a4;
+  font-style: italic;
+}
+.l-comment-error {
+  color: #ffc0b9;
+}
+.l-comment-hint {
+  color: #9ca0a4;
+  font-style: italic;
+}
+.l-comment-note {
+  color: #8cf8f7;
+}
+.l-comment-todo {
+  color: #fd971f;
+}
+.l-comment-warning {
+  color: #fce094;
+}
+.l-constant {
+  color: #66d9ef;
+}
+.l-constant-builtin {
+  color: #ae81ff;
+}
+.l-constant-macro {
+  color: #ae81ff;
+}
+.l-constructor {
+  color: #66d9ef;
+}
+.l-diff-delta {
+  color: #8cf8f7;
+}
+.l-diff-minus {
+  color: #ffc0b9;
+}
+.l-diff-minus-word {
+  background-color: #593835;
+}
+.l-diff-plus {
+  color: #b3f6c0;
+}
+.l-diff-plus-word {
+  background-color: #294b31;
+}
+.l-error {
+  color: #e95678;
+}
+.l-function {
+  color: #a6e22e;
+  font-style: italic;
+}
+.l-function-builtin {
+  color: #66d9ef;
+}
+.l-function-call {
+  color: #f8f8f0;
+}
+.l-function-macro {
+  color: #a6e22e;
+  font-style: italic;
+}
+.l-function-method {
+  color: #a6e22e;
+  font-style: italic;
+}
+.l-function-method-call {
+  color: #a6e22e;
+  font-style: italic;
+}
+.l-highlighted {
+  background-color: #2e323c;
+}
+.l-keyword {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-conditional {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-conditional-ternary {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-coroutine {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-debug {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-directive {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-directive-define {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-exception {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-export {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-function {
+  color: #66d9ef;
+  font-style: italic;
+}
+.l-keyword-import {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-modifier {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-operator {
+  color: #f92672;
+}
+.l-keyword-repeat {
+  color: #f92672;
+  font-style: italic;
+}
+.l-keyword-return {
+  color: #f92672;
+}
+.l-keyword-type {
+  color: #f92672;
+  font-style: italic;
+}
+.l-label {
+  color: #f92672;
+}
+.l-line-number:not(.l-line-number-highlighted) {
+  color: #4d5154;
+  background-color: #26292c;
+}
+.l-line-number-highlighted {
+  color: #fd971f;
+  background-color: #26292c;
+}
+.l-markup {
+  color: #f8f8f0;
+}
+.l-markup-environment {
+  color: #f8f8f0;
+}
+.l-markup-environment-name {
+  color: #f8f8f0;
+}
+.l-markup-heading {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-1 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-2 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-3 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-4 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-5 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-heading-6 {
+  color: #e6db74;
+  font-weight: bold;
+}
+.l-markup-italic {
+  font-style: italic;
+}
+.l-markup-link {
+  text-decoration: underline;
+}
+.l-markup-link-label {
+  text-decoration: underline;
+}
+.l-markup-link-url {
+  text-decoration: underline;
+}
+.l-markup-list {
+  color: #f8f8f0;
+}
+.l-markup-list-checked {
+  color: #f8f8f0;
+}
+.l-markup-list-unchecked {
+  color: #f8f8f0;
+}
+.l-markup-math {
+  color: #f8f8f0;
+}
+.l-markup-quote {
+  color: #f8f8f0;
+}
+.l-markup-raw {
+  color: #f8f8f0;
+}
+.l-markup-raw-block {
+  color: #f8f8f0;
+}
+.l-markup-strikethrough {
+  text-decoration: line-through;
+}
+.l-markup-strong {
+  font-weight: bold;
+}
+.l-markup-underline {
+  text-decoration: underline;
+}
+.l-module {
+  color: #66d9ef;
+}
+.l-module-builtin {
+  color: #f8f8f0;
+}
+.l-namespace {
+  color: #ae81ff;
+}
+.l-number {
+  color: #ae81ff;
+}
+.l-number-float {
+  color: #ae81ff;
+}
+.l-operator {
+  color: #f92672;
+}
+.l-property {
+  color: #f8f8f0;
+}
+.l-punctuation-bracket {
+  color: #f8f8f0;
+}
+.l-punctuation-delimiter {
+  color: #f8f8f0;
+}
+.l-punctuation-special {
+  color: #f92672;
+}
+.l-string {
+  color: #e6db74;
+}
+.l-string-documentation {
+  color: #e6db74;
+}
+.l-string-escape {
+  color: #ae81ff;
+}
+.l-string-regex {
+  color: #ae81ff;
+}
+.l-string-regexp {
+  color: #ae81ff;
+}
+.l-string-special {
+  color: #ae81ff;
+}
+.l-string-special-path {
+  color: #ae81ff;
+}
+.l-string-special-symbol {
+  color: #ae81ff;
+}
+.l-string-special-url {
+  text-decoration: underline;
+}
+.l-tag {
+  color: #f92672;
+}
+.l-tag-attribute {
+  color: #a6e22e;
+}
+.l-tag-builtin {
+  color: #f8f8f0;
+}
+.l-tag-builtin-tsx {
+  color: #e95678;
+}
+.l-tag-delimiter {
+  color: #f8f8f0;
+}
+.l-type {
+  color: #66d9ef;
+}
+.l-type-builtin {
+  color: #66d9ef;
+}
+.l-type-definition {
+  color: #66d9ef;
+}
+.l-variable {
+  color: #f8f8f0;
+}
+.l-variable-builtin {
+  color: #fd971f;
+}
+.l-variable-member {
+  color: #f8f8f0;
+}
+.l-variable-parameter {
+  color: #f8f8f0;
+}
+.l-variable-parameter-builtin {
+  color: #f8f8f0;
+}
+@layer lumis {
+  pre.lumis > code {
+    display: block;
+    width: fit-content;
+    min-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  pre.lumis > code > span.l-line {
+    display: inline-block;
+    width: 100%;
+    min-height: 1lh;
+    vertical-align: top;
+  }
+  .l-line-number {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

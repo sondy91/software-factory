@@ -1,0 +1,18 @@
+PASS /factory
+PASS /factory/runs?selected=1869
+PASS /factory/runs?scope=live
+PASS /factory/tasks?selected=142&view=board
+PASS /factory/tasks?source=Manual
+PASS /factory/agents?selected=worker-1
+PASS /factory/settings
+PASS /sessions/sf-142/observe
+PASS /gallery/record_browser
+PASS /gallery/task_board
+PASS /gallery/settings_screen
+PASS /storybook/interaction/record_browser
+PASS /storybook/examples/tasks_screen
+PASS /storybook/examples/runs_screen
+PASS /storybook/examples/settings_screen
+PASS /assets/app.css
+PASS /assets/storybook.css
+17 HTTP checks passed

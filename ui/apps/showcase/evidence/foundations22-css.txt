@@ -1,0 +1,2 @@
+PASS structure primitive selectors, sheet animations and reduced-motion rules: priv/static/assets/app.css
+PASS structure primitive selectors, sheet animations and reduced-motion rules: priv/static/assets/storybook.css

@@ -1,0 +1,7 @@
+≈ tailwindcss v4.3.5
+
+Done in 977ms
+
+  priv/static/assets/petal.js  62.9kb
+
+⚡ Done in 26ms

@@ -1,0 +1,12 @@
+.message-actions { font-size: 14px; }
+.message-actions__toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
+.message-actions__toolbar button { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .375rem; padding: .4rem .65rem; cursor: pointer; }
+.message-actions__toolbar button:focus-visible, .message-actions__source:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.message-actions__source { display: block; box-sizing: border-box; width: 100%; min-height: 4rem; margin-top: .5rem; font: inherit; }
+.message-actions__notice, .message-actions [data-message-feedback] { margin: .5rem 0 0; }
+.message-actions [data-message-feedback]:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .message-actions *, .message-actions *::before, .message-actions *::after { transition: none; animation: none; } }
+
+.observation-message-actions{margin-top:8px}.observation-followup-body{padding:18px;min-width:0}.followup-confirm{padding:12px;border:1px solid var(--line);border-radius:8px;margin:14px 0}.followup-confirm button{font-size:14px;margin:4px}.followup-receipts{list-style:none;padding:0}.followup-receipts li{padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.followup-receipts strong,.followup-receipts span{display:block}.followup-receipts p{white-space:pre-wrap;font-size:14px}
+
+.message-actions__manual{margin-top:8px}.message-actions__manual>summary{cursor:pointer;color:var(--muted);font-size:12px}.message-actions__manual>summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.message-actions__source{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:10px;resize:vertical}

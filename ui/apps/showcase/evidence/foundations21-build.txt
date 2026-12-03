@@ -1,0 +1,12 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> build
+> sh scripts/build-assets.sh
+
+≈ tailwindcss v4.3.5
+
+Done in 1s
+
+  priv/static/assets/petal.js  70.0kb
+
+⚡ Done in 26ms

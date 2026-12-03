@@ -1,0 +1,1 @@
+PASS combobox remote: stale replies, timeout/late reply, bounded/deduplicated IDs, errors/retry, target/config changes, disconnect/reconnect, disabled guard, destroy and promise rejection. DOM/timer stubs only.

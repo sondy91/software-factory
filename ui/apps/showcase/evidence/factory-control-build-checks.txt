@@ -1,0 +1,3 @@
+App/Storybook CSS parse; data table, table, pagination, skeleton and all new app families included.
+Both pagination chevron masks present. No unresolved @apply.
+Browser suite syntax checked only. No new runtime hook or dependency.

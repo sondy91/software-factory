@@ -1,0 +1,2 @@
+priv/static/assets/app.css: parsed; code line and textarea padding declarations verified
+priv/static/assets/storybook.css: parsed; code line and textarea padding declarations verified

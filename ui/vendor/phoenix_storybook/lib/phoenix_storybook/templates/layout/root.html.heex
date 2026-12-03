@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html
+  lang="en"
+  class={["psb", root_class(@conn, assigns)]}
+  phx-socket={live_socket_path(@conn)}
+  data-psb-color-mode={color_mode?(@conn)}
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, shrink-to-fit=no, user-scalable=no"
+    />
+    <%= if csrf?(@conn) do %>
+      <meta name="csrf-token" content={get_csrf_token()} />
+    <% end %>
+
+    <.favicon conn={@conn} />
+    <.live_title prefix={title_prefix(@conn)}>
+      {assigns[:page_title]}
+    </.live_title>
+
+    <%= if fa_css_path = font_awesome_css_path(@conn) do %>
+      <link
+        nonce={csp_nonce(@conn, :style)}
+        rel="stylesheet"
+        href={application_static_path(fa_css_path)}
+      />
+    <% else %>
+      <%= if fa_kit_id = fa_kit_id(@conn) do %>
+        <link
+          rel="stylesheet"
+          href={"https://kit.fontawesome.com/#{fa_kit_id}.css"}
+          crossorigin="anonymous"
+        />
+      <% else %>
+        <link
+          nonce={csp_nonce(@conn, :style)}
+          rel="stylesheet"
+          href={asset_path(@conn, "css/phoenix_storybook_fonts.css")}
+        />
+      <% end %>
+    <% end %>
+    <%= if path = storybook_js_path(@conn) do %>
+      <script
+        nonce={csp_nonce(@conn, :script)}
+        phx-track-static
+        type={storybook_js_type(@conn)}
+        src={application_static_path(path) <> storybook_js_hash(@conn)}
+      >
+      </script>
+    <% end %>
+    <script
+      nonce={csp_nonce(@conn, :script)}
+      defer={storybook_js_type(@conn) == "module"}
+      type="text/javascript"
+      src={asset_path(@conn, :js)}
+    >
+    </script>
+
+    <link
+      nonce={csp_nonce(@conn, :style)}
+      rel="stylesheet"
+      href={asset_path(@conn, "css/phoenix_storybook.css")}
+    />
+    <%= if path = storybook_css_path(@conn) do %>
+      <style nonce={csp_nonce(@conn, :style)}>
+        @import "<%= path %><%= storybook_css_hash(@conn) %>" layer(app);
+      </style>
+    <% end %>
+    <%= if path = storybook_theme_path(@conn) do %>
+      <style nonce={csp_nonce(@conn, :style)}>
+        @import "<%= path %><%= storybook_theme_hash(@conn) %>";
+      </style>
+    <% end %>
+    <style nonce={csp_nonce(@conn, :style)}>
+      <%= raw(makeup_stylesheet(@conn)) %>
+    </style>
+  </head>
+
+  <body class="psb psb:max-w-full psb:overflow-hidden psb:bg-sidebar">
+    {@inner_content}
+  </body>
+</html>

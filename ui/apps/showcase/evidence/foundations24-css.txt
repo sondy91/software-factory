@@ -1,0 +1,2 @@
+PASS compiled choice islands, disabled group, chip and search-status styles: priv/static/assets/app.css
+PASS compiled choice islands, disabled group, chip and search-status styles: priv/static/assets/storybook.css

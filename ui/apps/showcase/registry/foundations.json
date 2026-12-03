@@ -1,0 +1,334 @@
+{
+  "version": "0.26.0",
+  "definition": "A primitive has a standalone rendering API, themed styling, individual gallery and Storybook entries, and documented state.",
+  "first_batch": {
+    "button": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/brand_components.ex",
+      "browser_verified": false
+    },
+    "form_field": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    },
+    "card": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/card_components.ex",
+      "browser_verified": false
+    },
+    "textarea": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    },
+    "select": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    },
+    "checkbox": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    },
+    "radio_group": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    },
+    "switch": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "browser_verified": false
+    }
+  },
+  "next_batch": [],
+  "reused_source": "Existing public MIT Petal context menu, toast, resizable, command, tree and chat; original native controls and small hooks.",
+  "note": "Vendored upstream availability and feature compositions do not count as completed primitive coverage.",
+  "second_batch": {
+    "combobox": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/choice_components.ex",
+      "browser_verified": false
+    },
+    "dialog": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "browser_verified": false
+    },
+    "dropdown_menu": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "browser_verified": false
+    },
+    "popover": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "browser_verified": false
+    },
+    "tooltip": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "browser_verified": false
+    },
+    "tabs": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/choice_components.ex",
+      "browser_verified": false
+    },
+    "accordion": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/disclosure_components.ex",
+      "browser_verified": false
+    }
+  },
+  "third_batch": {
+    "badge": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "avatar": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "separator": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "progress": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "skeleton": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "empty_state": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    },
+    "pagination": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "browser_verified": false
+    }
+  },
+  "fourth_batch": {
+    "alert": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "breadcrumb": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "toggle_group": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "field_group": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "scroll_area": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "table": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    },
+    "sheet": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "browser_verified": false
+    }
+  },
+  "extensions_pending": [],
+  "existing_capabilities": {
+    "numeric_input": {
+      "via": "InputComponents.input_field(type=\"number\")",
+      "note": "Already available as an input type; a numeric stepper would be an extension, not a missing text-field primitive."
+    }
+  },
+  "fifth_batch": {
+    "alert_dialog": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "browser_verified": false
+    },
+    "button_group": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "browser_verified": false
+    },
+    "input_group": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "browser_verified": false
+    },
+    "slider": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "browser_verified": false
+    }
+  },
+  "next_focus": "Browser acceptance; production persistence/search/uploads/auth adapters; optional nested submenus/drag-drop/virtualization based on product need.",
+  "extensions": {
+    "combobox_multiple": {
+      "status": "prototype",
+      "function": "ChoiceComponents.combobox_field/1",
+      "option": "multiple=true; max_items optional",
+      "browser_verified": false
+    },
+    "combobox_remote": {
+      "status": "prototype",
+      "function": "ChoiceComponents.combobox_field/1",
+      "option": "remote_event; optional remote_target; bounded timeout",
+      "browser_verified": false
+    },
+    "mixed_checkbox": {
+      "status": "prototype",
+      "function": "InputComponents.checkbox_field/1",
+      "option": "indeterminate=true",
+      "browser_verified": false
+    },
+    "menu_choices": {
+      "status": "prototype",
+      "function": "UtilityPrimitives.menu_choice/1",
+      "option": "kind=checkbox|radio; caller-owned checked state",
+      "browser_verified": false
+    }
+  },
+  "sixth_batch": {
+    "collapsible": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "copy_button": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "keycap": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "meter": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "relative_time": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "toggle": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "toolbar": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "sidebar": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "command_menu": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "context_menu": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "resizable": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "toast": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "tree_view": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "message": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "composer": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "browser_verified": false
+    },
+    "form_control": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "error_summary": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "number_input": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "password_input": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "date_field": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "date_range": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "tag_input": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    },
+    "file_upload": {
+      "status": "prototype",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "browser_verified": false
+    }
+  },
+  "package": "liveforge_ui"
+}

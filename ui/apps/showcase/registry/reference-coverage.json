@@ -1,0 +1,249 @@
+{
+  "source_inspected": "2026-11-15",
+  "implementation_updated": "2026-12-02",
+  "sources": [
+    "https://ui.shadcn.com/docs/ai-elements",
+    "https://ui.shadcn.com/docs/components",
+    "https://aicanvas.me/components/glass-ai-compose",
+    "https://aicanvas.me/"
+  ],
+  "patterns": [
+    {
+      "reference": "Chain of Thought",
+      "components": [
+        "execution_timeline",
+        "trace"
+      ],
+      "status": "partial",
+      "limit": "Caller-visible activity summaries; no special streamed summary wrapper."
+    },
+    {
+      "reference": "Chat",
+      "components": [
+        "chat_thread",
+        "streaming_response",
+        "session_conversation",
+        "rich_response"
+      ],
+      "status": "partial",
+      "limit": "Bounded safe Markdown text/code, scoped turns and local actions; no provider transport, multimodal branches or full GFM."
+    },
+    {
+      "reference": "Checkpoint",
+      "components": [
+        "checkpoint"
+      ],
+      "status": "prototype",
+      "limit": "Revision-checked demo turn restore; no workspace/Git rollback."
+    },
+    {
+      "reference": "Confirmation",
+      "components": [
+        "approval",
+        "intervention_controls"
+      ],
+      "status": "prototype",
+      "limit": "Scoped simulator; production authorization and durable receipts absent."
+    },
+    {
+      "reference": "Context",
+      "components": [
+        "context_metrics"
+      ],
+      "status": "prototype",
+      "limit": "Caller-reported token/cost metrics; no model-pricing inference."
+    },
+    {
+      "reference": "File Tree",
+      "components": [
+        "file_tree"
+      ],
+      "status": "prototype",
+      "limit": "Native nested lists; not a full IDE tree keyboard widget."
+    },
+    {
+      "reference": "Inline Citation",
+      "components": [
+        "inline_citation"
+      ],
+      "status": "prototype",
+      "limit": "Native keyboard/click disclosure; in-flow rather than hover-only."
+    },
+    {
+      "reference": "Message",
+      "components": [
+        "chat_thread",
+        "session_conversation",
+        "message_actions",
+        "rich_response"
+      ],
+      "status": "partial",
+      "limit": "Bounded safe Markdown text/code, scoped turns and local actions; no provider transport, multimodal branches or full GFM."
+    },
+    {
+      "reference": "Model Selector",
+      "components": [
+        "advanced_forms",
+        "prompt_input"
+      ],
+      "status": "prototype",
+      "limit": "Known fictional options; real provider authorization absent."
+    },
+    {
+      "reference": "Plan",
+      "components": [
+        "plan"
+      ],
+      "status": "prototype",
+      "limit": "Ordered visible plan and status states."
+    },
+    {
+      "reference": "Prompt Input",
+      "components": [
+        "prompt_input",
+        "attachments"
+      ],
+      "status": "prototype",
+      "limit": "Local receipts and known sample references; no actual uploads/provider calls."
+    },
+    {
+      "reference": "Queue",
+      "components": [
+        "task_queue"
+      ],
+      "status": "prototype",
+      "limit": "Inspection/filtering; actual scheduling and reordering absent."
+    },
+    {
+      "reference": "Reasoning",
+      "components": [
+        "trace",
+        "execution_timeline"
+      ],
+      "status": "partial",
+      "limit": "Public agent activity only; no access to hidden model reasoning implied."
+    },
+    {
+      "reference": "Sources",
+      "components": [
+        "sources"
+      ],
+      "status": "prototype",
+      "limit": "Caller-supplied provenance; only exact internal routes are clickable."
+    },
+    {
+      "reference": "Stack Trace",
+      "components": [
+        "stack_trace"
+      ],
+      "status": "prototype",
+      "limit": "Escaped supplied frames/snippets; no file reads or IDE commands."
+    },
+    {
+      "reference": "Subagent",
+      "components": [
+        "subagent_activity"
+      ],
+      "status": "prototype",
+      "limit": "Bounded parent/delegate presentation; real identity adapter absent."
+    },
+    {
+      "reference": "Suggestion",
+      "components": [
+        "suggestions"
+      ],
+      "status": "prototype",
+      "limit": "Known enabled suggestions prefill without submitting."
+    },
+    {
+      "reference": "Task",
+      "components": [
+        "agent_card",
+        "plan",
+        "execution_timeline"
+      ],
+      "status": "prototype",
+      "limit": "Native domain primitives; not a line-for-line React API port."
+    },
+    {
+      "reference": "Terminal",
+      "components": [
+        "log_viewer",
+        "output_controls"
+      ],
+      "status": "partial",
+      "limit": "Bounded output and historical export; no interactive PTY."
+    },
+    {
+      "reference": "Test Results",
+      "components": [
+        "test_results",
+        "verification_checks"
+      ],
+      "status": "prototype",
+      "limit": "Suite/test failures and conservative check aggregation."
+    },
+    {
+      "reference": "Tool",
+      "components": [
+        "tool_panel",
+        "event_inspector"
+      ],
+      "status": "prototype",
+      "limit": "Escaped input/result inspection; real harness adapter absent."
+    },
+    {
+      "reference": "Context Menu and Popover",
+      "components": [
+        "overlay_primitives"
+      ],
+      "status": "prototype",
+      "limit": "Fixed local session actions with named native popover; browser interaction pending."
+    },
+    {
+      "reference": "Resizable",
+      "components": [
+        "resizable_workspace"
+      ],
+      "status": "prototype",
+      "limit": "Two constrained panels; transient browser geometry, no persistent layout."
+    }
+  ],
+  "controls_inspected": "2026-11-17",
+  "planned_components": [],
+  "adopted_controls": [
+    "questionnaire",
+    "data_table",
+    "navigation_sidebar",
+    "streaming_response",
+    "overlay_primitives",
+    "resizable_workspace",
+    "theme_picker",
+    "brand_logo",
+    "loading_indicator",
+    "form_field",
+    "button",
+    "login_form"
+  ],
+  "compositions": [
+    "session_observation",
+    "login_screen"
+  ],
+  "foundation_coverage": {
+    "primitive_count": 56,
+    "audit": "registry/foundation-audit.json",
+    "choice_extensions": [
+      "multiple",
+      "remote"
+    ],
+    "scope": "Local implementation audit plus current documentation gap review (2026-12-02); browser acceptance remains pending.",
+    "browser_acceptance": "pending",
+    "gap_closure": "docs/FOUNDATION-COMPLETION.md",
+    "implemented_extensions": [
+      "combobox_multiple",
+      "combobox_remote",
+      "mixed_checkbox",
+      "menu_choices"
+    ]
+  }
+}

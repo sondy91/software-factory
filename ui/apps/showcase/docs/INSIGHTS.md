@@ -1,0 +1,7 @@
+# Factory insights
+
+`LiveforgeWeb.InsightComponents.subagent_activity/1` accepts `id`, optional `parent` and `agents` (up to 50 maps). Each agent may provide `name`, `role`, `status`, `activity`, integer `progress` from 0 to 100, and a local `session_id`. Only alphanumeric, hyphen and underscore IDs create `/sessions/:id` links. This is presentation, not agent transport; parent and child relationships are caller supplied.
+
+`context_metrics/1` accepts `id` and optional `metrics`: nonnegative integer `used`, positive integer `capacity`, integer `input`, `output`, `cached`, nonnegative numeric `cost` and `budget`, and currency `USD`, `EUR`, or `GBP`. Counts and monetary values are bounded; invalid or missing values render as unknown. Bars saturate at 100%, while the reported percentage and over-limit message remain visible. Costs are caller-reported; no model rates are inferred. Cached tokens are shown as supplied and may overlap input; the component does not sum them.
+
+`Liveforge.FactoryInsights.attributes(name, variant)` supplies fictional fixtures. Subagent variants: `default`, `failed`, `empty`; context variants: `default`, `unknown`, `overlimit`, `empty`. Storybook uses these directly. Integrate the source CSS and Petal progress CSS family into the build. No hooks or JavaScript are required. Validate browser layout, keyboard focus and all themes in a normal browser environment before production use.

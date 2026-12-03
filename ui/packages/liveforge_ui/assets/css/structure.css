@@ -1,0 +1,73 @@
+.foundation-alert {display:flex;align-items:flex-start;gap:12px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font-size:13px;line-height:1.6}
+.foundation-alert__icon {flex:none;margin-top:1px;color:var(--muted)}
+.foundation-alert__content {min-width:0;flex:1}
+.foundation-alert__title {font-weight:600;margin:0}
+.foundation-alert__body {color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.foundation-alert__body p {margin:0}
+.foundation-alert__actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.foundation-alert--danger {border-color:var(--danger)}
+.foundation-alert--danger .foundation-alert__title {color:var(--danger)}
+.foundation-alert--warning {border-color:var(--amber)}
+.foundation-alert--warning .foundation-alert__title {color:var(--amber)}
+.foundation-alert:is(.foundation-alert--info,.foundation-alert--success) {border-color:var(--accent)}
+.foundation-breadcrumb ol {list-style:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;padding:0;font-size:13px;line-height:1.6}
+.foundation-breadcrumb li {display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.foundation-breadcrumb a {color:var(--muted);text-decoration:none}
+.foundation-breadcrumb a:hover {color:var(--text);text-decoration:underline}
+.foundation-breadcrumb [aria-current=page] {color:var(--text);font-weight:500}
+.foundation-breadcrumb__separator {color:var(--muted)}
+.foundation-breadcrumb a:focus-visible {outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+.foundation-toggle {border:0;padding:0;margin:0;min-width:0;display:block}
+.foundation-toggle legend {margin-bottom:10px}
+.foundation-toggle .input-field__choice {position:relative;display:inline-flex;margin:0 4px 6px 0;padding:0;gap:0}
+.foundation-toggle .input-field__choice input {position:absolute;width:1px;height:1px;opacity:0}
+.foundation-toggle .input-field__choice span {display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--muted);font-size:13px;line-height:20px;cursor:pointer}
+.foundation-toggle input:checked+span {background:var(--text);color:var(--bg);border-color:var(--text)}
+.foundation-toggle input:focus-visible+span {outline:2px solid var(--accent);outline-offset:2px}
+.foundation-toggle:disabled .input-field__choice span {opacity:.5;cursor:not-allowed}
+.foundation-toggle[aria-invalid=true] .input-field__choice span {border-color:var(--danger)}
+.foundation-field-group {min-width:0;margin:0;border:1px solid var(--line);border-radius:8px;padding:16px}
+.foundation-field-group legend {padding:0 6px;font-size:13px;line-height:20px;font-weight:600;color:var(--text)}
+.foundation-field-group>.input-field__help {margin:0 0 12px}
+.foundation-field-group__content {display:grid;gap:16px;min-width:0}
+.foundation-field-group:disabled {opacity:.6}
+.foundation-field-group[aria-invalid=true] {border-color:var(--danger)}
+.foundation-scroll {max-width:100%;scrollbar-width:thin;scrollbar-color:var(--line) transparent;border-radius:6px;overscroll-behavior:contain}
+.foundation-scroll--vertical {overflow-y:auto;overflow-x:hidden}
+.foundation-scroll--horizontal {overflow-x:auto;overflow-y:hidden}
+.foundation-scroll--both {overflow:auto}
+.foundation-scroll--auto {max-height:none}
+.foundation-scroll--sm {max-height:140px}
+.foundation-scroll--md {max-height:260px}
+.foundation-scroll--lg {max-height:420px}
+.foundation-scroll:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.foundation-table {width:100%;border-collapse:collapse;color:var(--text);font-size:13px;line-height:1.5}
+.foundation-table caption {text-align:left;padding:0 0 12px;font-size:13px;font-weight:600;color:var(--muted)}
+.foundation-table :is(th,td) {border-bottom:1px solid var(--line);padding:12px 14px;vertical-align:middle;overflow-wrap:normal}
+.foundation-table thead th {font-weight:500;color:var(--muted);background:var(--raised);white-space:nowrap}
+.foundation-table tbody th {font-weight:500}
+.foundation-table tbody tr:last-child :is(th,td) {border-bottom:0}
+.foundation-table__left {text-align:left}
+.foundation-table__right {text-align:right;font-variant-numeric:tabular-nums}
+.foundation-table .foundation-table__empty {padding:28px 16px;text-align:center;color:var(--muted)}
+.foundation-sheet.interactive-dialog {position:fixed;inset:0 0 0 auto;margin:0;width:min(400px,calc(100vw - 16px));max-width:none;height:100dvh;max-height:100dvh;border-radius:0;padding:24px}
+.foundation-sheet[open] {display:flex;flex-direction:column}
+.foundation-sheet--left.interactive-dialog {inset:0 auto 0 0}
+.foundation-sheet--bottom.interactive-dialog {inset:auto 0 0 0;width:100%;height:auto;max-height:85dvh;border-radius:12px 12px 0 0}
+.foundation-sheet .interactive-dialog__header,.foundation-sheet .interactive-dialog__footer {flex:none}
+.foundation-sheet .interactive-dialog__body {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px}
+.structure-scroll-content {margin:0;padding:0;list-style:none}
+.structure-scroll-content li {padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.structure-scroll-wide {min-width:680px;display:flex;gap:12px;padding:12px}
+.structure-scroll-wide>div {flex:1;padding:18px;border:1px solid var(--line);border-radius:6px;background:var(--raised);font-size:13px}
+.structure-table-wide {min-width:680px}
+.directory-page>.foundation-breadcrumb {margin-bottom:18px}
+.foundation-scroll--vertical {overflow-wrap:anywhere}
+.foundation-sheet {--sheet-x:24px;--sheet-y:0px}
+.foundation-sheet--left {--sheet-x:-24px}
+.foundation-sheet--bottom {--sheet-x:0px;--sheet-y:24px}
+.foundation-sheet[open] {animation:foundation-sheet-in 180ms ease-out both}
+.foundation-sheet.pc-alert-dialog--closing {animation:foundation-sheet-out 140ms ease-in both}
+@keyframes foundation-sheet-in {from {opacity:0;transform:translate(var(--sheet-x),var(--sheet-y))}to {opacity:1;transform:translate(0,0)}}
+@keyframes foundation-sheet-out {from {opacity:1;transform:translate(0,0)}to {opacity:0;transform:translate(var(--sheet-x),var(--sheet-y))}}
+@media(prefers-reduced-motion:reduce) {.foundation-sheet[open],.foundation-sheet.pc-alert-dialog--closing {animation:none}}

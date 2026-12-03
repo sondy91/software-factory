@@ -1,0 +1,313 @@
+[
+  {
+    "package": "phoenix",
+    "version": "1.8.16",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix-1.8.16.tar",
+    "source_tree_sha256": "7c0d01cf2f131743edbc88b9b1837064f41c4141bdb4d78648d5f5a58c4c942f",
+    "license_files": [
+      "vendor/phoenix/LICENSE.md"
+    ]
+  },
+  {
+    "package": "phoenix_live_view",
+    "version": "1.2.13",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_live_view-1.2.13.tar",
+    "source_tree_sha256": "40651cde597789c65528607487e29707968db424822273b1167b07af431fe5bd",
+    "license_files": [
+      "vendor/phoenix_live_view/LICENSE.md"
+    ]
+  },
+  {
+    "package": "phoenix_html",
+    "version": "4.4.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_html-4.4.0.tar",
+    "source_tree_sha256": "139774386b4c5a5f20bf2a3a3dd1e92cbc1acbddb92c3dabae82f65e8f74ed07",
+    "license_files": [
+      "vendor/phoenix_html/LICENSE"
+    ]
+  },
+  {
+    "package": "bandit",
+    "version": "1.8.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/bandit-1.8.0.tar",
+    "source_tree_sha256": "d02f7ca2c360af0c6f5addd7cb3907576b7ce0b19c084566026fd27d77c98a27",
+    "license_files": [
+      "vendor/bandit/LICENSE"
+    ]
+  },
+  {
+    "package": "jason",
+    "version": "1.4.4",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/jason-1.4.4.tar",
+    "source_tree_sha256": "2e1f57e213112fac0f5ea7d2c1e1db38279815d1d276f94b9a417867b5894327",
+    "license_files": [
+      "vendor/jason/LICENSE"
+    ]
+  },
+  {
+    "package": "phoenix_pubsub",
+    "version": "2.4.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_pubsub-2.4.0.tar",
+    "source_tree_sha256": "032fd0bf4ba9ec0a06f8c61dbeb7327930eb01f0e263be3d1a50465f8e7d458f",
+    "license_files": [
+      "vendor/phoenix_pubsub/LICENSE.md"
+    ]
+  },
+  {
+    "package": "phoenix_template",
+    "version": "1.0.4",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_template-1.0.4.tar",
+    "source_tree_sha256": "6b81fe2a38a841e2a5462103b2f73d8e1b54c2917f14aad50fe5ed0bff807df1",
+    "license_files": [
+      "vendor/phoenix_template/LICENSE.md"
+    ]
+  },
+  {
+    "package": "plug",
+    "version": "1.18.1",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/plug-1.18.1.tar",
+    "source_tree_sha256": "dea6e2265b3659cdfd977a1d11298381651aa8f184fc178ccb7f776a1ff8778d",
+    "license_files": [
+      "vendor/plug/LICENSE"
+    ]
+  },
+  {
+    "package": "plug_crypto",
+    "version": "2.2.1",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/plug_crypto-2.2.1.tar",
+    "source_tree_sha256": "e7c20928805ebbfb2436554e899636b8da1436bb49c524c89027e142ef44bc15",
+    "license_files": [
+      "vendor/plug_crypto/LICENSE"
+    ]
+  },
+  {
+    "package": "telemetry",
+    "version": "1.3.0",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/telemetry-1.3.0.tar",
+    "source_tree_sha256": "7b97e518668ec865726713cd2066b0d74e07abd1ffaf9d561e818141755aa11b",
+    "license_files": [
+      "vendor/telemetry/LICENSE"
+    ]
+  },
+  {
+    "package": "websock_adapter",
+    "version": "0.5.8",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/websock_adapter-0.5.8.tar",
+    "source_tree_sha256": "fdf18c5840338a4cee90a747f0bb3e15667926c3ca60bf9e63140f7a540463b6",
+    "license_files": [
+      "vendor/websock_adapter/LICENSE"
+    ]
+  },
+  {
+    "package": "websock",
+    "version": "0.5.3",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/websock-0.5.3.tar",
+    "source_tree_sha256": "22bbe1debd694c0dff187bf9ab71d727113f1107dfea922ecd94bc3cb90394d8",
+    "license_files": [
+      "vendor/websock/LICENSE"
+    ]
+  },
+  {
+    "package": "mime",
+    "version": "2.0.7",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/mime-2.0.7.tar",
+    "source_tree_sha256": "abd3be32ad081fb0e8070f90592bfa8a882881ee298a742f359c2cafd39c2d7c",
+    "license_files": [
+      "vendor/mime/LICENSE"
+    ]
+  },
+  {
+    "package": "thousand_island",
+    "version": "1.4.1",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/thousand_island-1.4.1.tar",
+    "source_tree_sha256": "786cade0ddbdde05b703a16dab3915f9bd122c23a5ff1f1d29da37326f923523",
+    "license_files": [
+      "vendor/thousand_island/LICENSE"
+    ]
+  },
+  {
+    "package": "hpax",
+    "version": "1.0.3",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/hpax-1.0.3.tar",
+    "source_tree_sha256": "77b4fd3228a1a4b4c5eccb4863f975f0c0f9e4e62ed2b1368e61c8002701c27e",
+    "license_files": [
+      "vendor/hpax/LICENSE.txt"
+    ]
+  },
+  {
+    "package": "phoenix_storybook",
+    "version": "1.5.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_storybook-1.5.0.tar",
+    "source_tree_sha256": "e68baa49fe7668a7805219d23633c084ee447ea7abcd8d5afbd71c5266256886",
+    "license_files": [
+      "vendor/phoenix_storybook/LICENSE.md"
+    ],
+    "modifications": "LIVEFORGE-MODIFICATIONS.md: remove commercial-header font artifacts; application supplies original text icons"
+  },
+  {
+    "package": "makeup_eex",
+    "version": "2.0.2",
+    "license": "BSD-2-Clause",
+    "source_archive": "https://repo.hex.pm/tarballs/makeup_eex-2.0.2.tar",
+    "source_tree_sha256": "5fe0b58d7f17ddbb8fb8cf293869ad18f6025ebce5ad582d5a407e97b9112ce3",
+    "license_files": [
+      "vendor/makeup_eex/LICENSE"
+    ]
+  },
+  {
+    "package": "makeup_html",
+    "version": "0.2.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/makeup_html-0.2.0.tar",
+    "source_tree_sha256": "46f23b4bcdab77dda238b55891fc8014b8dc03ea18df7f12c584e7055281be5f",
+    "license_files": [
+      "vendor/makeup_html/LICENSE"
+    ]
+  },
+  {
+    "package": "makeup",
+    "version": "1.2.3",
+    "license": "BSD-2-Clause",
+    "source_archive": "https://repo.hex.pm/tarballs/makeup-1.2.3.tar",
+    "source_tree_sha256": "9755dd4614688c819d50a22280cee6e5c82253981edc1e14a5c717c2fe1876d2",
+    "license_files": [
+      "vendor/makeup/LICENSE"
+    ]
+  },
+  {
+    "package": "makeup_elixir",
+    "version": "1.0.1",
+    "license": "BSD-2-Clause",
+    "source_archive": "https://repo.hex.pm/tarballs/makeup_elixir-1.0.1.tar",
+    "source_tree_sha256": "d084480b23ad773f477348d5e3096118698fb7cecc48f3dad83dcf1a851cad1e",
+    "license_files": [
+      "vendor/makeup_elixir/LICENSE"
+    ]
+  },
+  {
+    "package": "nimble_parsec",
+    "version": "1.4.2",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/nimble_parsec-1.4.2.tar",
+    "source_tree_sha256": "fe4623b2774b575db17f60476100157b55e28d0513bc819e3a1a57e73e40a278",
+    "license_files": [
+      "vendor/nimble_parsec/LICENSE-NOTICE.txt"
+    ]
+  },
+  {
+    "package": "nimble_options",
+    "version": "1.2.0",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/nimble_options-1.2.0.tar",
+    "source_tree_sha256": "2ff0d8b1bafdc953797ef2fa89ca130fc5aa6d614558fa4ae03290f22fc51069",
+    "license_files": [
+      "vendor/nimble_options/LICENSE.md"
+    ]
+  },
+  {
+    "package": "rustler_precompiled",
+    "version": "0.10.1",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/rustler_precompiled-0.10.1.tar",
+    "source_tree_sha256": "fa819c4d4b5cbc1bdaf37b108f5bccae014e644f526abb1e39451727c6b252d6",
+    "license_files": [
+      "vendor/rustler_precompiled/LICENSE-NOTICE.txt"
+    ]
+  },
+  {
+    "package": "mdex",
+    "version": "0.12.5",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/mdex-0.12.5.tar",
+    "source_tree_sha256": "798c0c808cba37701ea6e55772e4cd024dc23d2d39273f41c7097c430c71e729",
+    "license_files": [
+      "vendor/mdex/LICENSE.md"
+    ]
+  },
+  {
+    "package": "mdex_native",
+    "version": "0.3.1",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/mdex_native-0.3.1.tar",
+    "source_tree_sha256": "45653b17d9d3b0ce739b1c3da1cb8af9d23307de5d502e65a6fac4ab90b059c0",
+    "license_files": [
+      "vendor/mdex_native/LICENSE.md"
+    ]
+  },
+  {
+    "package": "lumis",
+    "version": "0.10.9",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/lumis-0.10.9.tar",
+    "source_tree_sha256": "abcb1d3f990523117c02ed7353c13ffc73784f49604947a2094c94b14fe2f529",
+    "license_files": [
+      "vendor/lumis/LICENSE"
+    ]
+  },
+  {
+    "package": "petal_components",
+    "version": "4.18.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/petal_components-4.18.0.tar",
+    "source_tree_sha256": "eeaeb08908106c62ffbacc1a9c7584f16774d631c9db4f8b4656557b2e31301c",
+    "license_files": [
+      "vendor/petal_components/LICENSE.md"
+    ]
+  },
+  {
+    "package": "phoenix_html_helpers",
+    "version": "1.0.1",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_html_helpers-1.0.1.tar",
+    "source_tree_sha256": "304cd17e8f875b387eaa2133c85dbdd0179cc1cf625cf5abaf4949127b98bbe8",
+    "license_files": [
+      "vendor/phoenix_html_helpers/LICENSE"
+    ]
+  },
+  {
+    "package": "phoenix_ecto",
+    "version": "4.7.0",
+    "license": "MIT",
+    "source_archive": "https://repo.hex.pm/tarballs/phoenix_ecto-4.7.0.tar",
+    "source_tree_sha256": "1741fc933b43b98c7b718cdf800e76b2652dba6005ee752174c51b105eb9c6f9",
+    "license_files": [
+      "vendor/phoenix_ecto/LICENSE"
+    ]
+  },
+  {
+    "package": "ecto",
+    "version": "3.14.3",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/ecto-3.14.3.tar",
+    "source_tree_sha256": "9bb788fe025a568bf51995505a54aed76369674c99badf3f5acf74849be7a94c",
+    "license_files": [
+      "vendor/ecto/LICENSE-NOTICE.txt"
+    ]
+  },
+  {
+    "package": "decimal",
+    "version": "3.2.0",
+    "license": "Apache-2.0",
+    "source_archive": "https://repo.hex.pm/tarballs/decimal-3.2.0.tar",
+    "source_tree_sha256": "82fb78d068da1a6a9fdaa8b5679e1274313a4beaa8a72a07d95f3d23005ad23e",
+    "license_files": [
+      "vendor/decimal/LICENSE.txt"
+    ]
+  }
+]

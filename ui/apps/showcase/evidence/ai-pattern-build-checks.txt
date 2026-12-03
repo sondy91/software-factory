@@ -1,0 +1,3 @@
+Both compiled stylesheets parse with all new families and no unresolved @apply.
+Browser suite syntax checked only; no browser execution is claimed.
+No new npm/Hex dependencies or runtime hooks.

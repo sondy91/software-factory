@@ -1,0 +1,4 @@
+Both compiled stylesheets parse; no unresolved @apply.
+All four new component/composition CSS families included.
+No new runtime dependency or hook.
+This is static build verification, not browser behavior evidence.

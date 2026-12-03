@@ -1,0 +1,7 @@
+# Session feed
+
+`Liveforge.SessionFeed.snapshot/2` returns a validated, bounded snapshot for a known session. The default fixture adapter replays deterministic local session data; it does not connect to a harness, execute tools, stream events, or persist replay state. A real harness adapter is not implemented.
+
+Adapters implement `Liveforge.SessionFeedAdapter.snapshot/1` and return `{:ok, snapshot}` or a not-found/invalid-snapshot error. A snapshot identifies one session, run, and attempt, and contains at most 200 events numbered consecutively from one. IDs are unique, output records refer to an earlier non-output record in the same snapshot, and the cursor equals the final sequence number. Invalid, oversized, cross-scope, or incomplete sequences are rejected rather than truncated. Only allowlisted envelope fields and command/cwd input fields survive normalization. Session metadata comes from the known local session catalog: the boundary currently accepts only its four fixture session IDs. IDs use ASCII letters, digits, underscores, and hyphens. This boundary is not yet a general adapter for arbitrary backend sessions.
+
+`read_after/3` returns up to 50 events after a valid cursor. `visible/2` returns the prefix through a cursor, and `project/1` turns events into timeline, output, and message collections. Replay is transient and local; advancing a cursor does not control a worker or change a session.

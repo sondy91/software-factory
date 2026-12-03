@@ -1,0 +1,25 @@
+{
+  "prototype": "0.26.0",
+  "package": "liveforge_ui",
+  "package_version": "0.1.0",
+  "primitive_apis": 56,
+  "showcase_tests": 298,
+  "package_tests": 3,
+  "consumer_tests": 3,
+  "showcase_http_checks": 53,
+  "consumer_http_checks": 3,
+  "hex_artifact_verified": true,
+  "browser_verified": false,
+  "github_pushed": false,
+  "hex_published": false,
+  "assets": {
+    "hooks.mjs": {
+      "bytes": 81603,
+      "sha256": "6f0b53f7aa0e69eaec23ecd228883ec65f6b3bf311ceb38f826ebf5c9ca9d1ab"
+    },
+    "liveforge_ui.css": {
+      "bytes": 481468,
+      "sha256": "6820287271dd8cfa4774a067914a31729f0876f71d6b4b57e4e96e249939c639"
+    }
+  }
+}
