@@ -1,0 +1,4 @@
+CSS parsing and JavaScript syntax checks passed.
+Bundled registered hooks: PetalAlertDialog, PetalChatComposer, PetalChatScroll.
+Upstream module bootstrap events: click_accordion.
+Module registration was inspected in a Node VM; this is not browser/DOM interaction evidence.

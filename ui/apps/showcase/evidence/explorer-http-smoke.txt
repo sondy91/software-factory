@@ -1,0 +1,31 @@
+==> mdex
+      warning: the following clause will never match:
+
+          %{nodes: nodes}
+
+      because it attempts to match on the result of:
+
+          MDExNative.Comrak.parse_document(buffer, rust_options!(document.options))
+
+      which has type:
+
+          dynamic(
+            {:error,
+             %MDExNative.ParseMemoryExceededError{__exception__: true, parse_memory: term()} or
+               %MDExNative.ParseTimeExceededError{__exception__: true, parse_time: term()} or
+               %MDExNative.SyntaxHighlightError{__exception__: true, message: term()}} or {:ok, term()}
+          )
+
+      typing violation found at:
+      │
+ 2232 │       %{nodes: nodes} -> %{document | nodes: ComrakConverter.to_mdex(nodes), buffer: []}
+      │       ~
+      │
+      └─ (mdex 0.12.5) lib/mdex/document.ex:2232:7: MDEx.Document.flush_buffer/2
+
+HTTP 200: /sessions/sf-144: PASS
+HTTP 200: /sessions/sf-142/output?channel=stderr&event_id=evt-003: PASS
+HTTP 200: /storybook/examples/session_workspace: PASS
+HTTP 200: /storybook/execution/session_list: PASS
+HTTP 200: /storybook/developer_tools/output_controls: PASS
+HTTP 200: /assets/storybook.css: PASS

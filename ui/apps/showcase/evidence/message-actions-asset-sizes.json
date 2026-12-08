@@ -1,0 +1,18 @@
+{
+  "app.css": {
+    "bytes": 507597,
+    "gzip_bytes": 57580
+  },
+  "petal.js": {
+    "bytes": 65754,
+    "gzip_bytes": 16377
+  },
+  "storybook.css": {
+    "bytes": 507988,
+    "gzip_bytes": 57615
+  },
+  "storybook.js": {
+    "bytes": 69166,
+    "gzip_bytes": 17252
+  }
+}

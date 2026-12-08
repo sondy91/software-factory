@@ -1,0 +1,21 @@
+.liveforge-ui{--primary:var(--accent);--primary-ink:var(--accent-ink);--brand:var(--accent);--accent-secondary:var(--accent)}
+/* Theme tokens apply to the workspace and the isolated Storybook host. */
+.liveforge-ui[data-accent=crimson]{--bg:#0b0c0d;--surface:#1d1f22;--raised:#292d32;--line:#505760;--text:#e8e9eb;--muted:#b9bec5;--accent:#ff8794;--accent-ink:#27050a;--primary:#b1122a;--primary-ink:#fff;--brand:#ed4054;--accent-secondary:#bec7d2}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=crimson]{--bg:#f7f4f4;--surface:#fff;--raised:#eee8e9;--line:#c9bfc1;--text:#21191b;--muted:#625457;--accent:#a80f27;--accent-ink:#fff;--primary:#b1122a;--primary-ink:#fff;--brand:#b1122a;--accent-secondary:#465567}
+.liveforge-ui[data-accent=glacier]{--bg:#0b1116;--surface:#15232c;--raised:#20343e;--line:#465f6b;--text:#e6f3f7;--muted:#b3cbd3;--accent:#9ddfeb;--accent-ink:#09252b;--brand:#72cada;--accent-secondary:#b4ccda}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=glacier]{--bg:#f1f8fa;--surface:#fff;--raised:#e1eff3;--line:#a8c6d0;--text:#17292f;--muted:#4c626b;--accent:#17647a;--accent-ink:#fff;--brand:#17647a;--accent-secondary:#45667b}
+.liveforge-ui[data-accent=emerald]{--bg:#0b120f;--surface:#15251c;--raised:#20372a;--line:#466253;--text:#e5f3e9;--muted:#b3cbbb;--accent:#8ee0ad;--accent-ink:#092717;--brand:#70ce96;--accent-secondary:#c4d5b2}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=emerald]{--bg:#f2f8f3;--surface:#fff;--raised:#e3efe6;--line:#b1cabb;--text:#18291d;--muted:#4e6354;--accent:#17643a;--accent-ink:#fff;--brand:#17643a;--accent-secondary:#516b3a}
+.liveforge-ui[data-accent=eclipse]{--bg:#160b14;--surface:#291b27;--raised:#392638;--line:#715568;--text:#f7e9f3;--muted:#d8bfd0;--accent:#f7a5e4;--accent-ink:#320b29;--brand:#e55ac6;--accent-secondary:#acb8e6}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=eclipse]{--bg:#fbf3f9;--surface:#fff;--raised:#f4e5f0;--line:#d7bbce;--text:#321a2c;--muted:#705666;--accent:#8e246f;--accent-ink:#fff;--brand:#8e246f;--accent-secondary:#4b5689}
+.liveforge-ui[data-accent=silver]{--bg:#0b0c0d;--surface:#1d1f22;--raised:#292e34;--line:#505d69;--text:#e8e9eb;--muted:#b8c1ca;--accent:#d1dbe3;--accent-ink:#141c23;--brand:#d1dbe3;--accent-secondary:#87b8da}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=silver]{--bg:#f4f6f8;--surface:#fff;--raised:#e6ebef;--line:#bac5ce;--text:#1c252c;--muted:#53616b;--accent:#405563;--accent-ink:#fff;--brand:#405563;--accent-secondary:#286686}
+/* Existing mint and violet preferences also work in the isolated catalog. */
+.liveforge-ui[data-accent=mint]{--accent:#a1edcd;--accent-ink:#10291e}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=mint]{--accent:#226a4c;--accent-ink:#fff}
+.liveforge-ui[data-accent=violet]{--accent:#c5b6ff;--accent-ink:#251946}
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark))[data-accent=violet]{--accent:#6545ab;--accent-ink:#fff}
+
+/* Positive states retain their meaning when the brand accent changes. */
+.liveforge-ui { --positive: #8ad6aa; }
+.liveforge-ui:is([data-theme=light],:not([data-theme]):not(.dark)) { --positive: #216844; }

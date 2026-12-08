@@ -1,0 +1,6 @@
+.foundation-lab { max-width:1200px;margin:auto;padding:2rem 1rem; }
+.foundation-lab .lab-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1.25rem;align-items:start; }
+.foundation-lab article { display:grid;gap:1rem;background:var(--surface);border:1px solid var(--line);border-radius:.75rem;padding:1.25rem;min-width:0; }
+.foundation-lab form { display:grid;gap:1rem; }
+.foundation-lab h2 { font-size:1rem; }
+.foundation-lab .lab-notice { padding:.8rem 1rem;border:1px solid var(--line);border-radius:.5rem;margin:1rem 0; }

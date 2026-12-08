@@ -1,0 +1,20 @@
+:root {
+  font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color-scheme:dark;color:var(--text);background:var(--bg);
+  --bg:#0a0a0a;--surface:#111;--raised:#1c1c1c;--line:#303030;--text:#fafafa;--muted:#a3a3a3;
+  --accent:#fafafa;--accent-ink:#171717;--amber:#f4c77d;--danger:#ff9c9c;--radius:12px;--space:8px;--fast:140ms;--positive:#8ad6aa;
+}
+:root[data-theme=light],:root:not([data-theme]):not(.dark) {color-scheme:light;--bg:#fafafa;--surface:#fff;--raised:#f4f4f5;--line:#d4d4d4;--text:#171717;--muted:#626262;--accent:#171717;--accent-ink:#fafafa;--amber:#8b5812;--danger:#ad3333;--positive:#216844;}
+:root[data-accent=mint] {--accent:#a1edcd;--accent-ink:#10291e;}
+:root[data-theme=light][data-accent=mint] {--accent:#226a4c;--accent-ink:#fff;}
+:root[data-accent=violet] {--accent:#c5b6ff;--accent-ink:#251946;}
+:root[data-theme=light][data-accent=violet] {--accent:#6545ab;--accent-ink:#fff;}
+*,*::before,*::after {box-sizing:border-box;}
+button,input,select,textarea {font:inherit;}
+button {cursor:pointer;}
+button:disabled {cursor:not-allowed;}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+button {font-size:.875rem;}
+.muted {color:var(--muted);}.small {font-size:.8125rem;}.mono {font-family:ui-monospace,SFMono-Regular,monospace;}.row {display:flex;align-items:center;gap:.75rem;}
+[hidden] {display:none!important;}
+@media(prefers-reduced-motion:reduce) {*,*::before,*::after {scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}}

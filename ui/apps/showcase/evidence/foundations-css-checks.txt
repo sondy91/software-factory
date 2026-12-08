@@ -1,0 +1,2 @@
+PASS compiled select arrow, spacing and background rules priv/static/assets/app.css
+PASS compiled select arrow, spacing and background rules priv/static/assets/storybook.css

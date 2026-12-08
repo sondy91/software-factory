@@ -1,0 +1,397 @@
+/* mfd_scarlet
+ * revision: 72ae627792960a7e490cb5242a78c570d02ba775
+ * license: Apache-2.0
+ */
+.lumis {
+  color: #cc5545;
+  background-color: #0c0404;
+}
+.l-attribute {
+  color: #cc5545;
+}
+.l-attribute-builtin {
+  color: #cc5545;
+}
+.l-boolean {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-character {
+  color: #cc5545;
+}
+.l-character-special {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-comment {
+  color: #3a1812;
+  font-style: italic;
+}
+.l-comment-documentation {
+  color: #3a1812;
+  font-style: italic;
+}
+.l-comment-error {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-comment-hint {
+  color: #3a1812;
+  font-style: italic;
+}
+.l-comment-note {
+  color: #3a1812;
+}
+.l-comment-todo {
+  color: #0c0404;
+  background-color: #cc5545;
+  font-weight: bold;
+}
+.l-comment-warning {
+  color: #cc5545;
+}
+.l-constant {
+  color: #cc5545;
+}
+.l-constant-builtin {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-constant-macro {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-constructor {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-diff-delta {
+  color: #8cf8f7;
+}
+.l-diff-minus {
+  color: #ffc0b9;
+}
+.l-diff-minus-word {
+  background-color: #310e0c;
+}
+.l-diff-plus {
+  color: #b3f6c0;
+}
+.l-diff-plus-word {
+  background-color: #01220b;
+}
+.l-function {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-function-builtin {
+  color: #cc5545;
+  font-weight: bold;
+  font-style: italic;
+}
+.l-function-call {
+  color: #cc5545;
+}
+.l-function-macro {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-function-method {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-function-method-call {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-highlighted {
+  background-color: #140606;
+}
+.l-keyword {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-conditional {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-conditional-ternary {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-coroutine {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-debug {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-directive {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-directive-define {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-exception {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-export {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-function {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-import {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-modifier {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-operator {
+  color: #cc5545;
+}
+.l-keyword-repeat {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-return {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-keyword-type {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-label {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-line-number:not(.l-line-number-highlighted) {
+  color: #2a100a;
+}
+.l-line-number-highlighted {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup {
+  color: #cc5545;
+}
+.l-markup-environment {
+  color: #cc5545;
+}
+.l-markup-environment-name {
+  color: #cc5545;
+}
+.l-markup-heading {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-1 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-1-markdown {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-markup-heading-2 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-2-markdown {
+  color: #dd6655;
+  font-weight: bold;
+}
+.l-markup-heading-3 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-4 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-5 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-heading-6 {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-markup-italic {
+  font-style: italic;
+}
+.l-markup-link {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-markup-link-label {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-markup-link-url {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-markup-list {
+  color: #cc5545;
+}
+.l-markup-list-checked {
+  color: #cc5545;
+}
+.l-markup-list-unchecked {
+  color: #cc5545;
+}
+.l-markup-math {
+  color: #cc5545;
+}
+.l-markup-quote {
+  color: #cc5545;
+}
+.l-markup-raw {
+  color: #cc5545;
+}
+.l-markup-raw-block {
+  color: #cc5545;
+}
+.l-markup-raw-markdown_inline {
+  background-color: #1a0808;
+}
+.l-markup-strikethrough {
+  text-decoration: line-through;
+}
+.l-markup-strong {
+  font-weight: bold;
+}
+.l-markup-underline {
+  text-decoration: underline;
+}
+.l-module {
+  color: #cc5545;
+}
+.l-module-builtin {
+  color: #cc5545;
+}
+.l-number {
+  color: #cc5545;
+}
+.l-number-float {
+  color: #cc5545;
+}
+.l-operator {
+  color: #cc5545;
+}
+.l-property {
+  color: #cc5545;
+}
+.l-punctuation-bracket {
+  color: #cc5545;
+}
+.l-punctuation-delimiter {
+  color: #cc5545;
+}
+.l-punctuation-special {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string {
+  color: #cc5545;
+  font-style: italic;
+}
+.l-string-documentation {
+  color: #cc5545;
+  font-style: italic;
+}
+.l-string-escape {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string-regexp {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string-special {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string-special-path {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string-special-symbol {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-string-special-url {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-tag {
+  color: #cc5545;
+  font-weight: bold;
+}
+.l-tag-attribute {
+  color: #cc5545;
+  font-style: italic;
+}
+.l-tag-builtin {
+  color: #cc5545;
+}
+.l-tag-delimiter {
+  color: #cc5545;
+}
+.l-type {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-type-builtin {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-type-definition {
+  color: #cc5545;
+  text-decoration: underline;
+}
+.l-variable {
+  color: #cc5545;
+}
+.l-variable-builtin {
+  color: #cc5545;
+  font-style: italic;
+}
+.l-variable-member {
+  color: #cc5545;
+}
+.l-variable-parameter {
+  color: #cc5545;
+  font-style: italic;
+}
+.l-variable-parameter-builtin {
+  color: #cc5545;
+}
+@layer lumis {
+  pre.lumis > code {
+    display: block;
+    width: fit-content;
+    min-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  pre.lumis > code > span.l-line {
+    display: inline-block;
+    width: 100%;
+    min-height: 1lh;
+    vertical-align: top;
+  }
+  .l-line-number {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

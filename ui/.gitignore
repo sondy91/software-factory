@@ -1,0 +1,14 @@
+**/_build/
+**/deps/
+node_modules/
+**/node_modules/
+**/__pycache__/
+*.beam
+*.pyc
+packages/liveforge_ui/*.tar
+artifacts/
+
+# Generated offline snapshot and unused upstream build artifacts
+/apps/showcase/appearance-preview.html
+/vendor/petal_components/priv/static/assets/app.css
+/vendor/phoenix_live_view/priv/static/*.js.map

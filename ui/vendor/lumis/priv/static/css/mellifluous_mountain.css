@@ -1,0 +1,365 @@
+/* mellifluous_mountain
+ * revision: ec0575bdb63594c5e7fba6eb9607b009aa1fb74e
+ * license: MIT
+ */
+.lumis {
+  color: #dbdbdb;
+  background-color: #0f0f0f;
+}
+.l-attribute {
+  color: #aca98a;
+}
+.l-attribute-builtin {
+  color: #aca98a;
+}
+.l-boolean {
+  color: #c6a679;
+}
+.l-character {
+  color: #8aac8b;
+}
+.l-character-special {
+  color: #8aac8b;
+}
+.l-comment {
+  color: #575757;
+  font-style: italic;
+}
+.l-comment-documentation {
+  color: #8aac8b;
+  font-style: italic;
+}
+.l-comment-error {
+  color: #9b7a7c;
+  background-color: #2b2425;
+}
+.l-comment-hint {
+  color: #575757;
+  font-style: italic;
+}
+.l-comment-note {
+  color: #987798;
+  background-color: #2a242a;
+}
+.l-comment-todo {
+  color: #6d8e6e;
+  background-color: #222822;
+}
+.l-comment-warning {
+  color: #9d7e52;
+  background-color: #2b251c;
+}
+.l-constant {
+  color: #c6a679;
+}
+.l-constant-builtin {
+  color: #c6a679;
+}
+.l-constant-macro {
+  color: #c6a679;
+}
+.l-constructor {
+  color: #8f8aac;
+}
+.l-diff-delta {
+  background-color: #261f13;
+}
+.l-diff-minus {
+  background-color: #2c1b1c;
+}
+.l-diff-minus-word {
+  background-color: #57292d;
+}
+.l-diff-plus {
+  background-color: #182418;
+}
+.l-diff-plus-word {
+  background-color: #214222;
+}
+.l-function {
+  color: #8f8aac;
+}
+.l-function-builtin {
+  color: #8f8aac;
+}
+.l-function-call {
+  color: #8f8aac;
+}
+.l-function-macro {
+  color: #8f8aac;
+}
+.l-function-method {
+  color: #8f8aac;
+}
+.l-function-method-call {
+  color: #8f8aac;
+}
+.l-highlighted {
+  background-color: #191919;
+}
+.l-keyword {
+  color: #aca98a;
+}
+.l-keyword-conditional {
+  color: #ac8aac;
+}
+.l-keyword-conditional-ternary {
+  color: #ac8aac;
+}
+.l-keyword-coroutine {
+  color: #ac8aac;
+}
+.l-keyword-debug {
+  color: #aca98a;
+}
+.l-keyword-directive {
+  color: #8f8aac;
+}
+.l-keyword-directive-define {
+  color: #8f8aac;
+}
+.l-keyword-exception {
+  color: #ac8aac;
+}
+.l-keyword-export {
+  color: #aca98a;
+}
+.l-keyword-function {
+  color: #ac8aac;
+}
+.l-keyword-import {
+  color: #8f8aac;
+}
+.l-keyword-modifier {
+  color: #aca98a;
+}
+.l-keyword-operator {
+  color: #aca98a;
+}
+.l-keyword-repeat {
+  color: #ac8aac;
+}
+.l-keyword-return {
+  color: #ac8aac;
+}
+.l-keyword-type {
+  color: #aca98a;
+}
+.l-label {
+  color: #aca98a;
+}
+.l-label-markdown {
+  color: #575757;
+}
+.l-line-number:not(.l-line-number-highlighted) {
+  color: #5c5c5c;
+  background-color: #080808;
+}
+.l-line-number-highlighted {
+  color: #5c5c5c;
+  background-color: #131313;
+}
+.l-markup-environment {
+  color: #aca98a;
+}
+.l-markup-environment-name {
+  color: #aca98a;
+}
+.l-markup-heading {
+  color: #b69496;
+  background-color: #252020;
+  font-weight: bold;
+}
+.l-markup-heading-1 {
+  color: #b69496;
+  background-color: #252020;
+  font-weight: bold;
+}
+.l-markup-heading-2 {
+  color: #b8986b;
+  background-color: #26211a;
+  font-weight: bold;
+}
+.l-markup-heading-3 {
+  color: #a29f80;
+  background-color: #22221d;
+  font-weight: bold;
+}
+.l-markup-heading-4 {
+  color: #87a988;
+  background-color: #1e231e;
+  font-weight: bold;
+}
+.l-markup-heading-5 {
+  color: #9e99bb;
+  background-color: #222126;
+  font-weight: bold;
+}
+.l-markup-heading-6 {
+  color: #b391b3;
+  background-color: #252025;
+  font-weight: bold;
+}
+.l-markup-heading-gitcommit {
+  color: #8aac8b;
+  font-weight: bold;
+}
+.l-markup-italic {
+  font-style: italic;
+}
+.l-markup-link {
+  color: #c6a679;
+  text-decoration: underline;
+}
+.l-markup-link-label {
+  color: #c6a679;
+  text-decoration: underline;
+}
+.l-markup-link-markdown_inline {
+  color: #c6a679;
+}
+.l-markup-link-url {
+  color: #696484;
+  text-decoration: underline;
+}
+.l-markup-list {
+  color: #ac8a8c;
+}
+.l-markup-list-checked {
+  color: #6d8e6e;
+}
+.l-markup-list-unchecked {
+  color: #6d8e6e;
+  background-color: #222822;
+}
+.l-markup-math {
+  color: #aca98a;
+}
+.l-markup-quote {
+  color: #aca98a;
+}
+.l-markup-raw {
+  color: #afafaf;
+}
+.l-markup-raw-block {
+  color: #afafaf;
+}
+.l-markup-strikethrough {
+  text-decoration: line-through;
+}
+.l-markup-strong {
+  font-weight: bold;
+}
+.l-markup-underline {
+  text-decoration: underline;
+}
+.l-module {
+  color: #aca98a;
+}
+.l-module-builtin {
+  color: #aca98a;
+}
+.l-namespace {
+  color: #aca98a;
+}
+.l-number {
+  color: #c6a679;
+}
+.l-number-float {
+  color: #c6a679;
+}
+.l-operator {
+  color: #ac8a8c;
+}
+.l-property {
+  color: #dbdbdb;
+}
+.l-punctuation-bracket {
+  color: #ac8a8c;
+}
+.l-punctuation-delimiter {
+  color: #ac8a8c;
+}
+.l-punctuation-special {
+  color: #ac8a8c;
+}
+.l-string {
+  color: #8aac8b;
+}
+.l-string-documentation {
+  color: #8aac8b;
+}
+.l-string-escape {
+  color: #8aac8b;
+}
+.l-string-regexp {
+  color: #8aac8b;
+}
+.l-string-special {
+  color: #8aac8b;
+}
+.l-string-special-path {
+  color: #696484;
+  text-decoration: underline;
+}
+.l-string-special-symbol {
+  color: #8aac8b;
+}
+.l-string-special-url {
+  color: #696484;
+  text-decoration: underline;
+}
+.l-tag {
+  color: #aca98a;
+}
+.l-tag-attribute {
+  color: #8f8aac;
+}
+.l-tag-builtin {
+  color: #aca98a;
+}
+.l-tag-delimiter {
+  color: #ac8a8c;
+}
+.l-type {
+  color: #aca98a;
+}
+.l-type-builtin {
+  color: #aca98a;
+}
+.l-type-definition {
+  color: #aca98a;
+}
+.l-variable {
+  color: #dbdbdb;
+}
+.l-variable-builtin {
+  color: #aca98a;
+}
+.l-variable-member {
+  color: #dbdbdb;
+}
+.l-variable-parameter {
+  color: #dbdbdb;
+}
+.l-variable-parameter-builtin {
+  color: #aca98a;
+}
+@layer lumis {
+  pre.lumis > code {
+    display: block;
+    width: fit-content;
+    min-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  pre.lumis > code > span.l-line {
+    display: inline-block;
+    width: 100%;
+    min-height: 1lh;
+    vertical-align: top;
+  }
+  .l-line-number {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

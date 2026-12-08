@@ -1,0 +1,24 @@
+PASS /foundations
+PASS /gallery/button?variant=ghost
+PASS /gallery/button?variant=icon-only
+PASS /gallery/button?variant=danger
+PASS /gallery/card?variant=slots
+PASS /gallery/form_field?variant=readonly
+PASS /gallery/textarea?variant=invalid
+PASS /gallery/select?variant=disabled
+PASS /gallery/checkbox?variant=checked
+PASS /gallery/radio_group
+PASS /gallery/switch?variant=unchecked
+PASS /factory/tasks/new
+PASS /factory/agents/manage?worker=worker-1
+PASS /factory/settings
+PASS /sessions/sf-142
+PASS /login
+PASS /factory/tasks?selected=142
+PASS /storybook/foundations/card
+PASS /storybook/foundations/textarea
+PASS /storybook/foundations/select
+PASS /storybook/foundations/radio_group
+PASS /assets/app.css
+PASS /assets/storybook.css
+23 HTTP checks passed

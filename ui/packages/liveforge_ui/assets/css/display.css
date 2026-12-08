@@ -1,0 +1,46 @@
+.foundation-badge.pc-badge { display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);color:var(--text);border-radius:6px;font-size:12px;line-height:18px;padding:2px 8px;white-space:nowrap }
+.foundation-badge.pc-badge--sm {font-size:11px;padding:1px 6px}
+.foundation-badge.foundation-badge--solid {background:var(--text);color:var(--bg);border-color:var(--text)}
+.foundation-badge.foundation-badge--soft {background:var(--raised)}
+.foundation-badge.foundation-badge--success {color:var(--success,var(--accent))}
+.foundation-badge.foundation-badge--warning {color:var(--amber)}
+.foundation-badge.foundation-badge--danger {color:var(--danger)}
+.foundation-badge.foundation-badge--info {color:var(--accent)}
+.foundation-badge--solid:is(.foundation-badge--success,.foundation-badge--warning,.foundation-badge--danger,.foundation-badge--info) {background:var(--surface);border-color:currentColor}
+.foundation-badge .pc-badge__dot {width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+.foundation-avatar {position:relative;display:inline-grid;place-items:center;flex:none;vertical-align:middle;overflow:hidden;width:36px;height:36px;border:1px solid var(--line);border-radius:50%;background:var(--raised);color:var(--text);font-size:12px;font-weight:600}
+.foundation-avatar--sm {width:28px;height:28px;font-size:10px}
+.foundation-avatar--lg {width:48px;height:48px;font-size:16px}
+.foundation-avatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--raised)}
+.foundation-avatar img[hidden] {display:none}
+.foundation-separator {background:var(--line);flex:none}
+.foundation-separator--horizontal {height:1px;width:100%;margin-block:12px}
+.foundation-separator--vertical {width:1px;align-self:stretch;min-height:24px;margin-inline:12px}
+progress.foundation-progress {display:block;appearance:none;width:100%;height:6px;overflow:hidden;border:0;border-radius:99px;background:var(--raised);accent-color:var(--text)}
+progress.foundation-progress::-webkit-progress-bar {background:var(--raised);border-radius:99px}
+progress.foundation-progress::-webkit-progress-value {background:var(--text);border-radius:99px}
+progress.foundation-progress::-moz-progress-bar {background:var(--text);border-radius:99px}
+progress.foundation-progress:indeterminate {background:linear-gradient(90deg,var(--raised) 0 30%,var(--text) 45% 55%,var(--raised) 70%);background-size:200% 100%;animation:foundation-progress 1.6s linear infinite}
+.foundation-skeleton.pc-skeleton {background:var(--raised)}
+.foundation-skeleton--text {height:14px;width:100%;border-radius:4px}
+.foundation-skeleton--block {height:90px;width:100%;border-radius:8px}
+.foundation-skeleton--circle {height:36px;width:36px;border-radius:50%}
+.foundation-empty {padding:28px 20px;text-align:center;border:1px dashed var(--line);border-radius:8px}
+.foundation-empty h3 {margin:12px 0 8px;font-size:15px;line-height:1.4}
+.foundation-empty p {margin:0 auto 12px;max-width:42ch;color:var(--muted);font-size:13px;line-height:1.6}
+.foundation-empty__icon {display:inline-grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+.foundation-empty__actions {display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:16px}
+.foundation-pagination .pc-pagination__inner {flex-wrap:wrap;gap:4px}
+.foundation-pagination [aria-current=page] {background:var(--text);color:var(--bg);border-color:var(--text)}
+.foundation-pagination :is(a,button):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.display-examples {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.display-loading {display:grid;gap:12px;width:100%}
+.display-page {margin-top:12px;color:var(--muted);font-size:13px}
+@keyframes foundation-progress {to {background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce) {progress.foundation-progress:indeterminate,.foundation-skeleton.pc-skeleton {animation:none!important}}
+.foundation-pagination :is(.pc-pagination__item,.pc-pagination__item__previous,.pc-pagination__item__next,.pc-pagination__item__ellipsis) {background:var(--surface);border-color:var(--line);color:var(--text);font-size:13px}
+.foundation-pagination [aria-current=page] {background:var(--text);color:var(--bg);border-color:var(--text)}
+.foundation-pagination :is(a,button):hover:not(:disabled) {background:var(--raised)}
+.foundation-pagination :disabled {opacity:.45;cursor:not-allowed}
+.foundation-pagination svg {width:16px;height:16px}
+.display-short-line.pc-skeleton {width:65%}

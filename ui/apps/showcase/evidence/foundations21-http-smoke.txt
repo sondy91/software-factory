@@ -1,0 +1,2 @@
+PASS: 39 HTTP rendering checks across seven primitive entries, variants, Storybook and /foundations. Browser behavior unverified.
+PASS: native page-query navigation, original SVG fixture and missing-image 404 (3 additional HTTP checks).

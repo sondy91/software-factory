@@ -1,0 +1,38 @@
+{
+  "app.css": {
+    "bytes": 468055,
+    "gzip_bytes": 53638
+  },
+  "app.js": {
+    "bytes": 599,
+    "gzip_bytes": 342
+  },
+  "hooks.js": {
+    "bytes": 3287,
+    "gzip_bytes": 1030
+  },
+  "petal.js": {
+    "bytes": 46741,
+    "gzip_bytes": 11511
+  },
+  "phoenix.min.js": {
+    "bytes": 27789,
+    "gzip_bytes": 8522
+  },
+  "phoenix_live_view.min.js": {
+    "bytes": 125269,
+    "gzip_bytes": 38926
+  },
+  "storybook-icons.css": {
+    "bytes": 536,
+    "gzip_bytes": 292
+  },
+  "storybook.css": {
+    "bytes": 468446,
+    "gzip_bytes": 53665
+  },
+  "storybook.js": {
+    "bytes": 50116,
+    "gzip_bytes": 12376
+  }
+}

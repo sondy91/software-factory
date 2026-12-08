@@ -1,0 +1,9 @@
+# Message actions
+
+`LiveforgeWeb.MessageActionComponents.message_actions/1` renders a separate button group for a selected message. Do not place it inside a message selection button. Its `id` must be unique in the page. Include `assets/styles/message-actions.css`, import `MessageClipboard` from `assets/message_clipboard.js`, and register it as `MessageClipboard` in the host's LiveView hooks. A native Select text manually disclosure exposes the normalized text for manual copying if the clipboard is unavailable. Clipboard use requires browser support and permission; this component never uses `execCommand`.
+
+The inspect and prepare buttons push the configured `on_action` event (default `observe_message_action`) with `action`, `event_id`, `context_token`, and string `source_revision`. The host must validate the token and revision and resolve the event ID against the canonical currently visible message and its session/run/attempt. Never trust client-supplied text, session, or identity as authoritative. Preparing a follow-up only requests host preparation; this component does not send messages, retry, fork, or call an agent.
+
+`MessageActions.normalize/1` retains only bounded known message fields and rejects malformed identity, role, time, and text. Oversized text is copied as a valid UTF-8 prefix of at most 8192 bytes. `fixture/1` supports default, operator, long, unavailable, and empty examples. All implementation is original and follows the project's MIT license; no dependencies were added.
+
+The application integrates this component with the local draft owner described in FOLLOWUP.md. Every replacement proposal and keep decision advances the host revision; this prevents reusing old confirmation events. Clipboard generation checks govern feedback, not cancellation of browser writes already started. Native clipboard/keyboard behavior remains browser-unverified.

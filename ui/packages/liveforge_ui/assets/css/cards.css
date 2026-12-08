@@ -1,0 +1,11 @@
+/* Complete standalone surface styling; no application .card rule is required. */
+.foundation-card { border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.foundation-card--none { --card-padding: 0; }
+.foundation-card--sm { --card-padding: .75rem; }
+.foundation-card--md { --card-padding: 1.25rem; }
+.foundation-card--lg { --card-padding: 1.75rem; }
+.foundation-card__header, .foundation-card__content, .foundation-card__footer { padding: var(--card-padding); }
+.foundation-card__header + .foundation-card__content { padding-top: 0; }
+.foundation-card__footer { border-top: 1px solid var(--line); }
+.foundation-card__title { margin: 0; font-size: 1rem; font-weight: 600; }
+.foundation-card__description { margin: .35rem 0 0; color: var(--muted); }

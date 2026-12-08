@@ -1,0 +1,184 @@
+==> mdex
+      warning: the following clause will never match:
+
+          %{nodes: nodes}
+
+      because it attempts to match on the result of:
+
+          MDExNative.Comrak.parse_document(buffer, rust_options!(document.options))
+
+      which has type:
+
+          dynamic(
+            {:error,
+             %MDExNative.ParseMemoryExceededError{__exception__: true, parse_memory: term()} or
+               %MDExNative.ParseTimeExceededError{__exception__: true, parse_time: term()} or
+               %MDExNative.SyntaxHighlightError{__exception__: true, message: term()}} or {:ok, term()}
+          )
+
+      typing violation found at:
+      │
+ 2232 │       %{nodes: nodes} -> %{document | nodes: ComrakConverter.to_mdex(nodes), buffer: []}
+      │       ~
+      │
+      └─ (mdex 0.12.5) lib/mdex/document.ex:2232:7: MDEx.Document.flush_buffer/2
+
+==> phoenix_storybook
+Compiling 20 files (.ex)
+    warning: redefining module PhoenixStorybook.Story.ComponentIframeLive (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.ComponentIframeLive.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story.ComponentIframeLive do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story/component_iframe_live.ex:1: PhoenixStorybook.Story.ComponentIframeLive (module)
+
+    warning: redefining module PhoenixStorybook.AssetNotFound (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.AssetNotFound.beam)
+    │
+ 16 │ defmodule PhoenixStorybook.AssetNotFound do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/controllers/asset_not_found_controller.ex:16: PhoenixStorybook.AssetNotFound (module)
+
+    warning: redefining module PhoenixStorybook.Story.PlaygroundPreviewLive (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.PlaygroundPreviewLive.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story.PlaygroundPreviewLive do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story/playground_preview_live.ex:1: PhoenixStorybook.Story.PlaygroundPreviewLive (module)
+
+    warning: redefining module PhoenixStorybook.Story.SourceSelect (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.SourceSelect.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story.SourceSelect do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story/source_select.ex:1: PhoenixStorybook.Story.SourceSelect (module)
+
+    warning: redefining module PhoenixStorybook.Story.Playground (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.Playground.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story.Playground do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story/playground.ex:1: PhoenixStorybook.Story.Playground (module)
+
+    warning: redefining module PhoenixStorybook.Story.Variations (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.Variations.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story.Variations do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story/variations.ex:1: PhoenixStorybook.Story.Variations (module)
+
+    warning: redefining module PhoenixStorybook.StoryLive (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.StoryLive.beam)
+    │
+  1 │ defmodule PhoenixStorybook.StoryLive do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/story_live.ex:1: PhoenixStorybook.StoryLive (module)
+
+    warning: redefining module PhoenixStorybook.VisualTestLive (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.VisualTestLive.beam)
+    │
+  1 │ defmodule PhoenixStorybook.VisualTestLive do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/live/visual_test_live.ex:1: PhoenixStorybook.VisualTestLive (module)
+
+    warning: redefining module PhoenixStorybook.Rendering.CodeRenderer (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Rendering.CodeRenderer.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Rendering.CodeRenderer do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/rendering/code_renderer.ex:1: PhoenixStorybook.Rendering.CodeRenderer (module)
+
+    warning: redefining module PhoenixStorybook.Mount (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Mount.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Mount do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/mount.ex:1: PhoenixStorybook.Mount (module)
+
+    warning: redefining module PhoenixStorybook.Story (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.beam)
+    │
+  1 │ defmodule PhoenixStorybook.Story do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/stories/story.ex:1: PhoenixStorybook.Story (module)
+
+    warning: redefining module PhoenixStorybook.LayoutView (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.LayoutView.beam)
+    │
+  1 │ defmodule PhoenixStorybook.LayoutView do
+    │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ lib/phoenix_storybook/views/layout_view.ex:1: PhoenixStorybook.LayoutView (module)
+
+     warning: redefining module PhoenixStorybook.Story.StoryBehaviour (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.StoryBehaviour.beam)
+     │
+ 137 │   defmodule StoryBehaviour do
+     │   ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/phoenix_storybook/stories/story.ex:137: PhoenixStorybook.Story.StoryBehaviour (module)
+
+     warning: redefining module PhoenixStorybook.Story.ComponentBehaviour (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.ComponentBehaviour.beam)
+     │
+ 144 │   defmodule ComponentBehaviour do
+     │   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/phoenix_storybook/stories/story.ex:144: PhoenixStorybook.Story.ComponentBehaviour (module)
+
+     warning: redefining module PhoenixStorybook.Story.LiveComponentBehaviour (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.LiveComponentBehaviour.beam)
+     │
+ 163 │   defmodule LiveComponentBehaviour do
+     │   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/phoenix_storybook/stories/story.ex:163: PhoenixStorybook.Story.LiveComponentBehaviour (module)
+
+     warning: redefining module PhoenixStorybook.Story.PageBehaviour (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.PageBehaviour.beam)
+     │
+ 184 │   defmodule PageBehaviour do
+     │   ~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/phoenix_storybook/stories/story.ex:184: PhoenixStorybook.Story.PageBehaviour (module)
+
+     warning: redefining module PhoenixStorybook.Story.ExampleBehaviour (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.Story.ExampleBehaviour.beam)
+     │
+ 193 │   defmodule ExampleBehaviour do
+     │   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ lib/phoenix_storybook/stories/story.ex:193: PhoenixStorybook.Story.ExampleBehaviour (module)
+
+      warning: redefining module PhoenixStorybook.StoryNotFound (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.StoryNotFound.beam)
+      │
+ 1117 │ defmodule PhoenixStorybook.StoryNotFound do
+      │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      │
+      └─ lib/phoenix_storybook/live/story_live.ex:1117: PhoenixStorybook.StoryNotFound (module)
+
+      warning: redefining module PhoenixStorybook.StoryTabNotFound (current version loaded from /workspace/scratch/60a2914155e3/liveforge/_build/dev/lib/phoenix_storybook/ebin/Elixir.PhoenixStorybook.StoryTabNotFound.beam)
+      │
+ 1122 │ defmodule PhoenixStorybook.StoryTabNotFound do
+      │ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      │
+      └─ lib/phoenix_storybook/live/story_live.ex:1122: PhoenixStorybook.StoryTabNotFound (module)
+
+==> petal_components
+Compiling 155 files (.ex)
+
+18:25:48.959 [warning] Heroicons path "/workspace/scratch/60a2914155e3/liveforge/deps/heroicons/optimized" does not exist or is not a folder. Consider adding the following to your list of dependencies:
+
+{:heroicons,
+  github: "tailwindlabs/heroicons",
+  tag: "v2.2.0",
+  app: false,
+  compile: false,
+  sparse: "optimized"}
+
+See https://petal.build/components/heroicons for up-to-date instructions
+
+     warning: EQRCode.encode/2 is undefined (module EQRCode is not available or is yet to be defined). Make sure the module name is correct and has been specified in full (or that an alias has been defined)
+     │
+ 228 │     encoded = EQRCode.encode(value, level)
+     │                       ~
+     │
+     └─ (petal_components 4.18.0) lib/petal_components/qr_code.ex:228:23: PetalComponents.QrCode.encode!/2
+
+==> liveforge
+Compiling 112 files (.ex)
+Rendered 489 catalog and console routes

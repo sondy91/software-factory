@@ -1,0 +1,45 @@
+@layer theme, base, liveforge, components, utilities, overrides;
+@import "tailwindcss/theme.css" layer(theme);
+@import "../../../../packages/liveforge_ui/priv/static/liveforge_ui.css";
+@import "./liveforge.css" layer(liveforge);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./insights.css" layer(overrides);
+@import "./navigation.css" layer(overrides);
+@import "./monitoring.css" layer(overrides);
+@import "./delivery.css" layer(overrides);
+@import "./artifacts.css" layer(overrides);
+@import "./verification.css" layer(overrides);
+@import "./diagnostics.css" layer(overrides);
+@import "./evidence.css" layer(overrides);
+@import "./turns.css" layer(overrides);
+@import "./prompt.css" layer(overrides);
+@import "./workbench.css" layer(overrides);
+@import "./operations.css" layer(overrides);
+@import "./clarifications.css" layer(overrides);
+@import "./response.css" layer(overrides);
+@import "./overlays.css" layer(overrides);
+@import "./workspace.css" layer(overrides);
+@import "./observation.css" layer(overrides);
+@import "./message-actions.css" layer(overrides);
+@import "./rich-response.css" layer(overrides);
+@import "./login.css" layer(overrides);
+@import "./factory.css" layer(overrides);
+@import "./records.css" layer(overrides);
+@import "./task-view.css" layer(overrides);
+@import "./directory.css" layer(overrides);
+@import "./settings.css" layer(overrides);
+@import "./task-intake.css" layer(overrides);
+@import "./workers.css" layer(overrides);
+@import "../css/inbox.css" layer(overrides);
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+@source "../../lib";
+@source "../../storybook";
+@source inline("hidden overflow-hidden sr-only animate-spin opacity-25 opacity-75");
+
+
+
+
+
+@import "./primitives.css" layer(overrides);
+@import "./foundation-lab.css" layer(overrides);

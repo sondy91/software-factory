@@ -1,0 +1,172 @@
+{
+  "version": "0.25.0",
+  "scope": "Required factory baseline rendering APIs, not exhaustive vendor parity.",
+  "closed_as_prototypes": [
+    {
+      "name": "collapsible",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.collapsible/1",
+      "browser_verified": false
+    },
+    {
+      "name": "copy_button",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.copy_button/1",
+      "browser_verified": false
+    },
+    {
+      "name": "keycap",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.keycap/1",
+      "browser_verified": false
+    },
+    {
+      "name": "meter",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.meter/1",
+      "browser_verified": false
+    },
+    {
+      "name": "relative_time",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.relative_time/1",
+      "browser_verified": false
+    },
+    {
+      "name": "toggle",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.toggle/1",
+      "browser_verified": false
+    },
+    {
+      "name": "toolbar",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.toolbar/1",
+      "browser_verified": false
+    },
+    {
+      "name": "sidebar",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.sidebar/1",
+      "browser_verified": false
+    },
+    {
+      "name": "command_menu",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.command_menu/1",
+      "browser_verified": false
+    },
+    {
+      "name": "context_menu",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.context_menu/1",
+      "browser_verified": false
+    },
+    {
+      "name": "resizable",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.split_group/1",
+      "browser_verified": false
+    },
+    {
+      "name": "toast",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.toast_region/1",
+      "browser_verified": false
+    },
+    {
+      "name": "tree_view",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.tree_view/1",
+      "browser_verified": false
+    },
+    {
+      "name": "message",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.message/1",
+      "browser_verified": false
+    },
+    {
+      "name": "composer",
+      "status": "prototype",
+      "api": "LiveforgeUI.UtilityPrimitives.composer/1",
+      "browser_verified": false
+    },
+    {
+      "name": "form_control",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.form_control/1",
+      "browser_verified": false
+    },
+    {
+      "name": "error_summary",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.error_summary/1",
+      "browser_verified": false
+    },
+    {
+      "name": "number_input",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.number_input/1",
+      "browser_verified": false
+    },
+    {
+      "name": "password_input",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.password_input/1",
+      "browser_verified": false
+    },
+    {
+      "name": "date_field",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.date_field/1",
+      "browser_verified": false
+    },
+    {
+      "name": "date_range",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.date_range/1",
+      "browser_verified": false
+    },
+    {
+      "name": "tag_input",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.tag_input/1",
+      "browser_verified": false
+    },
+    {
+      "name": "file_upload",
+      "status": "prototype",
+      "api": "LiveforgeUI.FormPrimitives.file_upload/1",
+      "browser_verified": false
+    }
+  ],
+  "extensions": [
+    "indeterminate_checkbox",
+    "checkable_menu_items",
+    "bounded_generic_icon_api"
+  ],
+  "release_gates": [
+    "browser keyboard/focus",
+    "screen-reader announcements",
+    "mobile/theme/reduced-motion visuals",
+    "real browser upload transfer/cancel",
+    "reconnect and patch acceptance"
+  ],
+  "optional_next": [
+    "nested_submenus",
+    "hover_card",
+    "menubar",
+    "multi_month_calendar",
+    "swipe_drawer",
+    "multi_thumb_slider",
+    "drag_drop_with_keyboard",
+    "virtualization"
+  ],
+  "application_adapters": [
+    "authenticated data/commands",
+    "production async search",
+    "durable settings/messages",
+    "upload persistence and recovery"
+  ]
+}

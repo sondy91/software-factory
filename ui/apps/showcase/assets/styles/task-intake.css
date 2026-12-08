@@ -1,0 +1,31 @@
+.task-intake-form {
+  max-width: 680px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.task-intake-form fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.task-intake-repo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.task-intake-repo dt { color: var(--muted); }
+.task-intake-repo dd { margin: 0; }
+.task-intake-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.task-intake-error { margin: 0; color: var(--danger); font-size: 13px; }
+.task-intake-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.task-intake-criteria { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
+@media (max-width: 700px) {
+  .task-intake-form { padding: 16px; }
+}

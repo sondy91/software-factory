@@ -1,0 +1,2 @@
+PASS compiled control primitives, adorned input focus and native range styles: priv/static/assets/app.css
+PASS compiled control primitives, adorned input focus and native range styles: priv/static/assets/storybook.css

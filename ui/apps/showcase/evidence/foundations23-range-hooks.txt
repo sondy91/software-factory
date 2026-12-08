@@ -1,0 +1,1 @@
+PASS range hook: immediate local fill/label, patch/node replacement, nested-event guard, invalid bounds and listener cleanup. Does not mutate submitted values; DOM stubs only.

@@ -1,0 +1,1 @@
+PASS: tabs keyboard/nesting/disabled/patch/cleanup; combobox native + server validation; dropdown activation/patch/disabled/cleanup; tooltip Escape/cleanup. DOM stubs only; browser verification pending.

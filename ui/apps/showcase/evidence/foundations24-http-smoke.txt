@@ -1,0 +1,1 @@
+PASS: 11 HTTP checks for choice extensions, Storybook, shared consumers and bundled request adapter. Browser acceptance remains pending.

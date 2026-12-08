@@ -1,0 +1,34 @@
+// Lifecycle/ownership tests with DOM stubs, not browser acceptance.
+const assert = require('node:assert/strict'), fs = require('node:fs');
+(async () => {
+  const hooks = await import('data:text/javascript;base64,'+Buffer.from(fs.readFileSync('../../packages/liveforge_ui/assets/js/foundation_extensions.js','utf8')+fs.readFileSync('assets/composer_reset.js','utf8')).toString('base64'));
+  const surface = () => ({isConnected:true, dataset:{}, events:new Map(), addEventListener(n,f){this.events.set(n,f)}, removeEventListener(n,f){assert.equal(this.events.get(n),f);this.events.delete(n)}});
+  let writes = [], resolve;
+  Object.defineProperty(globalThis, 'navigator', {configurable:true,value:{clipboard:{writeText:text=>{writes.push(text); return new Promise(r=>resolve=r)}}}});
+  const button = {disabled:false}, source={value:'literal <code>'}, status={textContent:''}, fallback={hidden:true, focus(){this.focused=true},select(){this.selected=true}};
+  const el=surface(); el.contains=()=>true; el.querySelector=s=>s==='[data-copy-source]'?source:s==='[data-copy-status]'?status:fallback;
+  const copy={...hooks.CopyAction,el}; copy.mounted();
+  const pending=copy.click({target:{closest:()=>button}}); copy.updated(); resolve(); await pending; assert.equal(status.textContent,'');
+  const complete=copy.click({target:{closest:()=>button}}); resolve(); await complete; assert.equal(status.textContent,'Copied.');assert.equal(writes[0],source.value);
+  navigator.clipboard=null; await copy.click({target:{closest:()=>button}});assert.equal(fallback.hidden,false);assert(fallback.focused&&fallback.selected);
+  copy.destroyed();assert.equal(el.events.size,0);
+  const checkbox={indeterminate:false}, mixedEl=surface();mixedEl.dataset.mixed='true';mixedEl.querySelector=()=>checkbox;
+  const mixed={...hooks.MixedCheckbox,el:mixedEl};mixed.mounted();assert(checkbox.indeterminate);mixedEl.dataset.mixed='false';mixed.updated();assert(!checkbox.indeterminate);
+  const form=surface(), numberEl=surface(), down={dataset:{numberStep:'-1'}}, up={dataset:{numberStep:'1'}};
+  const input={min:'0.25',max:'2',valueAsNumber:1.25,disabled:false,readOnly:false,form, stepUp(){this.valueAsNumber+=.25},stepDown(){this.valueAsNumber-=.25},dispatched:[],dispatchEvent(e){this.dispatched.push(e.type)}};
+  numberEl.contains=()=>true;numberEl.querySelector=()=>input;numberEl.querySelectorAll=()=>[down,up];
+  const step={...hooks.NumberStepper,el:numberEl};step.mounted();step.click({target:{closest:()=>up}});assert.equal(input.valueAsNumber,1.5);assert.deepEqual(input.dispatched,['input','change']);
+  input.valueAsNumber=2;step.updated();assert(up.disabled);input.readOnly=true;step.updated();assert(down.disabled&&up.disabled);step.destroyed();assert.equal(form.events.size,0);assert.equal(numberEl.events.size,0);
+  const passEl=surface(), reveal=surface();reveal.setAttribute=(k,v)=>reveal[k]=v;const pass={type:'password',disabled:false};passEl.querySelector=s=>s==='input'?pass:reveal;
+  const password={...hooks.PasswordReveal,el:passEl};password.mounted();password.click({target:{closest:()=>reveal}});assert.equal(pass.type,'text');assert.equal(reveal['aria-pressed'],'true');password.updated();assert.equal(pass.type,'password');password.destroyed();assert.equal(passEl.events.size,0);
+  globalThis.document={activeElement:null};globalThis.getComputedStyle=()=>({direction:'ltr'});
+  const toolbarEl=surface();toolbarEl.getAttribute=()=> 'horizontal';
+  const items=[0,1,2].map(()=>({hidden:false,tabIndex:0,closest:()=>toolbarEl,focus(){document.activeElement=this}}));toolbarEl.querySelectorAll=()=>items;
+  const toolbar={...hooks.RovingToolbar,el:toolbarEl};toolbar.mounted();assert.equal(items.filter(x=>x.tabIndex===0).length,1);items[0].focus();let prevented=false;toolbar.key({key:'ArrowRight',preventDefault(){prevented=true}});assert.equal(document.activeElement,items[1]);assert(prevented);toolbar.key({key:'End',preventDefault(){}});assert.equal(document.activeElement,items[2]);toolbar.destroyed();assert.equal(toolbarEl.events.size,0);
+  let pushed=0,done;const tagsEl=surface();tagsEl.dataset.addEvent='add';const tagInput={value:'new label',disabled:false};
+  const tag={...hooks.TagEntry,el:tagsEl,pushEvent(event,payload,callback){assert.equal(event,'add');assert.equal(payload.tag,'new label');pushed++;done=callback}};tag.mounted();
+  const event={target:{closest:()=>tagInput},key:'Enter',preventDefault(){}};
+  tag.key({...event,isComposing:true});assert.equal(pushed,0);tag.key(event);tag.key(event);assert.equal(pushed,1);done({accepted:false});assert.equal(tagInput.value,'new label');tag.key(event);tagInput.value='newer draft';done({accepted:true});assert.equal(tagInput.value,'newer draft');tag.destroyed();assert.equal(tagsEl.events.size,0);
+  let clear;const composeEl=surface(), draft={value:'submitted'};composeEl.querySelector=()=>draft;composeEl.reset=()=>draft.value='';const composer={...hooks.ComposerReset,el:composeEl,handleEvent(_,callback){clear=callback}};composer.mounted();composer.capture();draft.value='newer';clear({id:composeEl.id});assert.equal(draft.value,'newer');draft.value='submitted';clear({id:composeEl.id});assert.equal(draft.value,'');composer.destroyed();assert.equal(composeEl.events.size,0);
+  console.log('PASS 7 foundation adapters: stale clipboard completion/fallback, mixed-state patch, native stepping/bounds/readonly, password concealment, toolbar focus, tag IME/ack ownership, composer draft preservation; DOM stubs only.');
+})().catch(e=>{console.error(e);process.exit(1)});
