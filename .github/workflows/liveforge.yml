@@ -1,0 +1,59 @@
+name: LiveForge CI
+on:
+  pull_request:
+    paths:
+      - "ui/**"
+      - ".github/workflows/liveforge.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - ".github/workflows/liveforge.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: LiveForge package and browser smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1 resolved 2026-11-09
+        with:
+          otp-version: "28.5"
+          elixir-version: "1.19.5-otp-28"
+          version-type: strict
+          install-hex: true
+          install-rebar: true
+      - name: Build UI assets from the committed lockfile
+        working-directory: ui
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm run test:assets
+      - name: Test the library, showcase, and independent consumer
+        working-directory: ui
+        env:
+          MIX_ENV: test
+        run: |
+          npm run test:showcase
+          npm run test:library
+          npm run test:consumer
+      - name: Verify the built Hex archive without publishing
+        working-directory: ui
+        run: |
+          (cd packages/liveforge_ui && mix hex.build)
+          python3 scripts/verify-package.py
+      - name: Check keyboard interaction in Chromium
+        working-directory: ui
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          node scripts/consumer-browser.cjs

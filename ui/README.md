@@ -31,6 +31,13 @@ For the independent consumer, run `mix phx.server` from `apps/consumer_smoke`; i
 
 ## Verify
 
+LiveForge CI runs for changes under `ui/` or to its workflow, independently of the
+factory runtime checks. It rebuilds assets with the npm lockfile, runs the Mix
+suites against the checked-in dependency snapshots, and tests the unpacked Hex
+archive without publishing it. Its Chromium smoke test exercises a LiveView
+round trip and the packaged number stepper with keyboard input in the
+independent consumer. This is not full browser or accessibility acceptance.
+
 ```sh
 npm run test:assets
 npm run test:showcase
