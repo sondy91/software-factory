@@ -18,6 +18,11 @@ This development endpoint uses a public signing key, plain HTTP, and no authenti
 
 `FactoryConsole.Fixtures.snapshots/1` returns immutable synthetic observations using the reference time passed in. `FactoryConsole.Run.classify/3` uses a caller-selected freshness window in seconds. An absent observation is unavailable. An observation older than the window is stale, even if it previously had passing results. In a current observation, a failed check reports failure. Review readiness requires explicit local test and CI passes plus a PR reference. Missing evidence makes a review-ready claim uncertain. Blocked fixtures carry a problem and suggested remedy as text only.
 
+`FactoryConsole.RunDetail.project/3` prepares one selected observation for a future
+run-detail view. Use its classified status for the status badge; its evidence
+fields are what the snapshot recorded, even when that snapshot is stale.
+The projection does not fetch evidence or add a route or action.
+
 ## Checks
 
 From `console/`, after installing the toolchain and dependencies:
