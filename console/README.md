@@ -23,6 +23,12 @@ run-detail view. Use its classified status for the status badge; its evidence
 fields are what the snapshot recorded, even when that snapshot is stale.
 The projection does not fetch evidence or add a route or action.
 
+`FactoryConsole.RunInbox.rows/4` provides the default needs-attention list,
+a review-ready filter, and an all-runs filter for supplied observations. It uses
+the classified status rather than inferring readiness from individual evidence
+fields. Decisions, blockers, and failures sort first; within a status, the oldest
+observation sorts first. This does not add a console page or actions.
+
 ## Checks
 
 From `console/`, after installing the toolchain and dependencies:
