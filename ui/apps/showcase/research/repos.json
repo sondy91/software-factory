@@ -1,0 +1,198 @@
+[
+  {
+    "repo": "aicanvas-me/aicanvas",
+    "pushed_at": "2026-11-12T12:59:08Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "shadcn-ui/ui",
+    "pushed_at": "2026-11-13T10:58:16Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE.md"
+  },
+  {
+    "repo": "petalframework/petal_components",
+    "pushed_at": "2026-11-11T03:15:21Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE.md"
+  },
+  {
+    "repo": "bluzky/salad_ui",
+    "pushed_at": "2026-08-11T15:53:40Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "woylie/doggo",
+    "pushed_at": "2026-11-02T14:21:48Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "mishka-group/mishka_chelekom",
+    "pushed_at": "2026-11-14T04:39:32Z",
+    "archived": false,
+    "license": {
+      "key": "apache-2.0",
+      "name": "Apache License 2.0",
+      "spdx_id": "Apache-2.0",
+      "url": "https://api.github.com/licenses/apache-2.0",
+      "node_id": "MDc6TGljZW5zZTI="
+    },
+    "branch": "master",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "hunvreus/basecoat",
+    "pushed_at": "2026-10-23T13:09:03Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE.md"
+  },
+  {
+    "repo": "shoelace-style/webawesome",
+    "pushed_at": "2026-11-13T23:13:58Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "next",
+    "license_path": "LICENSE.md"
+  },
+  {
+    "repo": "htmlstreamofficial/preline",
+    "pushed_at": "2026-11-11T17:46:56Z",
+    "archived": false,
+    "license": {
+      "key": "other",
+      "name": "Other",
+      "spdx_id": "NOASSERTION",
+      "url": null,
+      "node_id": "MDc6TGljZW5zZTA="
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "markmead/hyperui",
+    "pushed_at": "2026-11-12T10:46:53Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "saadeghi/daisyui",
+    "pushed_at": "2026-11-14T07:56:16Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "master",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "ArthurClemens/primer_live",
+    "pushed_at": "2026-10-17T17:16:12Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "development",
+    "license_path": "LICENSE.md"
+  },
+  {
+    "repo": "lit/lit",
+    "pushed_at": "2026-11-05T20:00:37Z",
+    "archived": false,
+    "license": {
+      "key": "bsd-3-clause",
+      "name": "BSD 3-Clause \"New\" or \"Revised\" License",
+      "spdx_id": "BSD-3-Clause",
+      "url": "https://api.github.com/licenses/bsd-3-clause",
+      "node_id": "MDc6TGljZW5zZTU="
+    },
+    "branch": "main",
+    "license_path": "LICENSE"
+  },
+  {
+    "repo": "floating-ui/floating-ui",
+    "pushed_at": "2026-11-12T08:46:37Z",
+    "archived": false,
+    "license": {
+      "key": "mit",
+      "name": "MIT License",
+      "spdx_id": "MIT",
+      "url": "https://api.github.com/licenses/mit",
+      "node_id": "MDc6TGljZW5zZTEz"
+    },
+    "branch": "master",
+    "license_path": "LICENSE"
+  }
+]

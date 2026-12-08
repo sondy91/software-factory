@@ -1,0 +1,17 @@
+%{
+  "liblumis_nif-v0.10.9-nif-2.15-aarch64-apple-darwin.so.tar.gz" => "sha256:d1e4b6f1ebfdd22fcd883f668365063214fc18057c88cbd90fc980fc9fe96c42",
+  "liblumis_nif-v0.10.9-nif-2.15-aarch64-unknown-linux-gnu.so.tar.gz" => "sha256:484c3c20f1de0d3595a20ceee5d4aa9afd33369969191774f030dadf2f8c20d6",
+  "liblumis_nif-v0.10.9-nif-2.15-aarch64-unknown-linux-musl.so.tar.gz" => "sha256:9e5c53268035e53526bb1cdb399afad105408f4e9def0fd8b6dabae87806757d",
+  "liblumis_nif-v0.10.9-nif-2.15-arm-unknown-linux-gnueabihf.so.tar.gz" => "sha256:3810997c697e8e1e01ad48dc04d324dd5dbff13f8f5c7d70146ec0aa3e1fb0b9",
+  "liblumis_nif-v0.10.9-nif-2.15-riscv64gc-unknown-linux-gnu.so.tar.gz" => "sha256:1270f43bd2a85fcdc0688803354719c003d3cf2f1ee8c57f7235ae4243c5a40a",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-apple-darwin.so.tar.gz" => "sha256:c44fae330165da5570acafa4239aa7650aaebd30105ae58eee757e9c53b2e23f",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-unknown-freebsd--legacy_cpu.so.tar.gz" => "sha256:561d08d791493f189ae0d4d935542b2c1e4259150f0db2a86ad603428b8256f2",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-unknown-freebsd.so.tar.gz" => "sha256:2f711c298cad7a5438a41420b892145b2e56a4736d986860e9c234d5f9b2257d",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-unknown-linux-gnu--legacy_cpu.so.tar.gz" => "sha256:106b3d00853682f86aad3a937d9c37ebfafbaa11b74b852493386082958f6237",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-unknown-linux-gnu.so.tar.gz" => "sha256:cd59289098f37a334256eb51fb9d53b27832cb0e1da9627270dede08d9f95511",
+  "liblumis_nif-v0.10.9-nif-2.15-x86_64-unknown-linux-musl.so.tar.gz" => "sha256:2f31ef5320c6f2e62e0d0f49771ae54c27cd4bf56d880799677a923ca20def45",
+  "lumis_nif-v0.10.9-nif-2.15-x86_64-pc-windows-gnu--legacy_cpu.dll.tar.gz" => "sha256:8ecd9996f0209d17fdcf25367f73510a4c08264f640a7c974b8ae88143f96c29",
+  "lumis_nif-v0.10.9-nif-2.15-x86_64-pc-windows-gnu.dll.tar.gz" => "sha256:509358ca60e20244a69973b4df8279425aff20da21a74f1936c7a2d7d64e2aa2",
+  "lumis_nif-v0.10.9-nif-2.15-x86_64-pc-windows-msvc--legacy_cpu.dll.tar.gz" => "sha256:742c49ae3695c4683c4f2ef18ed7c15ca259a2aefba9264bbd72d84a45ad5426",
+  "lumis_nif-v0.10.9-nif-2.15-x86_64-pc-windows-msvc.dll.tar.gz" => "sha256:4fbf77d29566b67c480a46044f8b8178eab6521d0aee8846afdf609a42c86ff6",
+}

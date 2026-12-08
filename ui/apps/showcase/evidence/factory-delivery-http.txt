@@ -1,0 +1,23 @@
+PASS /factory
+PASS /factory/pull-requests?selected=428
+PASS /factory/pull-requests?file=readme&selected=428
+PASS /factory/pull-requests?status=open
+PASS /factory/runs?selected=1866
+PASS /factory/tasks?selected=145
+PASS /factory/tasks?view=board
+PASS /factory/tasks/new
+PASS /factory/agents?selected=worker-5
+PASS /factory/agents/manage
+PASS /factory/agents/manage?worker=worker-5
+PASS /factory/inbox?filter=approval
+PASS /sessions/sf-142
+PASS /gallery/pull_request_detail
+PASS /gallery/task_intake_form?variant=linear
+PASS /gallery/operator_inbox?variant=empty
+PASS /storybook/examples/pull_requests_screen
+PASS /storybook/interaction/task_intake_form
+PASS /storybook/examples/worker_management
+PASS /storybook/examples/inbox_screen
+PASS /assets/app.css
+PASS /assets/storybook.css
+22 HTTP checks passed

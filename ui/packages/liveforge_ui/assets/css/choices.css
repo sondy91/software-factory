@@ -1,0 +1,26 @@
+.input-field--invalid .pc-combo-box__control { border-color: var(--danger, #b42318); }
+.choice-tabs__list { display: flex; gap: .25rem; border-bottom: 1px solid var(--line, #777); overflow-x: auto; }
+.choice-tabs__tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted, #666); padding: .65rem .9rem; font: inherit; cursor: pointer; white-space: nowrap; }
+.choice-tabs__tab[aria-selected="true"] { color: var(--text, inherit); border-bottom-color: var(--accent, #5573c2); font-weight: 600; }
+.choice-tabs__tab:focus-visible, .choice-tabs__panel:focus-visible { outline: 2px solid var(--accent, #5573c2); outline-offset: 2px; }
+.choice-tabs__tab:disabled { opacity: .55; cursor: not-allowed; }
+.choice-tabs__panel { padding-top: 1rem; }
+.choice-tabs__panel[hidden] { display: none; }
+
+.input-field .pc-combo-box { color: var(--text); }
+.input-field .pc-combo-box__control, .input-field .pc-combo-box__panel { color: var(--text); background: var(--surface); border-color: var(--line); }
+.input-field .pc-combo-box__input { color: var(--text); font-size: 14px; padding-right: 32px; }
+.input-field .pc-combo-box__option { color: var(--text); }
+.input-field .pc-combo-box__option[data-highlighted] { background: var(--raised); }
+.choice-tabs__tab { font-size: 14px; }
+@media(max-width:760px) { .input-field .pc-combo-box__input { font-size: 16px; } }
+.input-field .pc-combo-box__chip {background:var(--raised);color:var(--text);border:1px solid var(--line);font-size:12px}
+.input-field .pc-combo-box__chip-remove {color:var(--muted);padding:4px;border-radius:3px}
+.input-field .pc-combo-box__chip-remove:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.input-field .pc-combo-box__input[aria-busy=true] {cursor:progress}
+.input-field .pc-combo-box__footer:has(.choice-search-status[hidden]) {display:none}
+.choice-search-status {margin:0;color:var(--danger);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.primitives-choice-extensions {margin-top:28px}
+.input-field .pc-combo-box__option[aria-disabled=true] {opacity:.45;cursor:not-allowed}
+.choice-control-group {min-width:0;border:0;margin:0;padding:0}
+.choice-control-group:disabled .pc-combo-box__chip-remove {opacity:.4;cursor:not-allowed}

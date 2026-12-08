@@ -1,0 +1,18 @@
+.observation-conversation, .observation-summary { padding: 1rem; min-width: 0; }
+.observation-conversation h3 { font-size: 1rem; margin: 0; }
+.observation-conversation p, .observation-summary p { margin: .3rem 0 0; }
+.observation-messages { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .5rem; }
+.observation-message { width: 100%; min-width: 0; display: block; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; color: inherit; font: inherit; cursor: pointer; }
+.observation-message[aria-pressed="true"] { border-color: currentColor; background: rgba(100, 116, 139, .08); }
+.observation-message-meta { display: flex; justify-content: space-between; gap: .75rem; font-size: .875rem; }
+.observation-message-meta time { color: var(--muted); }
+.observation-message-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .4rem; }
+.observation-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; overflow-wrap: anywhere; }
+.observation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.observation-actions button { font: inherit; font-size: 14px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .7rem; cursor: pointer; }
+.observation-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.observation-conversation button:focus-visible, .observation-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 480px) { .observation-summary { align-items: flex-start; flex-direction: column; } .observation-message-meta { flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) { .observation-conversation *, .observation-summary * { animation-duration: 0s !important; transition-duration: 0s !important; } }
+
+.observation-page{max-width:1600px;margin:0 auto;padding:32px 24px}.session-observation{display:grid;gap:20px;min-width:0}.observation-activity-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}.observation-details{display:grid;gap:16px;min-width:0}.session-observation .resize-workspace-group{height:580px}.session-observation .code-block pre{margin:0}.session-observation .structured-output{min-width:0}.session-observation .output-filters{display:flex;flex-wrap:wrap;gap:10px}.session-observation .output-filters>div{flex:1;min-width:100px}.session-observation .structured-line{white-space:normal;overflow-wrap:anywhere}.session-observation .event-inspector pre{white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:900px){.observation-activity-grid{grid-template-columns:1fr}}@media(max-width:640px){.observation-page{padding:24px 14px}.session-observation .resize-workspace-group{height:650px}.session-observation .resize-workspace-pane{padding:8px}}

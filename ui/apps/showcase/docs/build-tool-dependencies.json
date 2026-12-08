@@ -1,0 +1,340 @@
+[
+  {
+    "package": "@esbuild/linux-x64",
+    "version": "0.28.2",
+    "license": "MIT",
+    "license_files": []
+  },
+  {
+    "package": "@jridgewell/gen-mapping",
+    "version": "0.3.13",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@jridgewell/remapping",
+    "version": "2.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@jridgewell/resolve-uri",
+    "version": "3.1.3",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@jridgewell/sourcemap-codec",
+    "version": "1.6.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@jridgewell/trace-mapping",
+    "version": "0.3.31",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@parcel/watcher",
+    "version": "2.6.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@parcel/watcher-linux-x64-glibc",
+    "version": "2.6.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@parcel/watcher-linux-x64-musl",
+    "version": "2.6.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@tailwindcss/cli",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@tailwindcss/node",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@tailwindcss/oxide",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@tailwindcss/oxide-linux-x64-gnu",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@tailwindcss/oxide-linux-x64-musl",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@emnapi/core",
+    "version": "1.11.3",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@emnapi/runtime",
+    "version": "1.11.3",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@emnapi/wasi-threads",
+    "version": "1.2.3",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "@napi-rs/wasm-runtime",
+    "version": "1.2.2",
+    "license": "MIT",
+    "license_files": []
+  },
+  {
+    "package": "@tybys/wasm-util",
+    "version": "0.10.3",
+    "license": "MIT",
+    "license_files": []
+  },
+  {
+    "package": "tslib",
+    "version": "2.8.1",
+    "license": "0BSD",
+    "license_files": [
+      "LICENSE.txt"
+    ]
+  },
+  {
+    "package": "@tailwindcss/oxide-wasm32-wasi",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": []
+  },
+  {
+    "package": "detect-libc",
+    "version": "2.1.2",
+    "license": "Apache-2.0",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "enhanced-resolve",
+    "version": "5.27.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "esbuild",
+    "version": "0.28.2",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE.md"
+    ]
+  },
+  {
+    "package": "graceful-fs",
+    "version": "4.2.12",
+    "license": "BlueOak-1.0.0",
+    "license_files": [
+      "LICENSE.md"
+    ]
+  },
+  {
+    "package": "is-extglob",
+    "version": "2.1.1",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "is-glob",
+    "version": "4.0.3",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "jiti",
+    "version": "2.7.0",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "lightningcss",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "lightningcss-linux-x64-gnu",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "lightningcss-linux-x64-musl",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "magic-string",
+    "version": "1.4.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "mri",
+    "version": "1.2.0",
+    "license": "MIT",
+    "license_files": [
+      "license.md"
+    ]
+  },
+  {
+    "package": "nanoid",
+    "version": "3.3.20",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "node-addon-api",
+    "version": "7.1.1",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE.md"
+    ]
+  },
+  {
+    "package": "picocolors",
+    "version": "1.1.1",
+    "license": "ISC",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "picomatch",
+    "version": "4.0.7",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "playwright",
+    "version": "1.56.1",
+    "license": "Apache-2.0",
+    "license_files": [
+      "LICENSE",
+      "NOTICE"
+    ]
+  },
+  {
+    "package": "playwright-core",
+    "version": "1.56.1",
+    "license": "Apache-2.0",
+    "license_files": [
+      "LICENSE",
+      "NOTICE"
+    ]
+  },
+  {
+    "package": "postcss",
+    "version": "8.5.33",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "source-map-js",
+    "version": "1.2.2",
+    "license": "BSD-3-Clause",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "tailwindcss",
+    "version": "4.3.5",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  },
+  {
+    "package": "tapable",
+    "version": "2.3.4",
+    "license": "MIT",
+    "license_files": [
+      "LICENSE"
+    ]
+  }
+]

@@ -16,5 +16,6 @@
     "_build/**",
     "console/deps/**",
     "console/_build/**",
+    "ui/**",
   ],
 }

@@ -1,0 +1,2 @@
+/* Original text-symbol fallback; no Font Awesome glyphs or font files. */
+.fa,.fas,.far,.fab,.fa-solid,.fa-regular,.fa-brands{font-family:ui-sans-serif,system-ui!important;font-style:normal}.fa:before,.fas:before,.far:before,.fab:before{content:"◇"}.fa-chevron-right:before,.fa-angle-right:before{content:"›"}.fa-chevron-down:before,.fa-angle-down:before{content:"⌄"}.fa-magnifying-glass:before{content:"⌕"}.fa-xmark:before{content:"×"}.fa-bars:before{content:"☰"}.fa-moon:before{content:"◐"}.fa-sun:before{content:"☀"}

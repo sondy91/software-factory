@@ -1,0 +1,4 @@
+CSS parsing and JS syntax passed.
+InstructionForm acknowledgement matches only its form ID: PASS.
+Control dialog invalidation matches only its session ID: PASS.
+Hook callbacks were exercised in a Node VM with stubs, not in a browser/DOM.

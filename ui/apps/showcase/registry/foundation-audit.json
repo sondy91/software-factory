@@ -1,0 +1,766 @@
+{
+  "version": "0.26.0",
+  "scope": "Local source, public API declarations, registry and specimen wiring; browser acceptance is not verified.",
+  "counts": {
+    "primitives": 56,
+    "catalog_entries": 132,
+    "components": 119,
+    "compositions": 13
+  },
+  "capability_extensions": {
+    "combobox_multiple": "prototype",
+    "combobox_remote": "prototype",
+    "numeric_stepper": "prototype",
+    "mixed_checkbox": "prototype",
+    "menu_choices": "prototype"
+  },
+  "already_available_outside_curated_primitive_count": [
+    "theme_picker",
+    "brand_logo",
+    "loading_indicator"
+  ],
+  "primitives": [
+    {
+      "name": "form_field",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "input_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/form_field",
+      "variants": [
+        "default",
+        "email",
+        "password",
+        "invalid",
+        "disabled",
+        "readonly"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "button",
+      "module": "LiveforgeUI.BrandComponents",
+      "function": "shared_button",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/brand_components.ex",
+      "storybook_path": "/storybook/foundations/button",
+      "variants": [
+        "default",
+        "outline",
+        "ghost",
+        "danger",
+        "sm",
+        "md",
+        "lg",
+        "icon-only",
+        "loading",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "card",
+      "module": "LiveforgeUI.CardComponents",
+      "function": "card",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/card_components.ex",
+      "storybook_path": "/storybook/foundations/card",
+      "variants": [
+        "default",
+        "plain",
+        "compact",
+        "slots"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "textarea",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "textarea_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/textarea",
+      "variants": [
+        "default",
+        "invalid",
+        "disabled",
+        "readonly"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "select",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "select_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/select",
+      "variants": [
+        "default",
+        "invalid",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "checkbox",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "checkbox_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/checkbox",
+      "variants": [
+        "default",
+        "checked",
+        "invalid",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "radio_group",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "radio_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/radio_group",
+      "variants": [
+        "default",
+        "invalid",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "switch",
+      "module": "LiveforgeUI.InputComponents",
+      "function": "switch_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/input_components.ex",
+      "storybook_path": "/storybook/foundations/switch",
+      "variants": [
+        "default",
+        "unchecked",
+        "invalid",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "combobox",
+      "module": "LiveforgeUI.ChoiceComponents",
+      "function": "combobox_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/choice_components.ex",
+      "storybook_path": "/storybook/foundations/combobox",
+      "variants": [
+        "default",
+        "invalid",
+        "disabled",
+        "empty",
+        "multiple",
+        "multiple_empty",
+        "multiple_limit",
+        "multiple_disabled",
+        "remote",
+        "remote_disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "dialog",
+      "module": "LiveforgeUI.InteractiveComponents",
+      "function": "dialog",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "storybook_path": "/storybook/foundations/dialog",
+      "variants": [
+        "default",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "dropdown_menu",
+      "module": "LiveforgeUI.InteractiveComponents",
+      "function": "dropdown_menu",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "storybook_path": "/storybook/foundations/dropdown_menu",
+      "variants": [
+        "default",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "popover",
+      "module": "LiveforgeUI.InteractiveComponents",
+      "function": "popover",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "storybook_path": "/storybook/foundations/popover",
+      "variants": [
+        "default",
+        "top",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "tooltip",
+      "module": "LiveforgeUI.InteractiveComponents",
+      "function": "tooltip",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/interactive_components.ex",
+      "storybook_path": "/storybook/foundations/tooltip",
+      "variants": [
+        "default",
+        "bottom",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "tabs",
+      "module": "LiveforgeUI.ChoiceComponents",
+      "function": "tabs",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/choice_components.ex",
+      "storybook_path": "/storybook/foundations/tabs",
+      "variants": [
+        "default",
+        "activity"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "accordion",
+      "module": "LiveforgeUI.DisclosureComponents",
+      "function": "accordion",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/disclosure_components.ex",
+      "storybook_path": "/storybook/foundations/accordion",
+      "variants": [
+        "default",
+        "expanded",
+        "multiple",
+        "empty"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "badge",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "badge",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/badge",
+      "variants": [
+        "default",
+        "solid",
+        "soft"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "avatar",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "avatar",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/avatar",
+      "variants": [
+        "default",
+        "image",
+        "fallback"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "separator",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "separator",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/separator",
+      "variants": [
+        "default",
+        "vertical",
+        "semantic"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "progress",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "progress",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/progress",
+      "variants": [
+        "default",
+        "zero",
+        "complete",
+        "indeterminate"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "skeleton",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "skeleton",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/skeleton",
+      "variants": [
+        "default",
+        "circle",
+        "static"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "empty_state",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "empty_state",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/empty_state",
+      "variants": [
+        "default",
+        "filtered",
+        "minimal"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "pagination",
+      "module": "LiveforgeUI.DisplayComponents",
+      "function": "pagination",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/display_components.ex",
+      "storybook_path": "/storybook/foundations/pagination",
+      "variants": [
+        "default",
+        "middle",
+        "last",
+        "single",
+        "large"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "alert",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "alert",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/alert",
+      "variants": [
+        "default",
+        "info",
+        "success",
+        "warning",
+        "danger"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "breadcrumb",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "breadcrumb",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/breadcrumb",
+      "variants": [
+        "default",
+        "single",
+        "long"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "toggle_group",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "toggle_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/toggle_group",
+      "variants": [
+        "default",
+        "multiple",
+        "disabled",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "field_group",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "field_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/field_group",
+      "variants": [
+        "default",
+        "disabled",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "scroll_area",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "scroll_area",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/scroll_area",
+      "variants": [
+        "default",
+        "horizontal"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "table",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "table",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/table",
+      "variants": [
+        "default",
+        "empty",
+        "wide"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "sheet",
+      "module": "LiveforgeUI.StructureComponents",
+      "function": "sheet",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/structure_components.ex",
+      "storybook_path": "/storybook/foundations/sheet",
+      "variants": [
+        "default",
+        "left",
+        "bottom",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "alert_dialog",
+      "module": "LiveforgeUI.ControlPrimitives",
+      "function": "alert_dialog",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "storybook_path": "/storybook/foundations/alert_dialog",
+      "variants": [
+        "default",
+        "destructive",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "button_group",
+      "module": "LiveforgeUI.ControlPrimitives",
+      "function": "button_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "storybook_path": "/storybook/foundations/button_group",
+      "variants": [
+        "default",
+        "vertical",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "input_group",
+      "module": "LiveforgeUI.ControlPrimitives",
+      "function": "input_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "storybook_path": "/storybook/foundations/input_group",
+      "variants": [
+        "default",
+        "suffix",
+        "invalid",
+        "disabled",
+        "readonly"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "slider",
+      "module": "LiveforgeUI.ControlPrimitives",
+      "function": "slider",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/control_primitives.ex",
+      "storybook_path": "/storybook/foundations/slider",
+      "variants": [
+        "default",
+        "minimum",
+        "maximum",
+        "disabled",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "collapsible",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "collapsible",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/collapsible",
+      "variants": [
+        "default",
+        "open"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "copy_button",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "copy_button",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/copy_button",
+      "variants": [
+        "default",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "keycap",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "keycap",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/keycap",
+      "variants": [
+        "default"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "meter",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "meter",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/meter",
+      "variants": [
+        "default",
+        "full"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "relative_time",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "relative_time",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/relative_time",
+      "variants": [
+        "default",
+        "future"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "toggle",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "toggle",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/toggle",
+      "variants": [
+        "default",
+        "pressed",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "toolbar",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "toolbar",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/toolbar",
+      "variants": [
+        "default",
+        "vertical"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "sidebar",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "sidebar",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/sidebar",
+      "variants": [
+        "default"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "command_menu",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "command_menu",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/command_menu",
+      "variants": [
+        "default"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "context_menu",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "context_menu",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/context_menu",
+      "variants": [
+        "default",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "resizable",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "split_group",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/resizable",
+      "variants": [
+        "default",
+        "vertical"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "toast",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "toast_region",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/toast",
+      "variants": [
+        "default"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "tree_view",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "tree_view",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/tree_view",
+      "variants": [
+        "default",
+        "empty"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "message",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "message",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/message",
+      "variants": [
+        "default",
+        "user"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "composer",
+      "module": "LiveforgeUI.UtilityPrimitives",
+      "function": "composer",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/utility_primitives.ex",
+      "storybook_path": "/storybook/foundations/composer",
+      "variants": [
+        "default",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "form_control",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "form_control",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/form_control",
+      "variants": [
+        "default",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "error_summary",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "error_summary",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/error_summary",
+      "variants": [
+        "default",
+        "empty"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "number_input",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "number_input",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/number_input",
+      "variants": [
+        "default",
+        "decimal",
+        "disabled",
+        "readonly",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "password_input",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "password_input",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/password_input",
+      "variants": [
+        "default",
+        "disabled",
+        "invalid"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "date_field",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "date_field",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/date_field",
+      "variants": [
+        "default",
+        "time",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "date_range",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "date_range",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/date_range",
+      "variants": [
+        "default",
+        "invalid",
+        "disabled"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "tag_input",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "tag_input",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/tag_input",
+      "variants": [
+        "default",
+        "empty"
+      ],
+      "browser_verified": false
+    },
+    {
+      "name": "file_upload",
+      "module": "LiveforgeUI.FormPrimitives",
+      "function": "file_upload",
+      "source": "../../packages/liveforge_ui/lib/liveforge_ui/form_primitives.ex",
+      "storybook_path": "/storybook/foundations/file_upload",
+      "variants": [
+        "default"
+      ],
+      "browser_verified": false
+    }
+  ],
+  "release_gates_pending": [
+    "browser keyboard/focus",
+    "screen readers",
+    "responsive visual acceptance",
+    "reconnect under real LiveView patches"
+  ]
+}

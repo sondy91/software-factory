@@ -1,0 +1,1 @@
+PASS: avatar loading/error fallback, cached success, source replacement, patch reconciliation and listener cleanup. DOM stub; browser verification pending.

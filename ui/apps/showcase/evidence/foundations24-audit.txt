@@ -1,0 +1,1 @@
+PASS local foundation audit: 33 APIs and Storybook specimen files; 109 registry entries; browser gates remain open.

@@ -1,0 +1,7 @@
+# Workspace themes
+
+The accent picker offers Neutral, Mint, Void Violet, Crimson Iron, Glacier, Emerald, Eclipse, and Slate & Silver. Neutral is the default. Existing `mint` and `violet` preferences retain their keys. The selected key is stored locally under `forge-accent-v2`; unavailable storage or an unsupported value falls back to Neutral. Light and dark mode remain independent of the accent.
+
+`LiveforgeUI.Theme` supplies the server-rendered picker options. Keep its keys in sync with `ACCENT_KEYS` in `assets/theme.js`; the theme test checks both registries. Import `themes.css` after the base palette, and register `ThemePicker` with LiveView hooks. `restoreAccent(host)` initializes a workspace before the picker mounts. The picker scopes changes to its closest `.workspace` or `.liveforge-story`, and does not require a server event. Each picker needs a unique id.
+
+Palette colors use the existing `--bg`, `--surface`, `--raised`, `--line`, `--text`, `--muted`, `--accent`, and `--accent-ink` tokens. `--brand` and `--accent-secondary` provide optional decorative colors. Solid controls can use `--primary` and `--primary-ink`, falling back to `--accent` and `--accent-ink`; Crimson Iron uses deep red for solid controls and a brighter accent for text and focus. Components inherit the existing reduced-motion rules. Run `mix test test/theme_test.exs` and `node scripts/theme-check.cjs` to check the registry, rendered markup, palette contrast, and hook lifecycle.

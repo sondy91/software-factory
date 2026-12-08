@@ -1,0 +1,264 @@
+defmodule PhoenixStorybook.Story.ComponentIframeLive do
+  @moduledoc false
+  use Phoenix.LiveView
+
+  alias Phoenix.PubSub
+  alias PhoenixStorybook.ExtraAssignsHelpers
+  alias PhoenixStorybook.LayoutView
+  alias PhoenixStorybook.Rendering.{ComponentRenderer, RenderingContext}
+  alias PhoenixStorybook.Stories.{Variation, VariationGroup}
+  alias PhoenixStorybook.Story.PlaygroundPreviewLive
+  alias PhoenixStorybook.StoryNotFound
+  alias PhoenixStorybook.ThemeHelpers
+
+  @playground_topic_salt "phoenix_storybook:playground_topic"
+  @playground_token_max_age 86_400
+
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, []), layout: {PhoenixStorybook.LayoutView, :live_iframe}}
+  end
+
+  def handle_params(params = %{"story" => story_path}, _uri, socket) do
+    case load_story(socket, story_path) do
+      {:ok, story} ->
+        topic = verified_playground_topic(socket, params["playground_token"])
+
+        if topic do
+          PubSub.broadcast!(
+            PhoenixStorybook.PubSub,
+            topic,
+            {:component_iframe_pid, self()}
+          )
+        end
+
+        ThemeHelpers.call_theme_function(socket.assigns.backend_module, params["theme"])
+
+        {:noreply,
+         socket
+         |> assign(
+           playground: params["playground"],
+           story_path: story_path,
+           story: story,
+           variation_id: params["variation_id"],
+           variation: current_variation(story.storybook_type(), story, params),
+           topic: topic,
+           theme: params["theme"],
+           color_mode: params["color_mode"]
+         )
+         |> assign_color_mode_class()
+         |> assign_extra_assigns()}
+
+      {:error, _error, exception} ->
+        raise exception
+
+      {:error, :not_found} ->
+        raise StoryNotFound, "unknown story #{inspect(story_path)}"
+    end
+  end
+
+  defp verified_playground_topic(_socket, nil), do: nil
+
+  defp verified_playground_topic(socket, token) do
+    case Phoenix.Token.verify(socket.endpoint, @playground_topic_salt, token,
+           max_age: @playground_token_max_age
+         ) do
+      {:ok, %{"topic" => topic}} when is_binary(topic) -> topic
+      _other -> nil
+    end
+  end
+
+  defp load_story(socket, story_param) do
+    story_path = Path.join(story_param)
+    socket.assigns.backend_module.load_story(story_path)
+  end
+
+  defp assign_color_mode_class(socket = %{assigns: assigns}) do
+    class =
+      if assigns.backend_module.config(:color_mode) do
+        case assigns.color_mode do
+          "dark" -> assigns.backend_module.config(:color_mode_sandbox_dark_class, "dark")
+          "light" -> assigns.backend_module.config(:color_mode_sandbox_light_class)
+          _ -> nil
+        end
+      end
+
+    assign(socket, :color_mode_class, class)
+  end
+
+  defp assign_extra_assigns(socket) do
+    case Map.get(socket.assigns, :variation) do
+      nil ->
+        assign(socket, :extra_assigns, %{})
+
+      %Variation{id: id} ->
+        assign(socket, :extra_assigns, %{{:single, id} => %{}})
+
+      %VariationGroup{id: group_id, variations: variations} ->
+        assign(
+          socket,
+          :extra_assigns,
+          for(%Variation{id: id} <- variations, into: %{}, do: {{group_id, id}, %{}})
+        )
+    end
+  end
+
+  def render(assigns) do
+    case assigns.story.storybook_type() do
+      :example -> render_example(assigns)
+      _ -> render_component(assigns)
+    end
+  end
+
+  defp render_component(assigns) do
+    assigns =
+      assign(
+        assigns,
+        context:
+          RenderingContext.build(
+            assigns.backend_module,
+            assigns.story,
+            assigns.variation,
+            variation_extra_attributes(assigns.variation, assigns)
+          ),
+        iframe_opts:
+          assigns.story.container() |> LayoutView.normalize_story_container() |> elem(1)
+      )
+
+    ~H"""
+    <%= if @variation_id do %>
+      <%= if @playground do %>
+        {live_render(@socket, PlaygroundPreviewLive,
+          id: playground_preview_id(@story),
+          session: %{
+            "story" => @story,
+            "variation_id" => @variation_id,
+            "theme" => @theme,
+            "color_mode" => @color_mode,
+            "topic" => @topic,
+            "backend_module" => @backend_module
+          },
+          container: {:div, style: "height: 100vh; width: 100wh;"}
+        )}
+      <% else %>
+        <% {classes, iframe_opts} = Keyword.pop(@iframe_opts, :class) %>
+        <div
+          {iframe_opts}
+          class={[classes, @color_mode_class]}
+          {LayoutView.sandbox_attributes(
+            @socket,
+            {:div, @iframe_opts},
+            assigns
+          )}
+        >
+          {ComponentRenderer.render(@context)}
+        </div>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  defp render_example(assigns) do
+    theme = Map.get(assigns, :theme)
+    {_container, container_opts} = LayoutView.normalize_story_container(assigns.story.container())
+    {id, container_opts} = Keyword.pop(container_opts, :id)
+
+    assigns =
+      assigns
+      |> assign(:example_live_id, id || "example-#{story_id(assigns.story)}-#{theme}")
+      |> assign(:example_container, {:div, example_container_opts(assigns, container_opts)})
+
+    ~H"""
+    {live_render(@socket, @story,
+      id: @example_live_id,
+      session: %{"theme" => @theme},
+      container: @example_container
+    )}
+    """
+  end
+
+  defp example_container_opts(assigns, container_opts) do
+    {classes, container_opts} = Keyword.pop(container_opts, :class)
+    Keyword.put(container_opts, :class, [classes, assigns[:color_mode_class]])
+  end
+
+  defp playground_preview_id(story) do
+    module = story |> Macro.underscore() |> String.replace("/", "_")
+    "#{module}-playground-preview"
+  end
+
+  defp story_id(story) do
+    story |> Macro.underscore() |> String.replace("/", "_")
+  end
+
+  defp current_variation(type, story, %{"variation_id" => variation_id})
+       when type in [:component, :live_component] do
+    Enum.find(story.variations(), &(to_string(&1.id) == variation_id))
+  end
+
+  defp current_variation(type, story, _) when type in [:component, :live_component] do
+    case story.variations() do
+      [variation | _] -> variation
+      _ -> nil
+    end
+  end
+
+  defp current_variation(_type, _story, _params), do: nil
+
+  defp variation_extra_attributes(%Variation{id: variation_id}, assigns) do
+    extra_assigns = Map.get(assigns.extra_assigns, {:single, variation_id}, %{})
+
+    extra_assigns =
+      case ThemeHelpers.theme_assign(assigns.backend_module, assigns.theme) do
+        {assign_key, theme} -> Map.put(extra_assigns, assign_key, theme)
+        nil -> extra_assigns
+      end
+
+    %{variation_id => extra_assigns}
+  end
+
+  defp variation_extra_attributes(%VariationGroup{id: group_id}, assigns) do
+    maybe_theme_assign = ThemeHelpers.theme_assign(assigns.backend_module, assigns.theme)
+
+    for {{^group_id, variation_id}, extra_assigns} <- assigns.extra_assigns,
+        into: %{} do
+      case maybe_theme_assign do
+        {assign_key, theme} -> {variation_id, Map.put(extra_assigns, assign_key, theme)}
+        _ -> {variation_id, extra_assigns}
+      end
+    end
+  end
+
+  def handle_event("psb-assign", assign_params, socket = %{assigns: assigns}) do
+    {variation_id, extra_assigns} =
+      ExtraAssignsHelpers.handle_set_variation_assign(
+        assign_params,
+        assigns.extra_assigns,
+        assigns.story
+      )
+
+    {:noreply, assign(socket, extra_assigns: %{variation_id => extra_assigns})}
+  end
+
+  def handle_event("psb-toggle", assign_params, socket = %{assigns: assigns}) do
+    {variation_id, extra_assigns} =
+      ExtraAssignsHelpers.handle_toggle_variation_assign(
+        assign_params,
+        assigns.extra_assigns,
+        assigns.story
+      )
+
+    {:noreply, assign(socket, extra_assigns: %{variation_id => extra_assigns})}
+  end
+
+  def handle_event(_, _, socket), do: {:noreply, socket}
+
+  def handle_info(message, socket) do
+    story = socket.assigns[:story]
+
+    if is_atom(story) and function_exported?(story, :handle_info, 2) do
+      story.handle_info(message, socket)
+    else
+      {:noreply, socket}
+    end
+  end
+end

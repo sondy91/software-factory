@@ -1,0 +1,14 @@
+.rich-response { min-width: 0; overflow-wrap: anywhere; line-height: 1.65; }
+.rich-response > :first-child { margin-top: 0; }
+.rich-response > :last-child { margin-bottom: 0; }
+.rich-response p, .rich-response ul, .rich-response ol, .rich-response blockquote { margin: .65em 0; }
+.rich-response h3, .rich-response h4 { margin: 1em 0 .4em; line-height: 1.3; }
+.rich-response blockquote { border-inline-start: 3px solid currentColor; padding-inline-start: 1em; opacity: .85; }
+.rich-response code, .rich-response pre, .rich-response .code-block { font-size: 14px; }
+.rich-response-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
+.rich-response-notice { font-size: .875em; opacity: .8; }
+.rich-response .code-block { max-width: 100%; overflow: auto; }
+@media (max-width: 600px) { .rich-response .code-block .section-head { flex-wrap: wrap; gap: .5rem; } }
+.rich-response a { text-decoration: underline; text-underline-offset: 3px; }
+.rich-response .code-block .section-head button { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .rich-response *, .rich-response *::before, .rich-response *::after { animation: none; transition: none; } }

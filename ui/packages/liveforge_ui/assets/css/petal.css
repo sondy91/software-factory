@@ -1,0 +1,78 @@
+/* App-owned token bridge. Upstream Petal source is unchanged. */
+.petal-scope {
+  --pc-radius: 8px;
+  --pc-button-solid-fg: var(--accent-ink);
+  --color-primary-50: var(--raised);
+  --color-primary-100: var(--raised);
+  --color-primary-200: var(--line);
+  --color-primary-300: var(--text);
+  --color-primary-400: var(--muted);
+  --color-primary-500: var(--accent);
+  --color-primary-600: var(--accent);
+  --color-primary-700: color-mix(in srgb, var(--accent) 88%, var(--bg));
+  --color-primary-800: var(--accent);
+  --color-primary-900: var(--text);
+  --color-primary-950: var(--bg);
+  font-family: inherit; color:var(--text);
+}
+.petal-scope .pc-button {font-size:14px;line-height:20px;outline-offset:0}
+.petal-scope .pc-button--primary-outline,.petal-scope .pc-button--primary-ghost {color:var(--text)}
+.petal-scope .pc-select,.petal-scope .pc-text-input {background-color:var(--bg);color:var(--text);border:1px solid var(--line);font-size:14px}
+.petal-scope .pc-select {padding-right:40px;background-position:right 12px center;appearance:none}
+.petal-scope .pc-select:focus-visible {border-color:var(--accent);outline:2px solid var(--accent);outline-offset:0;box-shadow:none}
+.petal-scope .pc-chat {--pc-chat-user-bg:var(--accent);--pc-chat-user-fg:var(--accent-ink);background:transparent;color:var(--text)}
+.petal-scope .pc-chat__thread {max-height:300px;padding:20px;min-height:70px}
+.petal-scope .pc-chat__footer {padding:0 20px 20px;border:0;background:transparent}
+.petal-scope .pc-chat__composer {--pc-chat-user-bg:var(--accent);--pc-chat-user-fg:var(--accent-ink);padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.petal-scope .pc-chat__composer:focus-within {outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+.petal-scope .pc-chat__composer-row {align-items:end;gap:8px}
+.petal-scope .pc-chat__composer-input {border:0!important;background:transparent!important;box-shadow:none!important;outline:none!important;color:var(--text);font-family:inherit;font-size:14px;line-height:20px;padding:8px;min-height:36px;min-width:0}
+.petal-scope .pc-chat__composer-send {margin:0;border:0;border-radius:7px;font-size:14px;background:var(--primary,var(--accent));color:var(--primary-ink,var(--accent-ink))}
+.petal-scope .pc-chat__composer-actions:has(>input[type=hidden]:only-child){display:none}
+.petal-scope .pc-chat__name {color:var(--text)}
+.petal-scope .pc-chat__bubble {font-size:14px;line-height:1.65}
+.petal-scope .pc-alert-dialog {padding:0;background:var(--surface);color:var(--text);border:1px solid var(--line)}
+.petal-scope .pc-alert-dialog__panel,.petal-scope .pc-alert-dialog__footer {background:var(--surface);color:var(--text)}
+.petal-scope .pc-alert-dialog__description {color:var(--muted)}
+.petal-scope .pc-alert-dialog__footer {border-color:var(--line)}
+.petal-scope .pc-alert-dialog__title {color:var(--text)}
+.petal-scope .pc-chat__tool-call {color:var(--text)}
+.petal-scope summary:after {content:none}
+.foundation-grid {display:grid;gap:24px}
+.foundation-grid .actions {flex-wrap:wrap}
+.foundation-field {max-width:360px;display:grid;gap:8px}
+.foundation-field label {font-size:12px;color:var(--muted)}
+.foundation-notice {padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--raised);font-size:12px}
+@media(max-width:760px){.petal-scope .pc-chat__composer-input{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.petal-scope *,.petal-scope *:before,.petal-scope *:after{animation:none!important;transition:none!important}}
+@media(forced-colors:active){.petal-scope .pc-select{appearance:auto;background-image:none}.petal-scope .pc-chat__composer:focus-within{outline-color:Highlight}}
+.petal-scope .hero-arrow-up {display:inline-block;width:18px;height:18px;flex-shrink:0;background:currentColor;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%20aria-hidden%3D%22true%22%20data-slot%3D%22icon%22%3E%0A%20%20%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M4.5%2010.5%2012%203m0%200%207.5%207.5M12%203v18%22%2F%3E%0A%3C%2Fsvg%3E%0A") center/contain no-repeat}
+.petal-scope .hero-x-mark {display:inline-block;width:18px;height:18px;flex-shrink:0;background:currentColor;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%20aria-hidden%3D%22true%22%20data-slot%3D%22icon%22%3E%0A%20%20%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M6%2018%2018%206M6%206l12%2012%22%2F%3E%0A%3C%2Fsvg%3E%0A") center/contain no-repeat}
+/* Session interventions use upstream Petal controls and our domain layout. */
+.control-body{padding:22px;display:grid;gap:16px;min-width:0}
+.control-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.control-heading>div{display:grid;gap:6px}
+.control-body>p{margin:0;overflow-wrap:anywhere}
+.control-instruction{display:grid;gap:10px;margin-top:4px}
+.control-instruction label{font-size:13px;font-weight:500}
+.petal-scope textarea.pc-text-input{box-sizing:border-box;padding:12px 14px;line-height:1.5}
+.control-instruction textarea{width:100%;resize:vertical;min-height:80px;font-family:inherit}
+.control-instruction-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.control-permission{padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:0}
+.control-permission>.row{justify-content:space-between}
+.control-permission h3{margin-top:14px}
+.control-permission pre{font:12px/1.7 ui-monospace,monospace;overflow:auto;max-height:220px;padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:7px}
+.control-permission p,.control-history p{overflow-wrap:anywhere}
+.control-warning{padding:12px 14px;border:1px solid color-mix(in srgb,var(--amber) 45%,var(--line));border-radius:8px;color:var(--amber);font-size:12px}
+.control-history summary{padding:8px 0;font-size:13px;justify-content:space-between}
+.control-history ol{list-style:none;padding:0;margin:0;max-height:250px;overflow:auto}
+.control-history li{border-top:1px solid var(--line);padding:12px 0}
+.control-history p{font-size:12px;margin:6px 0 0}
+.control-fixture-note{padding:12px 16px;border:1px dashed var(--line);border-radius:8px;margin:0}
+@media(max-width:760px){.control-body{padding:16px}.control-instruction textarea{font-size:16px}.control-instruction-footer{align-items:start;flex-direction:column}.control-instruction-footer .pc-button{width:100%}.control-permission{padding:14px}}
+
+.control-history summary::after{content:"⌄";margin-left:auto;color:var(--muted)}
+.control-history:not([open]) summary::after{content:"›"}
+
+/* Brand-specific solid surfaces are separate from readable accent/focus tokens. */
+.petal-scope .pc-button--primary{background:var(--primary,var(--accent));color:var(--primary-ink,var(--accent-ink))}

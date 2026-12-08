@@ -4,19 +4,24 @@ repos:
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
     hooks:
       - id: trailing-whitespace
-        exclude: \.patch$
+        exclude: (\.patch$|^ui/vendor/)
       - id: end-of-file-fixer
+        exclude: ^ui/(vendor/|apps/showcase/(research/|docs/build-tool-licenses/|priv/static/assets/)|packages/liveforge_ui/priv/static/)
       - id: check-yaml
       - id: check-json
+        exclude: ^ui/vendor/lumis/examples/nimble_publisher/assets/tsconfig\.json$
       - id: check-merge-conflict
       - id: check-case-conflict
       - id: check-symlinks
       - id: check-executables-have-shebangs
+        exclude: ^ui/vendor/
       - id: check-shebang-scripts-are-executable
+        exclude: ^ui/vendor/
       - id: no-commit-to-branch
         stages: [pre-commit]
       - id: detect-private-key
       - id: check-added-large-files
+        exclude: ^ui/apps/showcase/priv/static/assets/(app|storybook)\.css$
         args: [--maxkb=500]
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1

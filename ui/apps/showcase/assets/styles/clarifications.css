@@ -1,0 +1,16 @@
+.clarification-card { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.clarification-card h3 { font-size: 1rem; margin: 0; }
+.clarification-card header p, .clarification-muted, .clarification-hint { color: var(--muted); margin: .35rem 0 0; }
+.clarification-card form { display: grid; gap: 1.25rem; }
+.clarification-question fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.clarification-question legend, .clarification-question > div > label { font-weight: 600; }
+.clarification-option { display: flex; gap: .6rem; align-items: baseline; margin-top: .55rem; }
+.clarification-question textarea { display: block; box-sizing: border-box; width: 100%; min-height: 6rem; margin-top: .5rem; padding: .65rem; font: inherit; font-size: 1rem; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: var(--radius); }
+.clarification-card input:focus-visible, .clarification-card textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.clarification-error { color: var(--danger); margin: .4rem 0 0; }
+.clarification-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.clarification-actions button { font-size: .875rem; }
+.clarification-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) { .clarification-card * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+.clarification-option input{accent-color:var(--accent);padding:0;flex:0 0 auto}

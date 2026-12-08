@@ -1,0 +1,1 @@
+This distribution removes priv/static/fonts/ and phoenix_storybook_fonts CSS artifacts because their header refers to Font Awesome Pro/commercial terms. The application config supplies an original text-symbol fallback stylesheet instead. All PhoenixStorybook Elixir and JavaScript source remains under the shipped MIT license. No fonts from this package are redistributed.

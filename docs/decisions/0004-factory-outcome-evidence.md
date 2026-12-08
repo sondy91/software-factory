@@ -71,6 +71,12 @@ AS-82 selects the storage mechanism and tests the crash points around persistenc
 
 ## Fixtures and scope
 
+The [AS-104 replay snapshot](../fixtures/as-104-outcome-replay.json) records the
+selected GitHub facts separately from the synthetic verified outcome. The
+[offline replay tests](../../scripts/outcome-evidence.test.mjs) check the
+candidate and merge as separate facts and preserve the unknown human decision.
+This is not a host-journal export or the durable reducer in AS-109.
+
 The [synthetic fixture set](../fixtures/factory-outcome-evidence.json) contains one verified outcome, the same outcome with a duplicate delivery, and a rejected worker self-report. The expected projection is explicit in each scenario. AS-109 can use these as reducer cases once the durable model is available.
 
 Keep the first projection tied to one explicit factory outcome. AS-110 owns persistent logical worker profiles, and AS-112 owns any accomplishment ledger and the policy for displaying corrections.

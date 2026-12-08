@@ -1,0 +1,13 @@
+.response-card { padding: 1.1rem; }
+.response-card .section-head { align-items: flex-start; }
+.response-card h3 { margin: .2rem 0 0; font-size:16px; }
+.response-status { border: 1px solid var(--line); border-radius: 999px; padding: .2rem .65rem; font-size: .75rem; }
+.response-meta { display: flex; flex-wrap: wrap; gap: .9rem; margin: .9rem 0; }
+.response-output { border: 1px solid var(--line); border-radius: .5rem; padding: .9rem; min-height: 6rem; overflow-wrap: anywhere; }
+.response-output pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; }
+.response-output p { margin: 0; }
+.response-cursor { color: var(--accent); }
+.response-actions { flex-wrap: wrap; }
+.response-message { margin-top: .75rem; }
+
+.response-source-disclosure{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}.response-source-disclosure>summary{font-size:12px;color:var(--muted);cursor:pointer}.response-source-disclosure>summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.response-source-disclosure .response-source{margin-top:10px;font:12px/1.6 ui-monospace,monospace}.response-output .rich-response p{margin:0 0 .8rem}.response-output .rich-response .code-block pre{font:inherit}

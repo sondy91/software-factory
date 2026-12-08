@@ -1,0 +1,1 @@
+PASS: 35 HTTP rendering checks across seven primitive entries, variants, Storybook and /foundations. Browser behavior unverified.

@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "scripts": {
+    "build:package": "node scripts/select-petal-css.cjs && node scripts/build-package.cjs",
+    "build:consumer": "node scripts/build-consumer.cjs",
+    "build:showcase": "cd apps/showcase && sh scripts/build-assets.sh",
+    "build": "npm run build:package && npm run build:consumer && npm run build:showcase",
+    "test:showcase": "cd apps/showcase && mix test",
+    "test:consumer": "cd apps/consumer_smoke && mix test",
+    "test:library": "cd apps/showcase && mix test ../../packages/liveforge_ui/test",
+    "test:assets": "node scripts/check-package-assets.cjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "esbuild": "0.28.2",
+    "playwright": "1.56.1",
+    "postcss": "8.5.33",
+    "tailwindcss": "4.3.5"
+  }
+}

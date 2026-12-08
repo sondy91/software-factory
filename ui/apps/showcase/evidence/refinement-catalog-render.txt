@@ -1,0 +1,37 @@
+==> mdex
+      warning: the following clause will never match:
+
+          %{nodes: nodes}
+
+      because it attempts to match on the result of:
+
+          MDExNative.Comrak.parse_document(buffer, rust_options!(document.options))
+
+      which has type:
+
+          dynamic(
+            {:error,
+             %MDExNative.ParseMemoryExceededError{__exception__: true, parse_memory: term()} or
+               %MDExNative.ParseTimeExceededError{__exception__: true, parse_time: term()} or
+               %MDExNative.SyntaxHighlightError{__exception__: true, message: term()}} or {:ok, term()}
+          )
+
+      typing violation found at:
+      │
+ 2232 │       %{nodes: nodes} -> %{document | nodes: ComrakConverter.to_mdex(nodes), buffer: []}
+      │       ~
+      │
+      └─ (mdex 0.12.5) lib/mdex/document.ex:2232:7: MDEx.Document.flush_buffer/2
+
+==> petal_components
+     warning: EQRCode.encode/2 is undefined (module EQRCode is not available or is yet to be defined). Make sure the module name is correct and has been specified in full (or that an alias has been defined)
+     │
+ 228 │     encoded = EQRCode.encode(value, level)
+     │                       ~
+     │
+     └─ (petal_components 4.18.0) lib/petal_components/qr_code.ex:228:23: PetalComponents.QrCode.encode!/2
+
+==> liveforge
+Compiling 8 files (.ex)
+Generated liveforge app
+Rendered 263 catalog and console routes

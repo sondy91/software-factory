@@ -100,7 +100,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     },
   )
     .split("\0")
-    .filter(Boolean);
+    .filter((file) => file && !file.startsWith("ui/vendor/"));
   const errors = await checkDocs(root, [...new Set(files)]);
   if (errors.length) {
     console.error(errors.join("\n"));

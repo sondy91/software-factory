@@ -1,0 +1,407 @@
+/* tokyonight_night
+ * revision: cdc07ac78467a233fd62c493de29a17e0cf2b2b6
+ * license: Apache-2.0
+ */
+.lumis {
+  color: #c0caf5;
+  background-color: #1a1b26;
+}
+.l-attribute {
+  color: #7dcfff;
+}
+.l-attribute-builtin {
+  color: #2ac3de;
+}
+.l-boolean {
+  color: #ff9e64;
+}
+.l-character {
+  color: #9ece6a;
+}
+.l-character-special {
+  color: #2ac3de;
+}
+.l-comment {
+  color: #565f89;
+  font-style: italic;
+}
+.l-comment-documentation {
+  color: #565f89;
+  font-style: italic;
+}
+.l-comment-error {
+  color: #db4b4b;
+}
+.l-comment-hint {
+  color: #1abc9c;
+}
+.l-comment-note {
+  color: #1abc9c;
+}
+.l-comment-todo {
+  color: #7aa2f7;
+}
+.l-comment-warning {
+  color: #e0af68;
+}
+.l-constant {
+  color: #ff9e64;
+}
+.l-constant-builtin {
+  color: #2ac3de;
+}
+.l-constant-macro {
+  color: #7dcfff;
+}
+.l-constructor {
+  color: #bb9af7;
+}
+.l-constructor-tsx {
+  color: #2ac3de;
+}
+.l-diff-delta {
+  background-color: #1f2231;
+}
+.l-diff-minus {
+  background-color: #4a272f;
+}
+.l-diff-minus-word {
+  background-color: #773546;
+}
+.l-diff-plus {
+  background-color: #243e4a;
+}
+.l-diff-plus-word {
+  background-color: #195d77;
+}
+.l-function {
+  color: #7aa2f7;
+}
+.l-function-builtin {
+  color: #2ac3de;
+}
+.l-function-call {
+  color: #7aa2f7;
+}
+.l-function-macro {
+  color: #7dcfff;
+}
+.l-function-method {
+  color: #7aa2f7;
+}
+.l-function-method-call {
+  color: #7aa2f7;
+}
+.l-highlighted {
+  background-color: #292e42;
+}
+.l-keyword {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-keyword-conditional {
+  color: #bb9af7;
+}
+.l-keyword-conditional-ternary {
+  color: #bb9af7;
+}
+.l-keyword-coroutine {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-keyword-debug {
+  color: #ff9e64;
+}
+.l-keyword-directive {
+  color: #7dcfff;
+}
+.l-keyword-directive-define {
+  color: #7dcfff;
+}
+.l-keyword-exception {
+  color: #bb9af7;
+}
+.l-keyword-export {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-keyword-function {
+  color: #bb9af7;
+}
+.l-keyword-import {
+  color: #7dcfff;
+}
+.l-keyword-modifier {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-keyword-operator {
+  color: #89ddff;
+}
+.l-keyword-repeat {
+  color: #bb9af7;
+}
+.l-keyword-return {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-keyword-type {
+  color: #9d7cd8;
+  font-style: italic;
+}
+.l-label {
+  color: #7aa2f7;
+}
+.l-line-number:not(.l-line-number-highlighted) {
+  color: #3b4261;
+}
+.l-line-number-highlighted {
+  color: #ff9e64;
+  font-weight: bold;
+}
+.l-markup-environment {
+  color: #7dcfff;
+}
+.l-markup-environment-name {
+  color: #2ac3de;
+}
+.l-markup-heading {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-1 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-1-markdown {
+  color: #7aa2f7;
+  background-color: #24293b;
+  font-weight: bold;
+}
+.l-markup-heading-2 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-2-markdown {
+  color: #e0af68;
+  background-color: #2e2a2d;
+  font-weight: bold;
+}
+.l-markup-heading-3 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-3-markdown {
+  color: #9ece6a;
+  background-color: #272d2d;
+  font-weight: bold;
+}
+.l-markup-heading-4 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-4-markdown {
+  color: #1abc9c;
+  background-color: #1a2b32;
+  font-weight: bold;
+}
+.l-markup-heading-5 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-5-markdown {
+  color: #bb9af7;
+  background-color: #2a283b;
+  font-weight: bold;
+}
+.l-markup-heading-6 {
+  color: #7aa2f7;
+  font-weight: bold;
+}
+.l-markup-heading-6-markdown {
+  color: #9d7cd8;
+  background-color: #272538;
+  font-weight: bold;
+}
+.l-markup-italic {
+  font-style: italic;
+}
+.l-markup-link {
+  color: #1abc9c;
+}
+.l-markup-link-label {
+  color: #2ac3de;
+}
+.l-markup-link-url {
+  text-decoration: underline;
+}
+.l-markup-list {
+  color: #89ddff;
+}
+.l-markup-list-checked {
+  color: #73daca;
+}
+.l-markup-list-markdown {
+  color: #ff9e64;
+  font-weight: bold;
+}
+.l-markup-list-unchecked {
+  color: #7aa2f7;
+}
+.l-markup-math {
+  color: #2ac3de;
+}
+.l-markup-raw {
+  color: #9ece6a;
+}
+.l-markup-raw-block {
+  color: #9ece6a;
+}
+.l-markup-raw-markdown_inline {
+  color: #7aa2f7;
+  background-color: #414868;
+}
+.l-markup-strikethrough {
+  text-decoration: line-through;
+}
+.l-markup-strong {
+  font-weight: bold;
+}
+.l-markup-underline {
+  text-decoration: underline;
+}
+.l-module {
+  color: #7dcfff;
+}
+.l-module-builtin {
+  color: #f7768e;
+}
+.l-number {
+  color: #ff9e64;
+}
+.l-number-float {
+  color: #ff9e64;
+}
+.l-operator {
+  color: #89ddff;
+}
+.l-property {
+  color: #73daca;
+}
+.l-punctuation-bracket {
+  color: #a9b1d6;
+}
+.l-punctuation-bracket-rainbow-1 {
+  color: #f7768e;
+}
+.l-punctuation-bracket-rainbow-2 {
+  color: #e0af68;
+}
+.l-punctuation-bracket-rainbow-3 {
+  color: #7aa2f7;
+}
+.l-punctuation-bracket-rainbow-4 {
+  color: #ff9e64;
+}
+.l-punctuation-bracket-rainbow-5 {
+  color: #9ece6a;
+}
+.l-punctuation-bracket-rainbow-6 {
+  color: #9d7cd8;
+}
+.l-punctuation-delimiter {
+  color: #89ddff;
+}
+.l-punctuation-special {
+  color: #89ddff;
+}
+.l-punctuation-special-markdown {
+  color: #ff9e64;
+}
+.l-string {
+  color: #9ece6a;
+}
+.l-string-documentation {
+  color: #e0af68;
+}
+.l-string-escape {
+  color: #bb9af7;
+}
+.l-string-regexp {
+  color: #b4f9f8;
+}
+.l-string-special {
+  color: #2ac3de;
+}
+.l-string-special-path {
+  color: #2ac3de;
+}
+.l-string-special-symbol {
+  color: #2ac3de;
+}
+.l-string-special-url {
+  text-decoration: underline;
+}
+.l-tag {
+  color: #bb9af7;
+}
+.l-tag-attribute {
+  color: #73daca;
+}
+.l-tag-builtin {
+  color: #2ac3de;
+}
+.l-tag-delimiter {
+  color: #2ac3de;
+}
+.l-tag-delimiter-tsx {
+  color: #5d7ab8;
+}
+.l-tag-javascript {
+  color: #f7768e;
+}
+.l-tag-tsx {
+  color: #f7768e;
+}
+.l-type {
+  color: #2ac3de;
+}
+.l-type-builtin {
+  color: #27a1b9;
+}
+.l-type-definition {
+  color: #2ac3de;
+}
+.l-variable {
+  color: #c0caf5;
+}
+.l-variable-builtin {
+  color: #f7768e;
+}
+.l-variable-member {
+  color: #73daca;
+}
+.l-variable-parameter {
+  color: #e0af68;
+}
+.l-variable-parameter-builtin {
+  color: #dab484;
+}
+@layer lumis {
+  pre.lumis > code {
+    display: block;
+    width: fit-content;
+    min-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  pre.lumis > code > span.l-line {
+    display: inline-block;
+    width: 100%;
+    min-height: 1lh;
+    vertical-align: top;
+  }
+  .l-line-number {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

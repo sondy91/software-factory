@@ -1,0 +1,7 @@
+# Observation components
+
+`LiveforgeWeb.ObservationComponents.session_conversation/1` renders an ordered, read-only list of operator and agent messages. Pass `id`, `messages`, optional `selected_id`, `on_select` (default `observe_select`) and `context_token`. Each selection pushes `event-id` and, when supplied, `context-token`. The caller owns selection and event handling. Each message must be an atom-keyed map with `id`, non-negative integer `seq`, `role` (`operator` or `agent`), `text`, `time`, `session_id`, `run_id`, and `attempt_id`. Identifiers use ASCII letters, digits, hyphens or underscores and are at most 128 bytes; other metadata strings are at most 128 bytes. The component inspects at most 200 entries, omits invalid and duplicate IDs, copies retained values, and caps text at 8192 UTF-8 bytes. Unknown keys are discarded. Input order is retained.
+
+`observation_summary/1` is a composition helper for a local replay. It accepts `id`, `session_id`, `run_id`, `attempt_id`, `visible_count`, `total_count`, `cursor`, `playing`, optional `on_action` (default `observe_action`) and `context_token`. Play/Pause, Step and Reset push `action` and the optional token; Play/Pause and Step are disabled at completion; Reset remains available. The parent owns replay state and validates events.
+
+Load `assets/styles/observation.css` in the host application. No JavaScript hook is required. Browser rendering has not been verified.

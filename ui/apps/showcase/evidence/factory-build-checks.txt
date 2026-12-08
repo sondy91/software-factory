@@ -1,0 +1,4 @@
+CSS parsed; no unresolved Tailwind directives.
+Eight selected Petal hooks registered.
+ComboBox model error attributes added and removed correctly in a Node VM.
+This is module/callback verification with stubs, not browser/DOM behavior evidence.

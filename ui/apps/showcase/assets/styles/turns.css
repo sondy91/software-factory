@@ -1,0 +1,16 @@
+.turns-card { padding: 1rem; }
+.turns-card h3 { font-size: 1rem; font-weight: 600; margin: 0; }
+.turns-card p { color: var(--muted); margin: .35rem 0 0; }
+.turns-list { list-style: none; margin: 1rem 0 0; padding: 0; }
+.turns-list li { border-top: 1px solid var(--line); padding: .85rem 0; }
+.turns-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.turns-review { border: 1px solid var(--line); border-radius: var(--radius); margin-top: .75rem; padding: .75rem; }
+.turns-actions, .turns-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.turns-chips button { border-radius: var(--radius); white-space: normal; text-align: left; }
+.turns-card button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 480px) { .turns-row { align-items: flex-start; flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) { .turns-card *, .turns-card *::before, .turns-card *::after { transition-duration: 0s !important; animation-duration: 0s !important; } }
+/* Long caller labels must wrap instead of widening a flex item beyond its card. */
+.turns-chips button{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.turns-row>div{min-width:0;overflow-wrap:anywhere}
+.turns-card strong,.turns-card p{overflow-wrap:anywhere}

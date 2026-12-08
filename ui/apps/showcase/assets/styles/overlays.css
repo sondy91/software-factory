@@ -1,0 +1,23 @@
+.overlay-demo { color: var(--text); }
+.overlay-demo h3, .overlay-panel h4 { font-size: 16px; margin: 0 0 .4rem; }
+.overlay-demo header p, .overlay-muted, .overlay-panel p { color: var(--muted); margin: 0 0 .75rem; }
+.overlay-demo__content { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.overlay-session { display: grid; gap: .35rem; padding: 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
+.overlay-session span { color: var(--muted); font-size: 14px; }
+.overlay-context-trigger:focus-visible, .overlay-demo button:focus-visible, .overlay-panel a:focus-visible, .overlay-panel input:focus-visible, .overlay-menu :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.overlay-demo button, .overlay-panel a, .overlay-menu { font-size: 14px; }
+.overlay-button, .overlay-close { border: 1px solid var(--line); border-radius: .4rem; background: var(--raised); color: var(--text); padding: .6rem .8rem; cursor: pointer; }
+.overlay-panel, .overlay-menu { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; box-shadow: 0 .5rem 1.5rem #0003; }
+.overlay-panel { position: fixed; inset: auto; margin: 0; padding: 1rem; width: min(20rem, calc(100vw - 1rem)); overflow: auto; }
+.overlay-panel__actions { display: grid; gap: .25rem; margin-bottom: .8rem; }
+.overlay-panel__actions button, .overlay-panel__actions a { display: block; text-align: left; text-decoration: none; border: 0; border-radius: .3rem; padding: .5rem; color: var(--text); background: transparent; cursor: pointer; }
+.overlay-panel__actions button:hover:not(:disabled), .overlay-panel__actions a:hover { background: var(--raised); }
+.overlay-panel__actions button:disabled { color: var(--muted); cursor: not-allowed; }
+.overlay-panel form { border-top: 1px solid var(--line); padding: .8rem 0; font-size: 14px; }
+.overlay-panel label { display: flex; gap: .5rem; align-items: center; }
+.overlay-menu .pc-context-menu__item { color: var(--text); }
+.overlay-menu .pc-context-menu__item:hover, .overlay-menu .pc-context-menu__item:focus { background: var(--raised); }
+.overlay-menu .pc-context-menu__item--disabled { color: var(--muted); }
+.overlay-menu .pc-context-menu__separator { border-color: var(--line); }
+@media (max-width: 480px) { .overlay-demo__content, .overlay-demo__content > * { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .overlay-panel, .overlay-menu { transition: none; animation: none; } }

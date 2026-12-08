@@ -1,0 +1,7 @@
+# Clarification questionnaire
+
+`Liveforge.Clarifications.attributes("questionnaire", variant)` supplies demo state; variants are `default`, `invalid`, `completed`, `readonly`, and `empty`. Render `LiveforgeWeb.ClarificationComponents.questionnaire/1` with a unique `id`, `state`, and optionally `on_event` (default `questionnaire_event`). Include `assets/styles/clarifications.css` in the host stylesheet.
+
+The host owns state and routes event params to `Liveforge.Clarifications.event/2`, then assigns the returned state. The form sends `action` (`validate` or `submit`), `questionnaire_id`, `expected_revision`, and an `answers` map keyed by server-provided question IDs; checkbox answers are lists. Reset sends `action=reset` with the same ID and revision. Revision increments on successful submission or reset; stale, replayed, unknown, and malformed requests do nothing. Submission saves only a local receipt and produces a read-only completed view. Reset clears local answers. No provider or harness action is performed.
+
+Questions are server-owned maps with strict unique IDs, labels, `type` (`single`, `multi`, or `text`), `required`, and options for choices. Multi questions accept `min` and `max`. Input counts and text are bounded before Unicode processing. Do not infer policy from the UI: the host must set server-owned `readonly` and `disconnected` flags on each state transition. For a changed questionnaire, replace its ID or increment its revision so old forms cannot submit against it.
