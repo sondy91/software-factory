@@ -1,0 +1,31 @@
+{
+  "synthetic": false,
+  "scope": "selected historical observations; not an export of the host journal",
+  "candidate": {
+    "issue": "AS-104",
+    "repository_id": 1443803982,
+    "pr_number": 30,
+    "base_ref": "main",
+    "head_sha": "1df9120b75a33230f86fd8bd9a03094fc9ca4bb0"
+  },
+  "check": {
+    "repository_id": 1443803982,
+    "run_id": 45095133682,
+    "job_id": 137433166181,
+    "head_sha": "1df9120b75a33230f86fd8bd9a03094fc9ca4bb0",
+    "workflow": "Quality",
+    "job": "Repository quality",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "merge": {
+    "repository_id": 1443803982,
+    "pr_number": 30,
+    "merged": true,
+    "base_ref": "main",
+    "head_sha": "1df9120b75a33230f86fd8bd9a03094fc9ca4bb0",
+    "merge_sha": "8a53079d0119b8fb4c2d8490d284d77b90f36e11"
+  },
+  "human_review": null,
+  "criterion_acceptance": null
+}
