@@ -6,6 +6,7 @@ import {
   preflight,
   queueCandidates,
   transition,
+  verifyCleanup,
 } from "./factory-preflight.mjs";
 
 const issueId = "7e444266-4adc-4eac-a0ba-2f8455d6e683";
@@ -255,4 +256,47 @@ test("selected queue preflight rejects a label removal, status change and unreso
   ]) {
     assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
   }
+});
+
+test("cleanup requires fresh Done identity, linked merged PR, passing CI and approval of the exact commit", async () => {
+  const tip = "a".repeat(40);
+  const reviewed = { state: "APPROVED", commit: { oid: tip }, submittedAt: "2026-10-01T00:00:00Z" };
+  const pr = {
+    number: 7,
+    headRefName: "factory-eval/" + issueId,
+    baseRefName: "main",
+    headRefOid: tip,
+    isCrossRepository: false,
+    state: "MERGED",
+    mergedAt: "2026-10-01T01:00:00Z",
+    mergeCommit: { oid: "b".repeat(40) },
+    body:
+      "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `" +
+      tip +
+      "`\n\n## Operator-reviewed test evidence\n\nQA passed",
+    commits: [{ oid: tip }],
+    latestReviews: [reviewed],
+    statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
+  };
+  const check = (patch = {}, linear = {}) =>
+    verifyCleanup(
+      issueId,
+      "AS-999",
+      token,
+      reply([transitionIssue({ state: { name: "Done" }, ...linear })]),
+      () => [{ ...pr, ...patch }],
+    );
+  assert.equal((await check()).approved_head, tip);
+  for (const patch of [
+    { state: "OPEN" },
+    { body: "unlinked" },
+    { latestReviews: [] },
+    { latestReviews: [{ ...reviewed, commit: { oid: "wrong" } }] },
+    { isCrossRepository: true },
+    { commits: [] },
+    { statusCheckRollup: [] },
+  ])
+    await assert.rejects(check(patch), /merged factory PR/);
+  for (const patch of [{ state: { name: "In Review" } }, { assignee: null }, { project: null }])
+    await assert.rejects(check({}, patch), /Linear must confirm/);
 });

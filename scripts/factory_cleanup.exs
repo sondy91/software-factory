@@ -1,0 +1,392 @@
+defmodule FactoryCleanup do
+  @repo "sondy91/software-factory"
+  @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+  @sha ~r/\A[0-9a-f]{40}\z/
+
+  defp reason(%MatchError{}), do: "dispatch, run or merge evidence mismatch"
+  defp reason(e), do: Exception.message(e)
+  defp check(ok, reason), do: unless(ok, do: raise(reason))
+  defp absent(path), do: File.lstat(path) == {:error, :enoent}
+
+  defp dir(path) do
+    check(
+      match?({:ok, %{type: :directory}}, File.lstat(path)),
+      "missing or unsafe directory #{path}"
+    )
+
+    path
+  end
+
+  defp read(path) do
+    check(match?({:ok, %{type: :regular}}, File.lstat(path)), "missing or unsafe #{path}")
+    JSON.decode!(File.read!(path))
+  end
+
+  defp git(path, args) do
+    env = for {key, _} <- System.get_env(), String.starts_with?(key, "GIT_"), do: {key, nil}
+
+    {out, status} =
+      System.cmd(
+        "git",
+        [
+          "--no-replace-objects",
+          "-C",
+          path,
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null" | args
+        ],
+        env:
+          env ++
+            [{"LINEAR_API_KEY", nil}, {"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_ALLOW_PROTOCOL", ""}],
+        stderr_to_stdout: true
+      )
+
+    check(status == 0, "git #{hd(args)} failed")
+    String.trim_trailing(out, "\n")
+  end
+
+  defp live_evidence(id, key, _run) do
+    case System.cmd("node", [Path.join(__DIR__, "factory-preflight.mjs"), "--cleanup", id, key],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} -> JSON.decode!(output)
+      _ -> raise "Cannot verify Linear Done, merged PR, checks and exact approval"
+    end
+  end
+
+  def idle?(path) do
+    System.cmd("lsof", ["-Fn", "+D", path], stderr_to_stdout: true) == {"", 1}
+  end
+
+  def sweep(root, approvals \\ [], ops \\ {&idle?/1, &live_evidence/3}) do
+    dispatches = dir(Path.join(dir(root), "dispatches"))
+
+    for id <- File.ls!(dispatches), Regex.match?(@uuid, id) do
+      dispatch = Path.join(dispatches, id)
+
+      try do
+        %{"issue_id" => ^id, "issue" => key, "run" => run} =
+          read(Path.join(dir(dispatch), "intent.json"))
+
+        check(
+          Regex.match?(~r/\AAS-[0-9]+\z/, key) and Path.dirname(run) == Path.join(root, "runs") and
+            Regex.match?(~r/\A#{key}-[a-f0-9]{16}\z/, Path.basename(run)),
+          "invalid dispatch"
+        )
+
+        path = Path.join([run, "work", key])
+        item = %{issue: key, path: path, branch: "factory-eval/#{id}", tip: nil}
+        process(root, dispatch, run, id, item, approvals, ops)
+      rescue
+        e -> %{dispatch: dispatch, decision: :hold, reason: reason(e)}
+      end
+    end
+  end
+
+  # The supervisor can opt into the same preview and exact-token checks.
+  def reconcile(root, ops \\ {&idle?/1, &live_evidence/3}) do
+    preview = sweep(root, [], ops)
+    approvals = for %{decision: :remove, token: token} <- preview, do: token
+    if approvals == [], do: preview, else: sweep(root, approvals, ops)
+  end
+
+  defp process(root, d, r, id, item, approvals, ops) do
+    dir(Path.dirname(r))
+    dir(r)
+    tip = read(Path.join(r, "commit.json"))["commit"]
+    item = %{item | tip: tip}
+    inspect_item(root, d, r, id, item, approvals, ops)
+  rescue
+    e -> Map.merge(item, %{decision: :hold, reason: reason(e)})
+  end
+
+  defp inspect_item(root, d, r, id, item, approvals, ops) do
+    verify = fn -> verify!(root, d, r, id, item, ops) end
+    check(absent(Path.join(root, "active")), "active queue")
+    plan = verify.()
+
+    token =
+      :crypto.hash(:sha256, :erlang.term_to_binary({item, plan})) |> Base.encode16(case: :lower)
+
+    preview =
+      Map.merge(item, %{
+        decision: :remove,
+        reason: "approved merge and Done verified",
+        token: token,
+        kind: elem(plan, 0)
+      })
+
+    if token in approvals do
+      lock = Path.join(root, "active")
+      File.mkdir!(lock)
+
+      try do
+        audit(r, preview)
+        check(verify.() == plan, "plan changed")
+        remove!(plan, item, r, verify)
+        audit(r, %{preview | decision: :removed})
+      after
+        File.rmdir!(lock)
+      end
+    else
+      preview
+    end
+  rescue
+    e ->
+      result = Map.merge(item, %{decision: :hold, reason: reason(e)})
+
+      if approvals != [] and absent(Path.join(r, "cleanup.done")),
+        do: audit(r, result),
+        else: result
+  end
+
+  defp audit(r, result) do
+    file = Path.join(r, "cleanup.jsonl")
+    check(absent(file) or File.lstat!(file).type == :regular, "unsafe journal")
+
+    File.write!(file, [JSON.encode!(Map.put(result, :at, DateTime.utc_now())), "\n"], [
+      :append,
+      :sync
+    ])
+
+    result
+  end
+
+  defp verify!(root, d, r, id, %{issue: key, path: p, tip: tip, branch: b}, {idle, lookup}) do
+    %{"issue_id" => ^id, "issue" => ^key, "run" => ^r} = read(Path.join(dir(d), "intent.json"))
+    dir(r)
+    work = dir(Path.dirname(p))
+    check(absent(Path.join(work, ".controller-lock")), "controller lock")
+    scratch = Path.join(r, "scratch")
+    claim = Path.join([Path.dirname(root), "claims", id])
+    check(absent(claim) and absent(Path.join(r, "cleanup.done")), "claimed or already completed")
+    %{"status" => "ready_for_review"} = read(Path.join(d, "outcome.json"))
+
+    %{
+      "issue_id" => ^id,
+      "issue_key" => ^key,
+      "repo" => @repo,
+      "base" => "main",
+      "base_sha" => base,
+      "workspace" => ^p,
+      "work" => ^work,
+      "scratch" => ^scratch
+    } = read(Path.join(r, "run.json"))
+
+    %{"commit" => ^tip} = read(Path.join(r, "commit.json"))
+    evidence = lookup.(id, key, r)
+
+    %{
+      "project" => "eb5a33c5-cf4e-4c51-8c61-fe60d117b537",
+      "issue_id" => ^id,
+      "issue" => ^key,
+      "owner" => "5d1cde63-c19f-4de7-b168-031ea547bee4",
+      "state" => "Done",
+      "blocked" => false,
+      "repo" => @repo,
+      "base" => "main",
+      "branch" => ^b,
+      "pr" => pr,
+      "linked_pr" => pr,
+      "checks" => "PASS",
+      "evidence" => true,
+      "approved_head" => ^tip,
+      "commits" => [^tip],
+      "merged" => true,
+      "merge_sha" => merge,
+      "on_main" => true
+    } = evidence
+
+    check(
+      is_integer(pr) and pr > 0 and Enum.all?([base, tip, merge], &Regex.match?(@sha, &1)),
+      "invalid merge identity"
+    )
+
+    check(idle.(r), "active process or process inspection failed")
+    staged = Path.join(r, "cleanup.clone")
+    check(absent(staged) or absent(p), "workspace recreated")
+    path = if absent(staged), do: p, else: staged
+    ref = "refs/heads/" <> b
+
+    kind =
+      cond do
+        absent(path) -> :stale
+        File.lstat!(dir(path) <> "/.git").type == :regular -> :linked
+        true -> :clone
+      end
+
+    repo = if kind == :clone, do: path, else: dir(scratch)
+    meta = dir(Path.join(repo, ".git"))
+    pending = Path.join(r, "cleanup.pending")
+
+    inode = File.lstat!(meta).inode
+    trees = git(repo, ["worktree", "list", "--porcelain"]) |> String.split("\n\n")
+
+    kind =
+      if path == staged or not absent(pending) do
+        %{"inode" => ^inode, "tip" => ^tip, "kind" => original} = read(pending)
+
+        cond do
+          kind == :stale and original in ["linked", "stale"] and
+              Enum.all?(trees, fn t ->
+                not String.contains?(t, ["worktree " <> p, "branch " <> ref])
+              end) ->
+            :branch
+
+          original == Atom.to_string(kind) ->
+            kind
+
+          true ->
+            raise "interrupted cleanup changed"
+        end
+      else
+        kind
+      end
+
+    for file <-
+          ~w(local-handoff.json local-session.json MERGE_HEAD CHERRY_PICK_HEAD rebase-apply rebase-merge sequencer) do
+      check(absent(Path.join(meta, file)), "checkpoint or incomplete Git operation")
+    end
+
+    check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
+
+    check(
+      git(repo, ["rev-parse", "--verify", ref]) == tip and
+        git(repo, ["rev-list", "--parents", "-1", tip]) == "#{tip} #{base}",
+      "changed or unpublished tip"
+    )
+
+    if kind == :clone do
+      check(
+        trees == ["worktree #{path}\nHEAD #{tip}\nbranch #{ref}"] and
+          git(repo, ["for-each-ref", "--format=%(refname) %(objectname)"]) in [
+            ref <> " " <> tip,
+            ref <> " " <> tip <> "\nrefs/heads/main " <> base
+          ] and
+          git(repo, ["remote"]) == "",
+        "unexpected refs or worktrees"
+      )
+
+      check(
+        absent(meta <> "/worktrees") and absent(meta <> "/modules") and
+          absent(meta <> "/objects/info/alternates"),
+        "shared Git storage"
+      )
+
+      check(git(repo, ["fsck", "--no-reflogs", "--unreachable"]) == "", "unreachable objects")
+    else
+      check(
+        path == p and git(repo, ["config", "--local", "factory.issue"]) == id and
+          git(repo, ["config", "--local", "factory.repository"]) == @repo,
+        "foreign scratch"
+      )
+
+      expected = "worktree #{p}\nHEAD #{tip}\nbranch #{ref}"
+
+      check(
+        kind == :branch or
+          Enum.any?(trees, fn tree ->
+            if kind == :linked,
+              do: tree == expected,
+              else: String.starts_with?(tree, expected <> "\nprunable ")
+          end),
+        "unverified registration"
+      )
+    end
+
+    if kind in [:clone, :linked] do
+      check(
+        git(path, ["symbolic-ref", "HEAD"]) == ref and
+          git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) == meta,
+        "foreign checkout"
+      )
+
+      check(
+        not Regex.match?(~r/^[a-zS] /m, git(path, ["ls-files", "-v"])),
+        "hidden index changes"
+      )
+
+      status =
+        git(path, [
+          "status",
+          "--porcelain",
+          "--ignored",
+          "--untracked-files=all",
+          "--ignore-submodules=none"
+        ])
+
+      for line <- String.split(status, "\n", trim: true) do
+        check(
+          preserved?(line, path, r, key),
+          "dirty, untracked or unexpected ignored files"
+        )
+      end
+    end
+
+    {kind, path, repo, File.lstat!(meta).inode, evidence}
+  end
+
+  defp preserved?("!! .factory-worker-report.json", path, r, key) do
+    report = read(r <> "/report.json")
+    report["issue"] == key and report == read(path <> "/.factory-worker-report.json")
+  end
+
+  defp preserved?("!! .factory-worker-proposals.json", path, r, key) do
+    saved = read(r <> "/operator-review.json")
+
+    saved["issue"] == key and
+      read(path <> "/.factory-worker-proposals.json") == %{
+        "issue" => key,
+        "proposals" => saved["proposals"]
+      }
+  end
+
+  defp preserved?(_, _, _, _), do: false
+
+  defp remove!({kind, path, repo, inode, evidence}, item, r, verify) do
+    pending = Path.join(r, "cleanup.pending")
+
+    if absent(pending),
+      do:
+        File.write!(pending, JSON.encode!(%{inode: inode, tip: item.tip, kind: kind}), [
+          :exclusive,
+          :sync
+        ])
+
+    if kind == :clone do
+      staged = Path.join(r, "cleanup.clone")
+      if path != staged, do: File.rename!(path, staged)
+      check(verify.() == {:clone, staged, staged, inode, evidence}, "quarantine changed")
+      File.rm_rf!(staged)
+    else
+      if kind != :branch, do: git(repo, ["worktree", "remove", "--", path])
+      check(verify.() == {:branch, path, repo, inode, evidence}, "branch no longer safe")
+      git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
+    end
+
+    File.write!(Path.join(r, "cleanup.done"), item.tip, [:exclusive])
+  end
+end
+
+unless System.get_env("FACTORY_CLEANUP_TEST") == "1" do
+  root = Path.join(System.user_home!(), "Library/Application Support/SoftwareFactory/queue")
+
+  approvals =
+    case System.argv() do
+      [] -> []
+      ["--apply", token] -> [token]
+      ["--reconcile"] -> :reconcile
+    end
+
+  rows =
+    if approvals == :reconcile,
+      do: FactoryCleanup.reconcile(root),
+      else: FactoryCleanup.sweep(root, approvals)
+
+  for row <- rows, do: IO.puts(JSON.encode!(row))
+
+  if is_list(approvals) and approvals != [] and not Enum.any?(rows, &(&1.decision == :removed)),
+    do: System.halt(1)
+end

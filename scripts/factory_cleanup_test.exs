@@ -1,0 +1,226 @@
+System.put_env("FACTORY_CLEANUP_TEST", "1")
+Code.require_file("factory_cleanup.exs", __DIR__)
+ExUnit.start()
+
+defmodule FactoryCleanupTest do
+  use ExUnit.Case
+  @id "11111111-1111-1111-1111-111111111111"
+  @branch "factory-eval/" <> @id
+  @repo "sondy91/software-factory"
+  defp git(p, args) do
+    {out, 0} =
+      System.cmd(
+        "git",
+        ["-C", p, "-c", "user.name=Fixture", "-c", "user.email=test@example.org" | args],
+        stderr_to_stdout: true
+      )
+
+    String.trim(out)
+  end
+
+  defp save(p, data), do: File.write!(p, JSON.encode!(data))
+  defp evidence(_, _, run), do: JSON.decode!(File.read!(run <> "/merge.json"))
+
+  defp sweep(c, tokens \\ []),
+    do: FactoryCleanup.sweep(c.root, tokens, {fn _ -> true end, &evidence/3}) |> hd()
+
+  setup context do
+    {tmp, 0} = System.cmd("pwd", ["-P"], cd: System.tmp_dir!())
+
+    root =
+      Path.join(String.trim(tmp), "cleanup-#{Base.encode16(:crypto.strong_rand_bytes(10))}/queue")
+
+    on_exit(fn -> File.rm_rf!(Path.dirname(root)) end)
+    d = root <> "/dispatches/" <> @id
+    r = root <> "/runs/AS-999-1111111111111111"
+    p = r <> "/work/AS-999"
+    s = r <> "/scratch"
+    File.mkdir_p!(d)
+    File.mkdir_p!(s)
+    File.mkdir_p!(Path.dirname(p))
+    repo = if context[:linked], do: s, else: p
+    File.mkdir_p!(repo)
+    git(repo, ["init", "-b", @branch])
+    git(repo, ["commit", "--allow-empty", "-m", "base"])
+    base = git(repo, ["rev-parse", "HEAD"])
+
+    unless context[:linked], do: git(p, ["branch", "main", base])
+
+    if context[:linked] do
+      git(s, ["config", "factory.issue", @id])
+      git(s, ["config", "factory.repository", @repo])
+      git(s, ["switch", "--detach"])
+      git(s, ["worktree", "add", p, @branch])
+    end
+
+    File.write!(p <> "/file", "test")
+    git(p, ["add", "file"])
+    git(p, ["commit", "-m", "work"])
+    tip = git(p, ["rev-parse", "HEAD"])
+    save(d <> "/intent.json", %{issue_id: @id, issue: "AS-999", run: r})
+    save(d <> "/outcome.json", %{status: "ready_for_review"})
+
+    save(r <> "/run.json", %{
+      issue_id: @id,
+      issue_key: "AS-999",
+      repo: @repo,
+      base: "main",
+      base_sha: base,
+      workspace: p,
+      work: Path.dirname(p),
+      scratch: s
+    })
+
+    save(r <> "/commit.json", %{commit: tip})
+
+    # Model the publisher's remote in a separate, disposable repository.
+    upstream = r <> "/upstream"
+    git(r, ["clone", "--no-local", p, upstream])
+    git(upstream, ["switch", "-c", "main", base])
+
+    if context[:linked] do
+      git(upstream, ["merge", "--no-ff", "-m", "merge", tip])
+    else
+      git(upstream, ["merge", "--squash", tip])
+      git(upstream, ["commit", "-m", "squashed work"])
+      refute git(upstream, ["rev-list", "main"]) =~ tip
+    end
+
+    merge = git(upstream, ["rev-parse", "main"])
+
+    evidence = %{
+      project: "eb5a33c5-cf4e-4c51-8c61-fe60d117b537",
+      issue_id: @id,
+      issue: "AS-999",
+      owner: "5d1cde63-c19f-4de7-b168-031ea547bee4",
+      state: "Done",
+      blocked: false,
+      repo: @repo,
+      base: "main",
+      branch: @branch,
+      pr: 1,
+      linked_pr: 1,
+      checks: "PASS",
+      evidence: true,
+      approved_head: tip,
+      commits: [tip],
+      merged: true,
+      merge_sha: merge,
+      on_main: true
+    }
+
+    save(r <> "/merge.json", evidence)
+    %{root: root, d: d, r: r, p: p, s: s, evidence: evidence}
+  end
+
+  test "squash history, preview, removal and replay", c do
+    plan = sweep(c)
+    assert plan.decision == :remove, plan.reason
+    assert File.dir?(c.p)
+    assert sweep(c, [plan.token]).decision == :removed
+    refute File.exists?(c.p)
+    refute File.exists?(c.r <> "/cleanup.clone")
+    assert File.exists?(c.r <> "/commit.json")
+    assert sweep(c, [plan.token]).decision == :hold
+  end
+
+  test "automatic reconciliation rechecks evidence and holds a revoked approval", c do
+    fresh = fn id, key, run ->
+      current = evidence(id, key, run)
+      save(run <> "/merge.json", %{c.evidence | approved_head: nil})
+      current
+    end
+
+    assert [%{decision: :hold}] = FactoryCleanup.reconcile(c.root, {fn _ -> true end, fresh})
+    assert File.dir?(c.p)
+    save(c.r <> "/merge.json", c.evidence)
+
+    assert [%{decision: :removed}] =
+             FactoryCleanup.reconcile(c.root, {fn _ -> true end, &evidence/3})
+
+    refute File.exists?(c.p)
+  end
+
+  test "approval, locks, ignored changes and changed tips", c do
+    token = sweep(c).token
+    save(c.r <> "/merge.json", %{c.evidence | approved_head: nil})
+    assert sweep(c).decision == :hold
+    save(c.r <> "/merge.json", c.evidence)
+
+    for name <- ["/.git/local-handoff.json", "/.git/index.lock", "/untracked", "/ignored"] do
+      File.write!(c.p <> "/.git/info/exclude", "ignored\n")
+      File.write!(c.p <> name, "new")
+      assert sweep(c, [token]).decision == :hold
+      File.rm!(c.p <> name)
+    end
+
+    git(c.p, ["commit", "--allow-empty", "-m", "later"])
+    assert sweep(c, [token]).decision == :hold
+    assert File.dir?(c.p)
+  end
+
+  test "busy and blocked dispatches and unrelated releases", c do
+    File.mkdir!(c.root <> "/releases")
+
+    assert [%{decision: :hold}] =
+             FactoryCleanup.sweep(c.root, [], {fn _ -> false end, &evidence/3})
+
+    save(c.d <> "/outcome.json", %{status: "blocked"})
+    assert sweep(c).decision == :hold
+    assert File.dir?(c.root <> "/releases")
+  end
+
+  test "claims, queue lock, controller lock and dirty tracked work", c do
+    for lock <- [
+          c.root <> "/active",
+          c.r <> "/work/.controller-lock",
+          Path.dirname(c.root) <> "/claims/" <> @id
+        ] do
+      File.mkdir_p!(lock)
+      assert sweep(c).decision == :hold
+      File.rmdir!(lock)
+    end
+
+    File.write!(c.p <> "/file", "edited")
+    assert sweep(c).decision == :hold
+  end
+
+  test "resume a verified quarantined clone", c do
+    save(c.r <> "/cleanup.pending", %{
+      inode: File.lstat!(c.p <> "/.git").inode,
+      tip: c.evidence.approved_head,
+      kind: "clone"
+    })
+
+    File.rename!(c.p, c.r <> "/cleanup.clone")
+    assert sweep(c, [sweep(c).token]).decision == :removed
+  end
+
+  @tag linked: true
+  test "recover between worktree and local ref removal", c do
+    save(c.r <> "/cleanup.pending", %{
+      inode: File.lstat!(c.s <> "/.git").inode,
+      tip: c.evidence.approved_head,
+      kind: "linked"
+    })
+
+    git(c.s, ["worktree", "remove", c.p])
+    plan = sweep(c)
+    assert plan.kind == :branch
+    assert sweep(c, [plan.token]).decision == :removed
+    assert git(c.s, ["branch", "--list", @branch]) == ""
+  end
+
+  for stale <- [true, false] do
+    @tag linked: true
+    test "linked removal stale=#{stale}", c do
+      if unquote(stale), do: File.rm_rf!(c.p)
+      plan = sweep(c)
+      assert plan.decision == :remove, plan.reason
+      assert sweep(c, [plan.token]).decision == :removed
+      refute File.exists?(c.p)
+      assert git(c.s, ["branch", "--list", @branch]) == ""
+      refute git(c.s, ["worktree", "list"]) =~ c.p
+    end
+  end
+end

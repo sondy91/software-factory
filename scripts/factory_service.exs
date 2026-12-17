@@ -307,6 +307,30 @@ defmodule FactoryService do
         end
       end,
       dispatch: fn sha ->
+        # Older rollback revisions may predate cleanup. Default to a read-only preview.
+        checkout = revision.(sha)
+
+        if File.regular?(Path.join(checkout, "scripts/factory_cleanup.exs")) do
+          apply? = read(root, "service.json")["cleanup_after_merge"] == true
+          args = if apply?, do: ["--reconcile"], else: []
+
+          preview =
+            case System.cmd("elixir", ["scripts/factory_cleanup.exs" | args],
+                   cd: checkout,
+                   env: [{"LINEAR_API_KEY", File.read!(key_file) |> String.trim()}],
+                   stderr_to_stdout: true
+                 ) do
+              {output, 0} -> String.split(output, "\n", trim: true) |> Enum.map(&JSON.decode!/1)
+              _ -> %{error: "Cleanup unavailable"}
+            end
+
+          write!(
+            root,
+            if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"),
+            preview
+          )
+        end
+
         case queue_command.(sha, ["run-once", symphony]) do
           {"No eligible unattempted issue." <> _, 0} ->
             {"idle", nil}
