@@ -1,0 +1,31 @@
+# Continue a stopped task with Ollama
+
+Run from a trusted operator checkout on the Mac. Stop hosted Codex and inspect its children, pending commands, edits and external effects. Keep the controller paused during reconciliation. Never confirm while any writer may still be alive. Interactive sessions outside the factory rely on this manual check.
+
+For interactive Codex work, run these commands in the task repository, setting `handoff` to the absolute path of the trusted script.
+
+```sh
+handoff=/path/to/software-factory/scripts/local_handoff.exs
+elixir "$handoff" save manual
+codex-local status
+elixir "$handoff" start manual --confirmed-stopped-and-reviewed
+```
+
+Enter five reviewed lines for the task, existing changes, test commands and outcomes, remaining work and next action. Keep secrets and transcripts out. Pattern checks catch only some credentials. The private `local-handoff.json` lives in the worktree's Git directory or the factory run root. It records branch, HEAD and workspace alongside the summaries. Review uncommitted files again before starting since their contents are not copied or pinned.
+
+For a factory ticket use the original absolute run directory in both commands. First verify the dispatch still belongs to this issue and no delivery has begun. Use the existing claim reconciliation procedure for stale claims. A stopped native session, matching outcome and blocked worker report are required. Review the operator record and checkpoint before authorizing launch.
+
+```sh
+elixir "$handoff" save "$RUN_ROOT"
+elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed inkling-2-mini:26b-a5b-nvfp4
+```
+
+For an existing local MTPLX server, pass `mtplx/<model-id>` in the model argument. The ID must match a model advertised by MTPLX on `http://127.0.0.1:8000/v1/models`. The operator chooses the backend explicitly. Neither server is started or stopped by this command.
+
+Omitting the tag selects `qwen3.8:27b-mlx`. The launcher resolves the installed codex-local bin symlink and uses its sibling home directory and local provider with a pinned loopback URL. This supports tags beyond the wrapper's presets. Check the trusted profile and tool integrations first. The ephemeral Codex exec session uses workspace-write, noninteractive execution, disabled shell network and a five-minute deadline. The Codex client itself needs loopback access. Use the same isolated operator environment as for hosted continuation.
+
+If preflight fails, check the server and exact installed tag with `codex-local status`, then repeat start. No model is downloaded. After intent creation, failures require process and claim reconciliation. The exclusive intent records the requested model in `local-session.json` or the shared factory `continuation.json`. Factory execution also acquires the existing issue claim and controller lock. Preserve the original dispatch and hosted report. Archive intent only after operator reconciliation, including on success. The factory delivery gate stays closed until then.
+
+For live verification record the hosted session, observed local model from Codex and the local server, resulting diff and independently rerun checks in operator evidence. An intent or zero exit alone cannot establish completion. Use normal snapshot, resolution, review and publication gates. Follow the [continuation reconciliation procedure](SCOPED-ACCESS.md) before delivery.
+
+In AS-100, hosted Codex prepared the handoff. Ollama loaded `qwen3.8:27b-mlx` and ran the 11 baseline continuation tests, then reached the deadline before editing. After process and claim reconciliation, `mtplx/mtplx-qwen4-35b-a3b-optimized-speed` added a checkpoint mismatch assertion in the same workspace and passed the 11 tests. This proves local completion with MTPLX. Ollama-only completion remains unverified.

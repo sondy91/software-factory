@@ -299,6 +299,10 @@ defmodule FactoryRun do
     WorkerAccess.start_link(root, review["access_request"])
   end
 
+  def stopped_worker!(root) do
+    WorkerContinuation.binding!(root, review!(root), state!(root))
+  end
+
   # Separate opt-in: legacy read-only sessions cannot launch a worker.
   def continuation_session!(root) do
     review = review!(root)
@@ -449,8 +453,14 @@ defmodule FactoryRun do
 
   def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
-    log = if log_path, do: File.open!(log_path, [:write, :exclusive, :binary]), else: nil
-    if log_path, do: File.chmod!(log_path, 0o600)
+    log =
+      case log_path do
+        nil -> nil
+        :stdio -> :stdio
+        path -> File.open!(path, [:write, :exclusive, :binary])
+      end
+
+    if is_binary(log_path), do: File.chmod!(log_path, 0o600)
 
     port =
       Port.open({:spawn_executable, executable}, [
@@ -470,7 +480,7 @@ defmodule FactoryRun do
     try do
       wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
     after
-      if log, do: File.close(log)
+      if is_binary(log_path), do: File.close(log)
     end
   end
 
