@@ -113,6 +113,17 @@ defmodule FactoryCleanupTest do
     %{root: root, d: d, r: r, p: p, s: s, evidence: evidence}
   end
 
+  for linked <- [false, true] do
+    @tag linked: linked
+    test "primary storage redirection holds linked=#{linked}", c do
+      plan = sweep(c)
+      repo = if unquote(linked), do: c.s, else: c.p
+      File.write!(repo <> "/.git/commondir", "/missing\n")
+      assert sweep(c, [plan.token]).reason == "redirected primary Git storage"
+      assert File.dir?(c.p)
+    end
+  end
+
   test "squash history, preview, removal and replay", c do
     plan = sweep(c)
     assert plan.decision == :remove, plan.reason

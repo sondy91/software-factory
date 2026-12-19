@@ -80,6 +80,14 @@ defmodule FactoryServiceTest do
     File.mkdir!(root <> "/cleanup-preview.json")
     assert :dispatched = dispatch.(fn [] -> [] end)
     config.(true)
+
+    for {exe, key} <- [{"/bin/sh", nil}, {root <> "/missing", "fixture"}] do
+      assert :dispatched =
+               dispatch.(fn _ -> FactoryService.cleanup_result(exe, [], root, key, 500) end)
+
+      refute File.exists?(root <> "/cleanup-running")
+    end
+
     assert :dispatched = dispatch.(fn ["--reconcile"] -> [] end)
 
     assert :dispatched =

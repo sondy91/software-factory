@@ -163,6 +163,8 @@ defmodule FactoryService do
 
   # Keep diagnostics on stderr and never block queue admission on cleanup.
   def cleanup_result(executable, args, checkout, key, timeout) do
+    if !is_binary(key) or String.trim(key) == "", do: raise("Missing cleanup credential")
+
     port =
       Port.open({:spawn_executable, executable}, [
         :exit_status,
@@ -172,7 +174,18 @@ defmodule FactoryService do
         env: [{~c"LINEAR_API_KEY", String.to_charlist(key)}]
       ])
 
-    {:os_pid, pid} = Port.info(port, :os_pid)
+    collect_started(port, timeout)
+  rescue
+    _ -> %{error: "Cleanup did not start", not_started: true}
+  end
+
+  defp collect_started(port, timeout) do
+    # A fast child may have exited already. Drain its queued output and status.
+    pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        nil -> nil
+      end
 
     try do
       collect_cleanup(port, pid, System.monotonic_time(:millisecond) + timeout, "")
@@ -187,7 +200,7 @@ defmodule FactoryService do
     left = deadline - System.monotonic_time(:millisecond)
 
     if left <= 0 or byte_size(output) > 1_048_576 do
-      if Port.info(port, :os_pid) == {:os_pid, pid} do
+      if is_integer(pid) and Port.info(port, :os_pid) == {:os_pid, pid} do
         # Stop the owned tree before killing the root. Git and BEAM ports can start new process groups.
         :ok = stop_tree(pid)
 
@@ -230,7 +243,11 @@ defmodule FactoryService do
         if apply?, do: File.mkdir!(fence)
         rows = cleanup.(if(apply?, do: ["--reconcile"], else: []))
         write!(root, if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"), rows)
-        if apply? and (is_list(rows) or match?(%{cancelled: true}, rows)), do: File.rmdir!(fence)
+
+        if apply? and
+             (is_list(rows) or match?(%{cancelled: true}, rows) or
+                match?(%{not_started: true}, rows)),
+           do: File.rmdir!(fence)
       rescue
         _ -> IO.puts(:stderr, "Cleanup result unavailable. Inspect service storage.")
       end
@@ -445,7 +462,10 @@ defmodule FactoryService do
               System.find_executable("elixir"),
               ["scripts/factory_cleanup.exs" | args],
               checkout,
-              File.read!(key_file) |> String.trim(),
+              case File.read(key_file) do
+                {:ok, key} -> String.trim(key)
+                _ -> nil
+              end,
               45_000
             )
           end,

@@ -269,6 +269,7 @@ defmodule FactoryCleanup do
 
     repo = if kind == :clone, do: path, else: dir(scratch)
     meta = dir(Path.join(repo, ".git"))
+    check(absent(Path.join(meta, "commondir")), "redirected primary Git storage")
     config = Path.join(meta, "config")
 
     check(
