@@ -75,14 +75,25 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     "Missing snapshot or criteria",
   );
   const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
-  const count = section?.match(/^ *(?:[-*]|\d+\.) +\S/gm)?.length;
+  const items = Array.from(section?.matchAll(/^ *(?:[-*]|\d+\.) +(.+)$/gm) ?? [], (m) =>
+    m[1].trim(),
+  );
+  const count = items.length;
   requireThat(
     count && Array.isArray(evidence) && evidence.length === count,
     "Provide one result per acceptance criterion",
   );
-  for (const entry of evidence) {
-    text(entry.check);
-    text(entry.result);
+  const observed = new Set();
+  for (const [i, entry] of evidence.entries()) {
+    requireThat(
+      entry.criterion === items[i] &&
+        /\S+ +\S+/.test(text(entry.check)) &&
+        text(entry.result).length >= 12 &&
+        !/^(?:all )?(?:tests? )?(?:passed|ok|success)[.!]?$/i.test(entry.result) &&
+        !observed.has(entry.result),
+      "Provide distinct observed results for each criterion",
+    );
+    observed.add(entry.result);
   }
   text(builder);
   text(model);
@@ -265,22 +276,40 @@ export function requirePass(root, id, issue, base, head) {
   return input.criteria;
 }
 
+function openIds(last) {
+  return last?.report?.findings.map((f) => f.id).join(", ") || "none";
+}
 export async function main([mode, root, approval], post = reviewComment, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
   const file = join(root, "independent-review.json");
   const lock = file + ".lock";
-  const git = (...args) =>
-    execFileSync("git", ["-c", "core.fsmonitor=false", "-C", meta.workspace, ...args], {
-      encoding: "utf8",
-      env: {
-        PATH: process.env.PATH,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_ALLOW_PROTOCOL: "",
-        GIT_NO_REPLACE_OBJECTS: "1",
-      },
-    }).trim();
+  const raw = (...args) =>
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-C",
+          meta.workspace,
+          ...args,
+        ],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            PATH: process.env.PATH,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_OPTIONAL_LOCKS: "0",
+            GIT_ALLOW_PROTOCOL: "",
+            GIT_NO_REPLACE_OBJECTS: "1",
+          },
+        },
+      ),
+    );
+  const git = (...args) => raw(...args).trim();
   requireThat(
     meta.repo === "sondy91/software-factory" &&
       meta.base === "main" &&
@@ -313,7 +342,24 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
     const last = state.rounds.at(-1);
     const approvalFor = (r) =>
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
-    if (mode === "run") {
+    if (mode === "interrupt") {
+      requireThat(
+        state.attempt && approval === state.attempt.id && !state.pending,
+        "Confirm the interrupted attempt ID after process reconciliation",
+      );
+      state.stopped = true;
+      state.rounds.push({
+        ...state.attempt,
+        number: state.rounds.length + 1,
+        decision: "hold",
+        comments: [],
+        intervention:
+          "Reviewer interrupted. Reconcile the recorded session before starting a new run. Open findings — " +
+          openIds(last),
+      });
+      delete state.attempt;
+      save();
+    } else if (mode === "run") {
       requireThat(
         !state.stopped &&
           !state.pending &&
@@ -326,11 +372,21 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
       let round;
       let reason = "Refresh the clean workspace and exact base and head.";
       try {
+        const keys = git("config", "--local", "--no-includes", "--name-only", "--list").split("\n");
+        requireThat(
+          keys.every((k) =>
+            /^(?:core\.(?:repositoryformatversion|bare|filemode|logallrefupdates|ignorecase|precomposeunicode)|branch\..+|remote\..+|user\.(?:name|email)|factory\..+)$/i.test(
+              k,
+            ),
+          ),
+          "Unsafe Git configuration",
+        );
         requireThat(
           sha.test(base) && git("status", "--porcelain", "--ignore-submodules=none") === "",
           "Dirty workspace",
         );
         git("merge-base", "--is-ancestor", base, head);
+        reason = "Provide review-input.json with current base and candidate head.";
         const input = read(join(root, "review-input.json"));
         requireThat(input.head === head && input.base === base, "Stale evidence");
         reason = "Inspect omitted, binary or submodule changes and the dedicated reviewer home.";
@@ -345,7 +401,7 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
           head,
           "--",
         );
-        const diff = git(
+        const diff = raw(
           "diff",
           "--no-color",
           "--no-ext-diff",
@@ -353,6 +409,8 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
           "--no-renames",
           "--ignore-submodules=none",
           "--full-index",
+          "--src-prefix=a/",
+          "--dst-prefix=b/",
           base,
           head,
           "--",
@@ -362,6 +420,15 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
             inventory &&
             !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
             !/^Binary files .* differ$/m.test(diff) &&
+            inventory.split("\n").every((line, i) => {
+              const name = line.split("\t")[1];
+              return (
+                name &&
+                /^[a-zA-Z0-9_.\/ -]+$/.test(name) &&
+                Array.from(diff.matchAll(/^diff --git (.*)$/gm))[i]?.[1] ===
+                  "a/" + name + " b/" + name
+              );
+            }) &&
             inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
           "Unsupported snapshot",
         );
@@ -373,13 +440,22 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
         round.inputHash = digest(input);
       } catch (error) {
         state.stopped = true;
-        if (error.message === "Repeated disagreement. Operator decision required")
+        if (
+          [
+            "Repeated disagreement. Operator decision required",
+            "Provide distinct observed results for each criterion",
+            "Provide one result per acceptance criterion",
+            "Unsafe Git configuration",
+            "Review paused. Inspect budget or prior failure.",
+            "Review failed or timed out. Reconcile before retry.",
+          ].includes(error.message)
+        )
           reason = error.message;
         round = {
           head,
           base,
           decision: "hold",
-          intervention: reason,
+          intervention: reason + " Open findings — " + openIds(last),
           number: state.rounds.length + 1,
         };
         state.rounds.push(round);

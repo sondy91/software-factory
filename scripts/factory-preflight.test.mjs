@@ -264,3 +264,73 @@ test("a changed Linear description invalidates independent review", async () => 
     /Linear criteria changed/,
   );
 });
+
+import { confirmPR } from "./factory-preflight.mjs";
+
+test("review mutation rechecks live GitHub evidence after Linear refresh", async () => {
+  const selected = transitionIssue({ state: { name: "In Progress" } });
+  const base = "a".repeat(40),
+    head = "b".repeat(40);
+  const pr = {
+    isDraft: false,
+    isCrossRepository: false,
+    headRefName: "factory-eval/" + issueId,
+    headRefOid: head,
+    baseRefName: "main",
+    baseRefOid: base,
+    body:
+      "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `" +
+      head +
+      "`",
+    statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
+  };
+  for (const patch of [
+    { isDraft: true },
+    { headRefOid: base },
+    { baseRefOid: head },
+    { body: "" },
+    { statusCheckRollup: [] },
+    { isCrossRepository: true },
+    { statusCheckRollup: [...pr.statusCheckRollup, { state: "PENDING" }] },
+    {},
+  ]) {
+    const events = [];
+    const request = async (_, options) => {
+      if (JSON.parse(options.body).query.includes("mutation")) {
+        events.push("write");
+        return Response.json({
+          data: {
+            issueUpdate: {
+              success: true,
+              issue: { ...selected, state: { name: "In Review", id: reviewId } },
+            },
+          },
+        });
+      }
+      events.push("read");
+      return reply([selected])();
+    };
+    const verify = () =>
+      confirmPR(issueId, "AS-999", base, head, () => {
+        events.push("github");
+        return JSON.stringify([{ ...pr, ...patch }]);
+      });
+    const result = transition(
+      issueId,
+      "AS-999",
+      "review",
+      token,
+      "writer",
+      request,
+      selected.description,
+      verify,
+    );
+    if (Object.keys(patch).length) {
+      await assert.rejects(result, /matching ready PR/);
+      assert.deepEqual(events, ["read", "github"]);
+    } else {
+      assert.equal(await result, "In Review");
+      assert.deepEqual(events, ["read", "github", "write"]);
+    }
+  }
+});

@@ -19,7 +19,13 @@ const input = {
   builder: "builder",
   model: "builderModel",
   diff: "patch",
-  evidence: [{ check: "node --test", result: "all tests passed" }],
+  evidence: [
+    {
+      criterion: "Test behavior",
+      check: "node --test",
+      result: "Three behavior fixtures completed without errors",
+    },
+  ],
 };
 const finding = (severity, id = "F1") => ({
   severity,
@@ -176,14 +182,23 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
   turn(s, feedback);
   const answers = { F1: "Dispute — see fixture", F2: "Optional follow-up" };
   assert.throws(() => turn(s, feedback, { answers }), /new evidence/);
-  turn(s, feedback, { answers, evidence: [{ check: "fixture", result: "reproduced" }] });
+  turn(s, feedback, {
+    answers,
+    evidence: [
+      {
+        criterion: "Test behavior",
+        check: "repeat fixture",
+        result: "Three retries returned the expected state",
+      },
+    ],
+  });
   assert.throws(() => turn(s, feedback, { answers }), /Repeated disagreement/);
   assert.throws(() => turn(state(), report(), { evidence: "tests pass" }));
 });
 
 import { main, requirePass } from "./review-loop.mjs";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -246,6 +261,18 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
 `,
     { mode: 0o700 },
   );
+  const clean = join(root, "clean");
+  mkdirSync(clean);
+  const first = commit(9);
+  write("clean/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("clean/review-input.json", { ...input, base, head: first });
+  write("response", report());
+  const cleanPreview = JSON.parse(
+    execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", clean], { encoding: "utf8" }),
+  );
+  assert.equal(cleanPreview.decision, "pass");
+  await main(["post", clean, cleanPreview.approval], async (_, item) => item.id);
+  assert.equal(requirePass(clean, id, issue, base, first), input.criteria);
   const receipts = new Set();
   const post = async (_, item, retry) => {
     if (!retry) {
@@ -268,7 +295,11 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
       answers: i ? { ["F" + i]: "Fixed with test" } : {},
     });
     write("response", review);
-    const preview = await main(["run", root]);
+    const preview = JSON.parse(
+      execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", root], {
+        encoding: "utf8",
+      }),
+    );
     assert.equal(preview.decision, i === 2 ? "pass" : "repair");
     const send = () => main(["post", root, preview.approval], post);
     if (!i) await assert.rejects(send, /interrupted/);
@@ -282,9 +313,18 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
   assert.equal(receipts.size, 5);
   const head = commit(4);
   write("review-input.json", { ...input, head, base });
-  const hold = await main(["run", root], post, () => {
-    throw Error("timeout");
-  });
+  const ledger = join(root, "independent-review.json");
+  const prior = JSON.parse(readFileSync(ledger));
+  prior.deadline = Date.now() + 1500;
+  write("independent-review.json", prior);
+  writeFileSync(join(root, "codex"), "#!/bin/sh\nexec sleep 10\n");
+  const hold = JSON.parse(
+    execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", root], {
+      encoding: "utf8",
+      timeout: 5000,
+    }),
+  );
+  assert.match(hold.comments[0], /timed out/);
   assert.equal(hold.decision, "hold");
   await main(["post", root, hold.approval], post);
   assert.ok(JSON.parse(readFileSync(join(root, "independent-review.json"))).stopped);

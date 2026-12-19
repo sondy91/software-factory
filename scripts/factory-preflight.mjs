@@ -132,6 +132,67 @@ export function matchesRun(issue, issueId, identifier) {
   );
 }
 
+export function confirmPR(id, identifier, base, head, run = execFileSync) {
+  const repo = "sondy91/software-factory",
+    branch = "factory-eval/" + id;
+  const rows = JSON.parse(
+    run(
+      "gh",
+      [
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--head",
+        branch,
+        "--json",
+        "headRefName,baseRefName,baseRefOid,headRefOid,isDraft,isCrossRepository,body,statusCheckRollup",
+      ],
+      {
+        encoding: "utf8",
+        timeout: 15000,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          GH_TOKEN: process.env.GH_TOKEN,
+          GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+        },
+      },
+    ),
+  );
+  const [pr] = rows;
+  const checks = pr?.statusCheckRollup;
+  if (
+    rows.length !== 1 ||
+    pr.isDraft !== false ||
+    pr.isCrossRepository !== false ||
+    pr.headRefName !== branch ||
+    pr.baseRefName !== "main" ||
+    pr.headRefOid !== head ||
+    pr.baseRefOid !== base ||
+    !new RegExp(
+      "^Linear issue: https://linear[.]app/austins-personal-workspace/issue/" +
+        identifier +
+        "(?:-[a-z0-9-]+)?\\n",
+    ).test(pr.body) ||
+    !pr.body.includes("Operator-created commit: `" + head + "`") ||
+    !Array.isArray(checks) ||
+    !checks.some(
+      (c) =>
+        c.name === "Repository quality" && c.status === "COMPLETED" && c.conclusion === "SUCCESS",
+    ) ||
+    !checks.every((c) =>
+      c.status === "COMPLETED"
+        ? ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)
+        : c.state === "SUCCESS",
+    )
+  )
+    throw Error("A matching ready PR and passing CI are required");
+}
+
 export async function transition(
   issueId,
   identifier,
@@ -140,6 +201,7 @@ export async function transition(
   writeToken,
   request = fetch,
   reviewedCriteria,
+  verifyPR,
 ) {
   if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
     throw new Error("Invalid transition issue identity.");
@@ -174,6 +236,7 @@ export async function transition(
     throw new Error("Could not verify the target Linear workflow state.");
   }
   const stateId = targets[0].id;
+  if (!claim) verifyPR?.();
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;
   if (
@@ -353,6 +416,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           writeKey,
           fetch,
           reviewedCriteria,
+          () => confirmPR(mode, extra[0], extra[2], extra[3]),
         ),
       );
     } else if (value === "--queue" && !mode) {
