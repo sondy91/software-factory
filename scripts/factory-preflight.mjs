@@ -200,8 +200,7 @@ export async function transition(
   readToken,
   writeToken,
   request = fetch,
-  reviewedCriteria,
-  verifyPR,
+  review,
 ) {
   if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
     throw new Error("Invalid transition issue identity.");
@@ -221,8 +220,7 @@ export async function transition(
   if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier)) {
     throw new Error("Linear issue identity, project or owner does not match the run.");
   }
-  if (!claim && reviewedCriteria !== undefined && reviewedCriteria !== issue.description)
-    throw Error("Linear criteria changed");
+
   if (!claim && issue.state?.name === to) return to;
   if (
     issue.state?.name !== from ||
@@ -237,9 +235,12 @@ export async function transition(
   }
   const stateId = targets[0].id;
   if (!claim) {
-    if (!reviewedCriteria || typeof verifyPR !== "function")
-      throw Error("Independent review and current GitHub verification required");
-    verifyPR();
+    if (!review?.root) throw Error("Independent review required");
+    const { requirePass } = await import("./review-loop.mjs");
+    const { root, base, head } = review;
+    if (requirePass(root, issueId, identifier, base, head) !== issue.description)
+      throw Error("Linear criteria changed");
+    confirmPR(issueId, identifier, base, head);
   }
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;
@@ -405,11 +406,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         (value === "--review" && extra.length === 4)) &&
       mode
     ) {
-      let reviewedCriteria;
-      if (value === "--review") {
-        const { requirePass } = await import("./review-loop.mjs");
-        reviewedCriteria = requirePass(extra[1], mode, extra[0], extra[2], extra[3]);
-      }
       const writeKey = controllerWriteKey(process.env.LINEAR_API_KEY);
       console.log(
         await transition(
@@ -419,8 +415,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           process.env.LINEAR_API_KEY || writeKey,
           writeKey,
           fetch,
-          reviewedCriteria,
-          () => confirmPR(mode, extra[0], extra[2], extra[3]),
+          { root: extra[1], base: extra[2], head: extra[3] },
         ),
       );
     } else if (value === "--queue" && !mode) {

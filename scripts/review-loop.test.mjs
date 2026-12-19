@@ -23,10 +23,17 @@ const input = {
     {
       criterion: "Test behavior",
       check: "node --test",
+      workflow: "Run the behavior fixture and observe its exit",
       result: "Three behavior fixtures completed without errors",
     },
   ],
 };
+const answer = (response, dispute = false) => ({
+  response,
+  dispute,
+  check: "node --test",
+  result: "Retry fixture returned the expected state",
+});
 const finding = (severity, id = "F1") => ({
   severity,
   id,
@@ -88,7 +95,7 @@ test("new findings in round two require another fix and an independent third rev
   assert.equal(
     turn(s, report([finding("moderate", "F2")], ["F1"]), {
       head: "c".repeat(40),
-      answers: { F1: "Fixed regression — unit case passed" },
+      answers: { F1: answer("Fixed regression — unit case passed") },
     }).decision,
     "repair",
   );
@@ -96,7 +103,7 @@ test("new findings in round two require another fix and an independent third rev
   const last = {
     ...input,
     head: "d".repeat(40),
-    answers: { F2: "Adjusted check — fixture now passes" },
+    answers: { F2: answer("Adjusted check — fixture now passes") },
   };
   assert.equal(turn(s, report([], ["F2"]), last).decision, "pass");
   assert.ok(!ready(s, last));
@@ -188,8 +195,8 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
   const feedback = report([finding("moderate"), finding("low", "F2")]);
   turn(s, feedback);
   const answers = {
-    F1: "Dispute — see fixture — behavior reproduced",
-    F2: "Optional follow-up — no impact on check",
+    F1: answer("Reproduced behavior in fixture", true),
+    F2: answer("Optional follow-up — no impact on check"),
   };
   assert.throws(() => turn(s, feedback, { answers }), /new evidence/);
   turn(s, feedback, {
@@ -197,7 +204,8 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
     evidence: [
       {
         criterion: "Test behavior",
-        check: "repeat fixture",
+        check: "fixture repeat behavior",
+        workflow: "Repeat fixture with recorded inputs",
         result: "Three retries returned the expected state",
       },
     ],
@@ -334,8 +342,54 @@ globalThis.fetch=async(_,opts)=>{
   write("prs", [{ ...pr, isDraft: true }]);
   assert.throws(sync, /matching ready PR/);
   write("prs", [{ ...pr, isDraft: false }]);
-  assert.equal(sync().trim(), "In Review");
-  assert.equal(sync().trim(), "In Review");
+  // Exercise the coordinator with the same persisted pass and controlled transports.
+  const coordinator = join(root, "coordinator");
+  mkdirSync(coordinator);
+  for (const name of ["review-input.json", "independent-review.json"])
+    write("coordinator/" + name, JSON.parse(readFileSync(join(clean, name))));
+  write("coordinator/run.json", {
+    ...JSON.parse(readFileSync(join(clean, "run.json"))),
+    issue_url: "fixture",
+    scratch: join(coordinator, "scratch"),
+    work: join(coordinator, "work"),
+    workspace: join(coordinator, "work", issue),
+  });
+  const ghScript = readFileSync(join(root, "gh"), "utf8");
+  const url = "https://github.com/sondy91/software-factory/pull/1";
+  writeFileSync(
+    join(root, "gh"),
+    `#!/bin/sh
+case "$*" in
+  *"--jq .body"*) echo fixture;;
+  *"--jq"*) printf '%s\\tfalse\\tmain\\t%s\\tsondy91\\tsoftware-factory\\tfixture\\n' '${url}' '${first}';;
+  *"pr view"*) printf "%s" '${JSON.stringify({ ...pr, isDraft: false })}';;
+  *) cat "$(dirname "$0")/prs";;
+esac
+`,
+  );
+  const invoke = () =>
+    execFileSync(
+      "elixir",
+      [
+        "-r",
+        "scripts/factory_run.exs",
+        "-e",
+        `
+  FactoryRun.sync_review!(hd(System.argv()),%{repo: "sondy91/software-factory",base: "main",branch: "factory-eval/${id}",commit: "${first}",base_sha: "${base}",body: "fixture",title: "fixture"})
+  `,
+        "--",
+        coordinator,
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, FACTORY_RUN_TEST: "1", NODE_OPTIONS: "--import=" + fixture },
+        stdio: "pipe",
+      },
+    );
+  assert.match(invoke(), /Linear In Review/);
+  assert.match(invoke(), /Linear In Review/);
+  writeFileSync(join(root, "gh"), ghScript);
+
   assert.equal(readFileSync(join(root, "writes"), "utf8"), "x");
   write("prs", []);
   const receipts = new Set();
@@ -357,7 +411,7 @@ globalThis.fetch=async(_,opts)=>{
       ...input,
       head,
       base,
-      answers: i ? { ["F" + i]: "Guarded update — regression case passed" } : {},
+      answers: i ? { ["F" + i]: answer("Guarded update — regression case passed") } : {},
     });
     write("response", review);
     const preview = JSON.parse(
@@ -414,7 +468,21 @@ globalThis.fetch=async(_,opts)=>{
   git("-C", workspace, "rm", "-q", "bad");
   git("-C", workspace, "update-index", "--add", "--cacheinfo", "160000," + base + ",module");
   git("-C", workspace, "commit", "-qm", "gitlink");
+  const sub = join(workspace, "module");
+  git("init", "-q", sub);
+  writeFileSync(join(sub, ".gitattributes"), "file filter=sentinel\n");
+  writeFileSync(join(sub, "file"), "checked");
+  git("-C", sub, "add", ".");
+  git("-C", sub, "commit", "-qm", "fixture");
+  const filter = "touch " + join(root, "filter-ran") + "; cat";
+  git("-C", sub, "config", "filter.sentinel.clean", filter);
+  writeFileSync(join(sub, "file"), "modified");
   await unsupported("gitlink");
   git("-C", workspace, "config", "diff.ignoreSubmodules", "all");
   await unsupported("suppressed");
+  git("-C", workspace, "config", "filter.sentinel.clean", filter);
+  writeFileSync(join(workspace, ".gitattributes"), "file filter=sentinel\n");
+  writeFileSync(join(workspace, "file"), "modified");
+  await unsupported("filter");
+  assert.throws(() => readFileSync(join(root, "filter-ran")), /ENOENT/);
 });

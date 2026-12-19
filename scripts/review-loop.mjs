@@ -61,14 +61,27 @@ export function decide(report, previous = []) {
   return report.verdict === "pass" ? "pass" : "hold";
 }
 
+function observedResult(value) {
+  return (
+    text(value).length >= 12 &&
+    !/^(?:all )?(?:(?:tests?|checks?|workflow|criterion)\s*\d*\s*)?(?:passed|ok|success|verified|complete)(?:\s*\d+)?[.!]?$/i.test(
+      value.trim(),
+    )
+  );
+}
+function validCheck(value) {
+  return /^(?:[a-z0-9_-]+ +(?:--?\w|[a-z0-9_.-]+[/:.])|(?:workflow|fixture|test) +.{8})/i.test(
+    text(value),
+  );
+}
 export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
   const { rounds, deadline, limit, budget } = state;
   const prev = rounds.at(-1);
-  requireThat(
-    !state.stopped && rounds.length < limit && now() < deadline && state.spent < budget,
-    "Review paused. Inspect budget or prior failure.",
-  );
+  requireThat(!state.stopped, "Review paused");
+  requireThat(rounds.length < limit, "Review paused. Round limit reached");
+  requireThat(now() < deadline, "Review paused. Deadline reached");
+  requireThat(state.spent < budget, "Review paused. Token budget exhausted");
   requireThat(
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
@@ -86,9 +99,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   for (const [i, entry] of evidence.entries()) {
     requireThat(
       entry.criterion === items[i] &&
-        /\S+ +\S+/.test(text(entry.check)) &&
-        text(entry.result).length >= 12 &&
-        !/^(?:all )?(?:tests? )?(?:passed|ok|success)[.!]?$/i.test(entry.result) &&
+        validCheck(entry.check) &&
+        observedResult(entry.result) &&
+        text(entry.workflow).length >= 12 &&
         !observed.has(entry.result),
       "Provide distinct observed results for each criterion",
     );
@@ -103,11 +116,18 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       findings.some((f) => f.id === id),
       "Unknown reply",
     );
-    requireThat(/^.{8,} — .{8,}$/.test(text(reply)), "Explain each finding and its verification");
-    if (text(reply).startsWith("Dispute — ")) disputes.push(id);
+    const { response, check, result, dispute } = reply;
+    requireThat(
+      text(response).length >= 12 &&
+        validCheck(check) &&
+        observedResult(result) &&
+        typeof dispute === "boolean",
+      "Provide a finding response, check and observed result",
+    );
+    if (dispute) disputes.push(id);
   }
   const blocking = findings.filter((f) => f.severity !== "low");
-  for (const f of blocking) text(answers[f.id]);
+  for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
   if (rounds.some((r) => r.head === head && r.base === base)) {
     requireThat(
       prev.head === head &&
@@ -118,7 +138,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
   }
   requireThat(
-    !disputes.some((id) => prev.answers[id]?.startsWith("Dispute — ")),
+    !disputes.some((id) => prev.answers[id]?.dispute),
     "Repeated disagreement. Operator decision required",
   );
   const packet = {
@@ -152,7 +172,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     assessments?.length === count &&
       assessments.every(
         (a, i) =>
-          a.number === i + 1 && text(a.basis).length >= 12 && typeof a.verified === "boolean",
+          a.number === i + 1 &&
+          observedResult(a.basis) &&
+          assessments.findIndex((other) => other.basis === a.basis) === i &&
+          typeof a.verified === "boolean",
       ),
     "Missing criterion assessment",
   );
@@ -200,7 +223,16 @@ export function messages(r) {
         prefix +
         "**\n\n" +
         Object.entries(r.answers)
-          .map(([id, body]) => id + " — " + body)
+          .map(
+            ([id, body]) =>
+              id +
+              (body.dispute ? " disputed — " : " fixed — ") +
+              body.response +
+              " Check — " +
+              body.check +
+              " — " +
+              body.result,
+          )
           .join("\n\n") +
         "\n\nChecks — " +
         r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
@@ -209,6 +241,7 @@ export function messages(r) {
   const details = r.report.findings.map(
     (f) =>
       "**" +
+      (f.severity === "low" ? "Suggestion · " : "Blocking · ") +
       f.severity.toUpperCase() +
       " " +
       f.id +
@@ -295,6 +328,49 @@ export function requirePass(root, id, issue, base, head) {
 function openIds(last) {
   return last?.report?.findings.map((f) => f.id).join(", ") || "none";
 }
+function checkDraft(meta, base) {
+  const rows = JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "pr",
+        "list",
+        "--repo",
+        meta.repo,
+        "--state",
+        "open",
+        "--head",
+        "factory-eval/" + meta.issue_id,
+        "--json",
+        "isDraft,isCrossRepository,baseRefName,baseRefOid",
+      ],
+      {
+        encoding: "utf8",
+        timeout: 15000,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          GH_TOKEN: process.env.GH_TOKEN,
+          GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+        },
+      },
+    ),
+  );
+  requireThat(
+    Array.isArray(rows) &&
+      rows.length <= 1 &&
+      rows.every(
+        (p) =>
+          p.isDraft === true &&
+          p.isCrossRepository === false &&
+          p.baseRefName === "main" &&
+          p.baseRefOid === base,
+      ),
+    "Reconcile PR",
+  );
+}
+
 export async function main([mode, root, approval], post, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
   const file = join(root, "independent-review.json");
@@ -453,48 +529,11 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           "Unsupported snapshot",
         );
         reason = "Restore draft status or reconcile the GitHub branch before review.";
-        const rows = JSON.parse(
-          execFileSync(
-            "gh",
-            [
-              "pr",
-              "list",
-              "--repo",
-              meta.repo,
-              "--state",
-              "open",
-              "--head",
-              "factory-eval/" + meta.issue_id,
-              "--json",
-              "isDraft,isCrossRepository,baseRefName,baseRefOid",
-            ],
-            {
-              encoding: "utf8",
-              timeout: 15000,
-              stdio: ["ignore", "pipe", "pipe"],
-              env: {
-                PATH: process.env.PATH,
-                HOME: process.env.HOME,
-                GH_TOKEN: process.env.GH_TOKEN,
-                GITHUB_TOKEN: process.env.GITHUB_TOKEN,
-              },
-            },
-          ),
-        );
-        requireThat(
-          Array.isArray(rows) &&
-            rows.length <= 1 &&
-            rows.every(
-              (p) =>
-                p.isDraft === true &&
-                p.isCrossRepository === false &&
-                p.baseRefName === "main" &&
-                p.baseRefOid === base,
-            ),
-          "Reconcile PR",
-        );
+        checkDraft(meta, base);
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
         round = reviewRound(state, { ...input, diff }, (options) => {
+          state.attempt.builder = input.builder;
+          state.attempt.builderModel = input.model;
           state.attempt.answers = input.answers;
           state.attempt.evidence = input.evidence;
           save();
@@ -510,7 +549,16 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Provide distinct observed results for each criterion",
             "Provide one result per acceptance criterion",
             "Unsafe Git configuration",
-            "Review paused. Inspect budget or prior failure.",
+            "Review paused. Round limit reached",
+            "Review paused. Deadline reached",
+            "Review paused. Token budget exhausted",
+            "Missing criterion assessment",
+            "Provide a finding response, check and observed result",
+            "Reply to each blocking finding",
+            "Unknown reply",
+            "Unsafe or missing review text",
+            "Invalid reviewer identity or usage",
+            "Already reviewed. Supply new evidence for disputes",
             "Review failed or timed out. Reconcile before retry.",
           ].includes(error.message)
         )
@@ -519,6 +567,8 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           head,
           base,
           decision: "hold",
+          builder: state.attempt.builder,
+          builderModel: state.attempt.builderModel,
           answers: state.attempt.answers,
           evidence: state.attempt.evidence,
           intervention: reason + " Open findings — " + openIds(last),
@@ -538,6 +588,22 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           approval === approvalFor(last),
         "Review exact comment text first",
       );
+      if (
+        !last.intervention &&
+        !state.pending &&
+        !state.stopped &&
+        last.comments.length < messages(last).length
+      ) {
+        try {
+          checkDraft(meta, base);
+        } catch {
+          last.decision = "hold";
+          last.reason = "Restore draft status and reconcile the current GitHub branch";
+          state.stopped = true;
+          save();
+          throw Error("Draft changed. Preview the hold before posting");
+        }
+      }
       post ??= (await import("./review-comments.mjs")).reviewComment;
       await deliver(state, (comment, retry) => post(state, comment, retry), save);
     } else requireThat(mode === "show", "Use run, show or post");

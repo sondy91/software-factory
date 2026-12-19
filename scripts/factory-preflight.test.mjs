@@ -63,10 +63,7 @@ test("the configured key can write and an optional Keychain item overrides it", 
 });
 
 test("transition verifies project UUID and permits the same key for reads and writes", async () => {
-  for (const [action, from, to, stateId] of [
-    ["claim", "Todo", "In Progress", progressId],
-    ["review", "In Progress", "In Review", reviewId],
-  ]) {
+  for (const [action, from, to, stateId] of [["claim", "Todo", "In Progress", progressId]]) {
     const selected = transitionIssue({ state: { name: from } });
     const calls = [];
     const acknowledge = (project) => async (_url, options) => {
@@ -92,16 +89,7 @@ test("transition verifies project UUID and permits the same key for reads and wr
       };
     };
     assert.equal(
-      await transition(
-        issueId,
-        "AS-999",
-        action,
-        token,
-        token,
-        acknowledge(selected.project),
-        selected.description,
-        () => {},
-      ),
+      await transition(issueId, "AS-999", action, token, token, acknowledge(selected.project)),
       to,
     );
     assert.deepEqual(calls, [token, token]);
@@ -113,8 +101,6 @@ test("transition verifies project UUID and permits the same key for reads and wr
         token,
         token,
         acknowledge({ ...selected.project, id: issueId }),
-        selected.description,
-        () => {},
       ),
       /did not acknowledge/,
     );
@@ -268,17 +254,26 @@ test("selected queue preflight rejects a label removal, status change and unreso
   }
 });
 
-test("a changed Linear description invalidates independent review", async () => {
+test("a callback cannot substitute for independent review", async () => {
   const selected = transitionIssue({ state: { name: "In Progress" } });
   await assert.rejects(
-    transition(issueId, "AS-999", "review", token, "writer", reply([selected]), "prior criteria"),
-    /Linear criteria changed/,
+    transition(
+      issueId,
+      "AS-999",
+      "review",
+      token,
+      "writer",
+      reply([selected]),
+      selected.description,
+      () => true,
+    ),
+    /Independent review required/,
   );
 });
 
 import { confirmPR } from "./factory-preflight.mjs";
 
-test("review mutation rechecks live GitHub evidence after Linear refresh", async () => {
+test("live GitHub verification rejects stale or incomplete review evidence", async () => {
   const selected = transitionIssue({ state: { name: "In Progress" } });
   const base = "a".repeat(40),
     head = "b".repeat(40);
@@ -305,43 +300,9 @@ test("review mutation rechecks live GitHub evidence after Linear refresh", async
     { statusCheckRollup: [...pr.statusCheckRollup, { state: "PENDING" }] },
     {},
   ]) {
-    const events = [];
-    const request = async (_, options) => {
-      if (JSON.parse(options.body).query.includes("mutation")) {
-        events.push("write");
-        return Response.json({
-          data: {
-            issueUpdate: {
-              success: true,
-              issue: { ...selected, state: { name: "In Review", id: reviewId } },
-            },
-          },
-        });
-      }
-      events.push("read");
-      return reply([selected])();
-    };
     const verify = () =>
-      confirmPR(issueId, "AS-999", base, head, () => {
-        events.push("github");
-        return JSON.stringify([{ ...pr, ...patch }]);
-      });
-    const result = transition(
-      issueId,
-      "AS-999",
-      "review",
-      token,
-      "writer",
-      request,
-      selected.description,
-      verify,
-    );
-    if (Object.keys(patch).length) {
-      await assert.rejects(result, /matching ready PR/);
-      assert.deepEqual(events, ["read", "github"]);
-    } else {
-      assert.equal(await result, "In Review");
-      assert.deepEqual(events, ["read", "github", "write"]);
-    }
+      confirmPR(issueId, "AS-999", base, head, () => JSON.stringify([{ ...pr, ...patch }]));
+    if (Object.keys(patch).length) assert.throws(verify, /matching ready PR/);
+    else assert.doesNotThrow(verify);
   }
 });
