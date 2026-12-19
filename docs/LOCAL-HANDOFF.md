@@ -13,7 +13,9 @@ elixir "$handoff" start manual --confirmed-stopped-and-reviewed
 
 Enter five reviewed lines for the task, existing changes, test commands and outcomes, remaining work and next action. Keep secrets and transcripts out. Pattern checks catch only some credentials. The private `local-handoff.json` lives in the worktree's Git directory or the factory run root. It records branch, HEAD and workspace alongside the summaries. Review uncommitted files again before starting since their contents are not copied or pinned.
 
-For a factory ticket use the original absolute run directory in both commands. First verify the dispatch still belongs to this issue and no delivery has begun. Use the existing claim reconciliation procedure for stale claims. A stopped native session, matching outcome and blocked worker report are required. Review the operator record and checkpoint before authorizing launch.
+After a manual session, verify the process and all descendants have stopped. Archive both `local-handoff.json` and `local-session.json` from `git rev-parse --absolute-git-dir` into a fresh private directory before saving another checkpoint. Inspect a retained `local-writer.lock` before clearing it. Never reuse an intent after an uncertain exit.
+
+For a blocked queue ticket use the original absolute run directory in both commands. First verify the dispatch still belongs to this issue and no delivery has begun. Use the existing claim reconciliation procedure for stale claims. Only original queue dispatches without a scoped access request are eligible. Scoped work must follow the existing access-decision procedure. Explicit operator confirmation is required for each start. A stopped native session, matching outcome and blocked worker report are required. Review the operator record and checkpoint before authorizing launch.
 
 ```sh
 elixir "$handoff" save "$RUN_ROOT"

@@ -90,76 +90,143 @@ defmodule WorkerContinuationTest do
     %{root: root, workspace: workspace, work: work, r: r, bin: bin}
   end
 
-  test "local checkpoint survives failed preflight and launches once in claimed workspace", c do
-    git = fn args -> {_, 0} = System.cmd("git", args, cd: c.workspace) end
-    git.(~w(init -q))
+  for mode <- [:success, :failure, :busy] do
+    @tag launch: mode
+    test "local checkpoint and claimed launch #{mode}", c do
+      git = fn args -> {_, 0} = System.cmd("git", args, cd: c.workspace) end
+      File.rm!(Path.join(c.workspace, ".factory-worker-access.json"))
 
-    git.(
-      ~w(-c user.name=fixture -c user.email=test@example.org commit -q --allow-empty -m initial)
-    )
+      dispatch =
+        Path.join([
+          c.root,
+          "Library/Application Support/SoftwareFactory/queue/dispatches",
+          @issue
+        ])
 
-    notes = Map.new(~w(task changes tests remaining next), &{&1, "fixture step"})
+      File.mkdir_p!(dispatch)
 
-    assert_raise RuntimeError, ~r/plain summaries/, fn ->
-      LocalHandoff.save(c.root, Map.put(notes, "tests", "bearer example"))
-    end
+      File.write!(
+        dispatch <> "/intent.json",
+        JSON.encode!(%{run: c.root, issue_id: @issue, issue: "AS-999"})
+      )
 
-    LocalHandoff.save(c.root, notes)
-    path = Path.join(c.root, "local-handoff.json")
-    saved = File.read!(path)
-    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+      File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "blocked"}))
+      git.(["init", "-q", "-b", "factory-eval/" <> @issue])
 
-    tampered = saved |> JSON.decode!() |> Map.put("head", String.duplicate("b", 40))
-    File.write!(path, JSON.encode!(tampered))
+      git.(
+        ~w(-c user.name=fixture -c user.email=test@example.org commit -q --allow-empty -m initial)
+      )
 
-    assert_raise RuntimeError, ~r/Checkpoint mismatch/, fn -> LocalHandoff.start(c.root) end
-    File.write!(path, saved)
+      notes = Map.new(~w(task changes tests remaining next), &{&1, "fixture step"})
 
-    stub = fn name, cmd ->
-      file = Path.join(c.bin, name)
-      File.write!(file, "#!/bin/bash\n" <> cmd <> "\n")
-      File.chmod!(file, 0o700)
-    end
+      assert_raise RuntimeError, ~r/plain summaries/, fn ->
+        LocalHandoff.save(c.root, Map.put(notes, "tests", "bearer example"))
+      end
 
-    stub.("curl", ~s(echo '{"data":[{"id":"coding","owned_by":"mtplx"}]}'))
-    assert :ok = LocalHandoff.preflight!("mtplx/coding")
+      LocalHandoff.save(c.root, notes)
+      path = Path.join(c.root, "local-handoff.json")
+      saved = File.read!(path)
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
 
-    assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
-      LocalHandoff.start(c.root, "mtplx/missing")
-    end
+      tampered = saved |> JSON.decode!() |> Map.put("head", String.duplicate("b", 40))
+      File.write!(path, JSON.encode!(tampered))
 
-    assert_raise RuntimeError, ~r/local model ID/, fn ->
-      LocalHandoff.start(c.root, "mtplx/../other")
-    end
+      assert_raise RuntimeError, ~r/Checkpoint mismatch/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+      end
 
-    stub.("curl", "exit 7")
-    assert_raise RuntimeError, ~r/codex-local status/, fn -> LocalHandoff.start(c.root) end
-    stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
-    assert_raise RuntimeError, ~r/ollama list/, fn -> LocalHandoff.start(c.root) end
-    assert File.read!(path) == saved
-    stub.("codex-local", "exit 1")
-    File.mkdir!(Path.join(c.root, "home"))
-    File.touch!(Path.join(c.root, "home/config.toml"))
+      File.write!(path, saved)
 
-    stub.("codex", ~S"""
-    test -d "$HOME/work/.controller-lock" || exit 4
-    printf '%s' "$*" > "$HOME/args"
-    """)
+      stub = fn name, cmd ->
+        file = Path.join(c.bin, name)
+        File.write!(file, "#!/bin/bash\n" <> cmd <> "\n")
+        File.chmod!(file, 0o700)
+      end
 
-    LocalHandoff.start(c.root, "fixture:1")
-    args = File.read!(Path.join(c.root, "args"))
+      stub.("curl", ~s(echo '{"data":[{"id":"coding","owned_by":"mtplx"}]}'))
+      assert :ok = LocalHandoff.preflight!("mtplx/coding")
 
-    for item <- [
-          "fixture:1",
-          "workspace-write",
-          c.workspace,
-          "fixture step",
-          "network_access=false"
-        ],
-        do: assert(args =~ item)
+      assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
+        LocalHandoff.start(c.root, "mtplx/missing", :confirmed_stopped_and_reviewed)
+      end
 
-    assert_raise RuntimeError, ~r/existing continuation/, fn ->
-      LocalHandoff.start(c.root, "fixture:1")
+      assert_raise RuntimeError, ~r/local model ID/, fn ->
+        LocalHandoff.start(c.root, "mtplx/../other", :confirmed_stopped_and_reviewed)
+      end
+
+      stub.("curl", "exit 7")
+
+      assert_raise RuntimeError, ~r/codex-local status/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+      end
+
+      stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
+
+      assert_raise RuntimeError, ~r/ollama list/, fn ->
+        LocalHandoff.start(c.root, "absent:1", :confirmed_stopped_and_reviewed)
+      end
+
+      assert File.read!(path) == saved
+      stub.("codex-local", "exit 1")
+      File.mkdir!(Path.join(c.root, "home"))
+      File.touch!(Path.join(c.root, "home/config.toml"))
+
+      stub.("codex", ~S"""
+      test -d "$HOME/work/.controller-lock" || exit 4
+      printf '%s' "$*" > "$HOME/args"
+      """)
+
+      File.cd!(c.workspace, fn ->
+        assert_raise RuntimeError, ~r/factory run/, fn -> LocalHandoff.save("manual", notes) end
+      end)
+
+      File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "ready_for_review"}))
+
+      assert_raise RuntimeError, ~r/Reconcile dispatch/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+      end
+
+      File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "blocked"}))
+      claim = Path.join([c.root, "Library/Application Support/SoftwareFactory/claims", @issue])
+
+      case c.launch do
+        :busy ->
+          File.mkdir_p!(claim)
+
+          assert_raise RuntimeError, ~r/issue claim/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+          end
+
+          refute File.exists?(c.root <> "/args")
+
+        :failure ->
+          stub.("codex", "exit 7")
+
+          assert_raise RuntimeError, ~r/retained intent/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+          end
+
+          assert File.dir?(claim)
+          assert File.dir?(c.work <> "/.controller-lock")
+          assert File.regular?(c.root <> "/continuation.json")
+
+        :success ->
+          LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+          args = File.read!(Path.join(c.root, "args"))
+
+          for item <- [
+                "fixture:1",
+                "workspace-write",
+                c.workspace,
+                "fixture step",
+                "network_access=false"
+              ],
+              do: assert(args =~ item)
+
+          assert_raise RuntimeError, ~r/existing continuation/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+          end
+      end
     end
   end
 
