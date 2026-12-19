@@ -32,7 +32,13 @@ if [[ "$scratch" == "$factory_root" || "$scratch" == "$upstream" ]]; then
 fi
 
 # Verify the prepared checkout against the selected issue and current remote base.
-(cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
+(for checkout in "$work_root"/*; do
+  if [[ -e "$checkout/.git" ]]; then
+    gitdir="$(git -C "$checkout" rev-parse --absolute-git-dir)"
+    [[ ! -e "$gitdir/local-writer.lock" ]] || { completed=1; echo "Local writer requires reconciliation" >&2; exit 1; }
+  fi
+done
+cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
 
 : "${CODEX_HOME:?Set CODEX_HOME to a dedicated evaluation profile and authenticate it first.}"
 if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" ]]; then
@@ -78,6 +84,12 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+for checkout in "$work_root"/*; do
+  if [[ -e "$checkout/.git" ]]; then
+    gitdir="$(git -C "$checkout" rev-parse --absolute-git-dir)"
+    [[ ! -e "$gitdir/local-writer.lock" ]] || { completed=1; echo "Local writer requires reconciliation" >&2; exit 1; }
+  fi
+done
 cd -- "$upstream/elixir"
 mise exec -- mix build
 if [[ "$FACTORY_EVAL_MODE" == queue ]]; then

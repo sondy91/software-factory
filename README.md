@@ -75,3 +75,7 @@ Node.js 24+, Go (for managed security/workflow hooks), and pre-commit are develo
 - [OpenHands agent SDK](https://github.com/OpenHands/software-agent-sdk)
 
 References point to moving upstream documents. The evaluation pins the code actually executed. This project is licensed under [Apache-2.0](LICENSE). The Symphony evaluation patch contains upstream code context; see [NOTICE](NOTICE) for the pinned source and attribution. The full upstream checkout remains separate.
+
+## Local Codex handoff
+
+Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and request a fresh Ollama session on the same branch. The operator can select an installed Ollama model or a model already served by MTPLX.

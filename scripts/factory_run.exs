@@ -299,6 +299,10 @@ defmodule FactoryRun do
     WorkerAccess.start_link(root, review["access_request"])
   end
 
+  def stopped_worker!(root) do
+    WorkerContinuation.binding!(root, review!(root), state!(root))
+  end
+
   # Separate opt-in: legacy read-only sessions cannot launch a worker.
   def continuation_session!(root) do
     review = review!(root)
@@ -308,6 +312,26 @@ defmodule FactoryRun do
       {:ok, pid} -> {:ok, pid, binding}
       error -> error
     end
+  end
+
+  # A local writer has its own one-use authorization. A base read grants no write capability.
+  def continuation_session!(%{"request" => nil} = binding, :local, approval) do
+    root = binding["root"]
+    path = Path.join(root, "local-decision.json")
+    decision = read_object!(path, 4096)
+
+    unless WorkerContinuation.unchanged_under_lock?(binding) and
+             File.lstat(Path.join(root, "access-session.jsonl")) == {:error, :enoent} and
+             decision["operation"] == "local.workspace-write" and decision["verdict"] == "approve" and
+             decision["expires"] > System.system_time(:second) and is_integer(decision["expires"]) and
+             decision["digest"] == approval and decision["session"] == binding["session"],
+           do: raise("Local workspace write denied or expired")
+
+    unless Regex.match?(~r/\A[a-f0-9]{64}\z/, approval), do: raise("Invalid grant")
+    # This receipt stays with the run even when an operator archives attempt records.
+    write_new!(Path.join(root, "spent-" <> approval), JSON.encode!(decision))
+    write_new!(Path.join(root, "local-consumed.json"), JSON.encode!(decision))
+    :ok
   end
 
   defp valid_proposal?(entry) when is_map(entry) do
@@ -449,8 +473,14 @@ defmodule FactoryRun do
 
   def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
-    log = if log_path, do: File.open!(log_path, [:write, :exclusive, :binary]), else: nil
-    if log_path, do: File.chmod!(log_path, 0o600)
+    log =
+      case log_path do
+        nil -> nil
+        :stdio -> :stdio
+        path -> File.open!(path, [:write, :exclusive, :binary])
+      end
+
+    if is_binary(log_path), do: File.chmod!(log_path, 0o600)
 
     port =
       Port.open({:spawn_executable, executable}, [
@@ -470,7 +500,7 @@ defmodule FactoryRun do
     try do
       wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
     after
-      if log, do: File.close(log)
+      if is_binary(log_path), do: File.close(log)
     end
   end
 
