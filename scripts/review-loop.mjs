@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, rmdirSync, existsSy
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { reviewSession, severities } from "./review-session.mjs";
-import { reviewComment } from "./review-comments.mjs";
 
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sha = /^[a-f0-9]{40}$/;
@@ -104,6 +103,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       findings.some((f) => f.id === id),
       "Unknown reply",
     );
+    requireThat(/^.{8,} — .{8,}$/.test(text(reply)), "Explain each finding and its verification");
     if (text(reply).startsWith("Dispute — ")) disputes.push(id);
   }
   const blocking = findings.filter((f) => f.severity !== "low");
@@ -147,6 +147,16 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   );
   state.spent += review.tokens;
   let decision = decide(review.report, packet.prior);
+  const assessments = review.report.assessments;
+  requireThat(
+    assessments?.length === count &&
+      assessments.every(
+        (a, i) =>
+          a.number === i + 1 && text(a.basis).length >= 12 && typeof a.verified === "boolean",
+      ),
+    "Missing criterion assessment",
+  );
+  if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
   if (
     now() >= deadline ||
     state.spent > budget ||
@@ -182,9 +192,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
 
 export function messages(r) {
   const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
-  if (r.intervention) return ["**Controller" + prefix + " · hold**\n\n" + r.intervention];
+
   const items = [];
-  if (r.number > 1)
+  if (r.number > 1 && r.answers)
     items.push(
       "**Builder" +
         prefix +
@@ -195,6 +205,7 @@ export function messages(r) {
         "\n\nChecks — " +
         r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
     );
+  if (r.intervention) return [...items, "**Controller" + prefix + " · hold**\n\n" + r.intervention];
   const details = r.report.findings.map(
     (f) =>
       "**" +
@@ -215,6 +226,9 @@ export function messages(r) {
     [
       "**Reviewer" + prefix + " · " + r.decision + "**",
       r.report.summary,
+      ...r.report.assessments.map(
+        (a) => "Criterion " + a.number + (a.verified ? " verified — " : " open — ") + a.basis,
+      ),
       ...details,
       r.decision === "hold" ? r.reason + ". Reconcile unresolved findings before a new run." : "",
     ]
@@ -232,6 +246,8 @@ export function ready(state, { issue, base, head, criteria }) {
     !state.stopped &&
     state.issue === issue &&
     r?.decision === "pass" &&
+    r.report.assessments.length === r.evidence.length &&
+    r.report.assessments.every((a) => a.verified === true) &&
     decide(
       r.report,
       state.rounds.slice(0, -1).map((x) => x.report),
@@ -279,7 +295,7 @@ export function requirePass(root, id, issue, base, head) {
 function openIds(last) {
   return last?.report?.findings.map((f) => f.id).join(", ") || "none";
 }
-export async function main([mode, root, approval], post = reviewComment, reviewer = reviewSession) {
+export async function main([mode, root, approval], post, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
   const file = join(root, "independent-review.json");
   const lock = file + ".lock";
@@ -311,9 +327,7 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
     );
   const git = (...args) => raw(...args).trim();
   requireThat(
-    meta.repo === "sondy91/software-factory" &&
-      meta.base === "main" &&
-      git("branch", "--show-current") === "factory-eval/" + meta.issue_id,
+    meta.repo === "sondy91/software-factory" && meta.base === "main",
     "Wrong factory workspace",
   );
   mkdirSync(lock, { mode: 0o700 });
@@ -337,8 +351,8 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
       writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: "wx", flush: true });
       renameSync(tmp, file);
     };
-    const head = git("rev-parse", "HEAD"),
-      base = meta.base_sha;
+    let head = "unavailable";
+    const base = meta.base_sha;
     const last = state.rounds.at(-1);
     const approvalFor = (r) =>
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
@@ -372,6 +386,12 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
       let round;
       let reason = "Refresh the clean workspace and exact base and head.";
       try {
+        head = git("rev-parse", "HEAD");
+        state.attempt.head = head;
+        requireThat(
+          git("branch", "--show-current") === "factory-eval/" + meta.issue_id,
+          "Wrong branch",
+        );
         const keys = git("config", "--local", "--no-includes", "--name-only", "--list").split("\n");
         requireThat(
           keys.every((k) =>
@@ -382,7 +402,7 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
           "Unsafe Git configuration",
         );
         requireThat(
-          sha.test(base) && git("status", "--porcelain", "--ignore-submodules=none") === "",
+          sha.test(base) && git("status", "--porcelain", "--ignore-submodules=all") === "",
           "Dirty workspace",
         );
         git("merge-base", "--is-ancestor", base, head);
@@ -432,9 +452,53 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
             inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
           "Unsupported snapshot",
         );
+        reason = "Restore draft status or reconcile the GitHub branch before review.";
+        const rows = JSON.parse(
+          execFileSync(
+            "gh",
+            [
+              "pr",
+              "list",
+              "--repo",
+              meta.repo,
+              "--state",
+              "open",
+              "--head",
+              "factory-eval/" + meta.issue_id,
+              "--json",
+              "isDraft,isCrossRepository,baseRefName,baseRefOid",
+            ],
+            {
+              encoding: "utf8",
+              timeout: 15000,
+              stdio: ["ignore", "pipe", "pipe"],
+              env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                GH_TOKEN: process.env.GH_TOKEN,
+                GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+              },
+            },
+          ),
+        );
+        requireThat(
+          Array.isArray(rows) &&
+            rows.length <= 1 &&
+            rows.every(
+              (p) =>
+                p.isDraft === true &&
+                p.isCrossRepository === false &&
+                p.baseRefName === "main" &&
+                p.baseRefOid === base,
+            ),
+          "Reconcile PR",
+        );
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
         round = reviewRound(state, { ...input, diff }, (options) => {
-          reason = "Reconcile timed out or failed reviewer session and validate its response.";
+          state.attempt.answers = input.answers;
+          state.attempt.evidence = input.evidence;
+          save();
+          reason = "Inspect malformed or incomplete reviewer output before retry.";
           return reviewer(options);
         });
         round.inputHash = digest(input);
@@ -455,6 +519,8 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
           head,
           base,
           decision: "hold",
+          answers: state.attempt.answers,
+          evidence: state.attempt.evidence,
           intervention: reason + " Open findings — " + openIds(last),
           number: state.rounds.length + 1,
         };
@@ -468,10 +534,11 @@ export async function main([mode, root, approval], post = reviewComment, reviewe
       requireThat(
         !state.attempt &&
           last &&
-          (last.intervention || (last.head === head && last.base === base)) &&
+          (last.intervention || (last.head === git("rev-parse", "HEAD") && last.base === base)) &&
           approval === approvalFor(last),
         "Review exact comment text first",
       );
+      post ??= (await import("./review-comments.mjs")).reviewComment;
       await deliver(state, (comment, retry) => post(state, comment, retry), save);
     } else requireThat(mode === "show", "Use run, show or post");
     const result = state.rounds.at(-1);

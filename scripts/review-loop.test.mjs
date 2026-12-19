@@ -38,6 +38,9 @@ const finding = (severity, id = "F1") => ({
 const report = (findings = [], resolved = []) => ({
   verdict: "pass",
   summary: "Inspected diff",
+  assessments: [
+    { number: 1, verified: true, basis: "Behavior fixture output matches required result" },
+  ],
   findings,
   resolved,
 });
@@ -85,12 +88,16 @@ test("new findings in round two require another fix and an independent third rev
   assert.equal(
     turn(s, report([finding("moderate", "F2")], ["F1"]), {
       head: "c".repeat(40),
-      answers: { F1: "fixed" },
+      answers: { F1: "Fixed regression — unit case passed" },
     }).decision,
     "repair",
   );
   await sync();
-  const last = { ...input, head: "d".repeat(40), answers: { F2: "tested" } };
+  const last = {
+    ...input,
+    head: "d".repeat(40),
+    answers: { F2: "Adjusted check — fixture now passes" },
+  };
   assert.equal(turn(s, report([], ["F2"]), last).decision, "pass");
   assert.ok(!ready(s, last));
   await sync();
@@ -180,7 +187,10 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
   const s = state();
   const feedback = report([finding("moderate"), finding("low", "F2")]);
   turn(s, feedback);
-  const answers = { F1: "Dispute — see fixture", F2: "Optional follow-up" };
+  const answers = {
+    F1: "Dispute — see fixture — behavior reproduced",
+    F2: "Optional follow-up — no impact on check",
+  };
   assert.throws(() => turn(s, feedback, { answers }), /new evidence/);
   turn(s, feedback, {
     answers,
@@ -212,7 +222,7 @@ test("controller reloads the review ledger and reconciles replies across CLI inv
     rmSync(root, { recursive: true, force: true });
   });
   const workspace = join(root, "work");
-  const id = "fixture",
+  const id = "7e444266-4adc-4eac-a0ba-2f8455d6e683",
     issue = input.issue;
   const git = (...args) =>
     execFileSync(
@@ -254,16 +264,18 @@ const fs=require("node:fs");
 const args=process.argv;
 if(!args.includes("read-only")||!args.includes("shell_tool"))process.exit(1);
 const result=JSON.parse(fs.readFileSync(process.env.CODEX_HOME+"/response"));
-fs.readFileSync(0);
+const packet=JSON.parse(fs.readFileSync(0,"utf8").split("\\n").slice(1).join("\\n"));
+fs.writeFileSync(process.env.CODEX_HOME+"/snapshot",packet.diff);
 fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(result));
 console.log(JSON.stringify({type:"thread.started",thread_id:require("node:crypto").randomUUID()}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
 `,
     { mode: 0o700 },
   );
+  writeFileSync(join(root, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o700 });
   const clean = join(root, "clean");
   mkdirSync(clean);
-  const first = commit(9);
+  const first = commit("9  \n");
   write("clean/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
   write("clean/review-input.json", { ...input, base, head: first });
   write("response", report());
@@ -271,8 +283,61 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
     execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", clean], { encoding: "utf8" }),
   );
   assert.equal(cleanPreview.decision, "pass");
-  await main(["post", clean, cleanPreview.approval], async (_, item) => item.id);
+  assert.ok(readFileSync(join(root, "snapshot"), "utf8").endsWith("+9  \n"));
+  // Launch the actual CLI with private fake transports and no access to Keychain.
+  const fixture = join(root, "linear.mjs");
+  writeFileSync(
+    fixture,
+    `
+import fs from "node:fs";
+import cp from "node:child_process";
+import {syncBuiltinESMExports} from "node:module";
+const exec=cp.execFileSync;
+cp.execFileSync=(file,...args)=>file==="/usr/bin/security"?"fixture":exec(file,...args);
+syncBuiltinESMExports();
+const root=process.env.CODEX_HOME;
+const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:${JSON.stringify(input.criteria)},project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
+globalThis.fetch=async(_,opts)=>{
+ const {query,variables}=JSON.parse(opts.body);
+ if(query.includes("commentCreate"))return Response.json({data:{commentCreate:{success:true,comment:{...variables.input,issue:selected}}}});
+ if(query.includes("ReviewIssue"))return Response.json({data:{issue:selected}});
+ if(query.includes("issueUpdate")){
+  fs.appendFileSync(root+"/writes","x");
+  return Response.json({data:{issueUpdate:{success:true,issue:{...selected,state:{name:"In Review",id:variables.stateId}}}}});
+ }
+ return Response.json({data:{issues:{nodes:[selected]}}});
+};
+`,
+  );
+  const cli = (...args) =>
+    execFileSync(process.execPath, ["--import", fixture, ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval);
   assert.equal(requirePass(clean, id, issue, base, first), input.criteria);
+  const sync = () =>
+    cli("scripts/factory-preflight.mjs", "--review", id, issue, clean, base, first);
+  writeFileSync(join(root, "gh"), '#!/bin/sh\ncat "$(dirname "$0")/prs"\n');
+  const pr = {
+    isCrossRepository: false,
+    headRefName: "factory-eval/" + id,
+    headRefOid: first,
+    baseRefName: "main",
+    baseRefOid: base,
+    body:
+      "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-103\n\nOperator-created commit: `" +
+      first +
+      "`",
+    statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
+  };
+  write("prs", [{ ...pr, isDraft: true }]);
+  assert.throws(sync, /matching ready PR/);
+  write("prs", [{ ...pr, isDraft: false }]);
+  assert.equal(sync().trim(), "In Review");
+  assert.equal(sync().trim(), "In Review");
+  assert.equal(readFileSync(join(root, "writes"), "utf8"), "x");
+  write("prs", []);
   const receipts = new Set();
   const post = async (_, item, retry) => {
     if (!retry) {
@@ -292,7 +357,7 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
       ...input,
       head,
       base,
-      answers: i ? { ["F" + i]: "Fixed with test" } : {},
+      answers: i ? { ["F" + i]: "Guarded update — regression case passed" } : {},
     });
     write("response", review);
     const preview = JSON.parse(
@@ -329,4 +394,27 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_
   await main(["post", root, hold.approval], post);
   assert.ok(JSON.parse(readFileSync(join(root, "independent-review.json"))).stopped);
   assert.throws(() => requirePass(root, id, issue, base, head));
+  async function unsupported(name) {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    write(name + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+    write(name + "/review-input.json", {
+      ...input,
+      base,
+      head: git("-C", workspace, "rev-parse", "HEAD"),
+    });
+    const preview = await main(["run", dir]);
+    assert.equal(preview.decision, "hold");
+    assert.match(preview.comments[0], /binary or submodule|Unsafe Git/);
+  }
+  writeFileSync(join(workspace, "bad"), Buffer.from([255, 254]));
+  git("-C", workspace, "add", "bad");
+  git("-C", workspace, "commit", "-qm", "invalid");
+  await unsupported("invalid");
+  git("-C", workspace, "rm", "-q", "bad");
+  git("-C", workspace, "update-index", "--add", "--cacheinfo", "160000," + base + ",module");
+  git("-C", workspace, "commit", "-qm", "gitlink");
+  await unsupported("gitlink");
+  git("-C", workspace, "config", "diff.ignoreSubmodules", "all");
+  await unsupported("suppressed");
 });

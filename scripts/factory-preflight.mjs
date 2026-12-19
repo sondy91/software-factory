@@ -236,7 +236,11 @@ export async function transition(
     throw new Error("Could not verify the target Linear workflow state.");
   }
   const stateId = targets[0].id;
-  if (!claim) verifyPR?.();
+  if (!claim) {
+    if (!reviewedCriteria || typeof verifyPR !== "function")
+      throw Error("Independent review and current GitHub verification required");
+    verifyPR();
+  }
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;
   if (

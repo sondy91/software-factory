@@ -92,7 +92,16 @@ test("transition verifies project UUID and permits the same key for reads and wr
       };
     };
     assert.equal(
-      await transition(issueId, "AS-999", action, token, token, acknowledge(selected.project)),
+      await transition(
+        issueId,
+        "AS-999",
+        action,
+        token,
+        token,
+        acknowledge(selected.project),
+        selected.description,
+        () => {},
+      ),
       to,
     );
     assert.deepEqual(calls, [token, token]);
@@ -104,6 +113,8 @@ test("transition verifies project UUID and permits the same key for reads and wr
         token,
         token,
         acknowledge({ ...selected.project, id: issueId }),
+        selected.description,
+        () => {},
       ),
       /did not acknowledge/,
     );
