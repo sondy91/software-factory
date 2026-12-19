@@ -314,6 +314,29 @@ defmodule FactoryRun do
     end
   end
 
+  # A local model switch requests no new capability. Bind the existing one-use
+  # base check to the operator-approved checkpoint, with the same denial journal.
+  def continuation_session!(%{"request" => nil} = binding, :local, approval) do
+    unless WorkerContinuation.unchanged_under_lock?(binding) and
+             Regex.match?(~r/\A[0-9a-f]{64}\z/, approval),
+           do: raise("Changed local continuation")
+
+    request = %{
+      "run" => binding["run"],
+      "id" => "local-" <> approval,
+      "operation" => "read",
+      "target" => "run.base_sha",
+      "reason" => "Verify approved local continuation",
+      "evidence" => "Stopped worker and operator checkpoint",
+      "expires_at" => System.system_time(:second) + 60
+    }
+
+    case WorkerAccess.start_link(binding["root"], request, binding) do
+      {:ok, pid} -> {:ok, pid, request}
+      error -> error
+    end
+  end
+
   defp valid_proposal?(entry) when is_map(entry) do
     Enum.sort(Map.keys(entry)) == ~w(category evidence impact observation remedy) and
       entry["category"] in ~w(quality_failure access_request improvement_suggestion) and

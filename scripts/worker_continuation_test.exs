@@ -244,6 +244,17 @@ defmodule WorkerContinuationTest do
     end
   end
 
+  test "denied local continuation cannot consume or recreate authorization", c do
+    File.rm!(c.workspace <> "/.factory-worker-access.json")
+    b = FactoryRun.stopped_worker!(c.root)
+    {:ok, pid, request} = FactoryRun.continuation_session!(b, :local, String.duplicate("a", 64))
+    :ok = WorkerAccess.decide(pid, request, :deny)
+    assert {:error, :not_approved} = WorkerAccess.execute(pid, request)
+    GenServer.stop(pid)
+    assert File.exists?(c.root <> "/access-session.jsonl")
+    refute File.exists?(c.root <> "/continuation.json")
+  end
+
   test "manual checkout with registry alias is rejected", c do
     File.rm!(c.root <> "/run.json")
     File.rm!(c.workspace <> "/.factory-worker-report.json")

@@ -22,6 +22,9 @@ defmodule LocalHandoff do
   end
 
   defp manual!(dir) do
+    if File.lstat(Path.join(Path.dirname(dir), ".controller-lock")) != {:error, :enoent},
+      do: raise("Hosted controller owns this work root")
+
     branch = git(dir, ~w(symbolic-ref --short HEAD))
 
     if String.starts_with?(branch, "factory-eval/") or
@@ -45,7 +48,12 @@ defmodule LocalHandoff do
     dir = git(".", ~w(rev-parse --show-toplevel))
 
     manual!(dir)
-    {git(dir, ~w(rev-parse --absolute-git-dir)), dir, nil}
+    meta = git(dir, ~w(rev-parse --absolute-git-dir))
+
+    if File.lstat(Path.join(meta, "local-session.json")) != {:error, :enoent},
+      do: raise("Reconcile prior manual session")
+
+    {meta, dir, nil}
   end
 
   defp context(root) do
@@ -179,9 +187,9 @@ defmodule LocalHandoff do
     |> Base.encode16(case: :lower)
   end
 
-  defp with_claim(nil, fun), do: fun.()
+  defp with_claim(nil, _attempt, fun), do: fun.()
 
-  defp with_claim(b, fun) do
+  defp with_claim(b, attempt, fun) do
     claim!(b, :acquire)
 
     try do
@@ -192,7 +200,7 @@ defmodule LocalHandoff do
         fun.()
       rescue
         e ->
-          if File.lstat(Path.join(b["root"], "continuation.json")) == {:error, :enoent},
+          if !Process.get(attempt),
             do: File.rmdir!(lock)
 
           reraise e, __STACKTRACE__
@@ -201,7 +209,7 @@ defmodule LocalHandoff do
       File.rmdir!(lock)
     rescue
       e ->
-        if File.lstat(Path.join(b["root"], "continuation.json")) == {:error, :enoent},
+        if !Process.get(attempt),
           do: claim!(b, :release)
 
         reraise e, __STACKTRACE__
@@ -229,8 +237,10 @@ defmodule LocalHandoff do
     File.mkdir!(workspace_lock)
     intent = Path.join(root, if(b, do: "continuation.json", else: "local-session.json"))
 
+    attempt = make_ref()
+
     try do
-      with_claim(b, fn ->
+      with_claim(b, attempt, fn ->
         if b do
           dispatch!(b)
 
@@ -244,6 +254,18 @@ defmodule LocalHandoff do
                  data == JSON.decode!(File.read!(Path.join(root, "local-handoff.json"))),
                do: raise("Checkpoint changed while acquiring claim")
 
+        if b do
+          {:ok, pid, request} = FactoryRun.continuation_session!(b, :local, approved)
+
+          try do
+            :ok = WorkerAccess.decide(pid, request, :approve)
+            {:ok, %{base_sha: base}} = WorkerAccess.execute(pid, request)
+            true = base == JSON.decode!(b["source"])["base_sha"]
+          after
+            GenServer.stop(pid)
+          end
+        end
+
         File.write!(
           intent,
           JSON.encode!(%{
@@ -254,6 +276,8 @@ defmodule LocalHandoff do
           }),
           [:exclusive, :sync]
         )
+
+        Process.put(attempt, true)
 
         prompt = """
         Continue this reviewed task in place. Inspect the diff and run relevant checks.
@@ -269,8 +293,10 @@ defmodule LocalHandoff do
       end)
     rescue
       e ->
-        if File.lstat(intent) == {:error, :enoent}, do: File.rmdir!(workspace_lock)
+        if !Process.get(attempt), do: File.rmdir!(workspace_lock)
         reraise e, __STACKTRACE__
+    after
+      Process.delete(attempt)
     end
 
     File.rmdir!(workspace_lock)
