@@ -84,6 +84,8 @@ defmodule FactoryQueue do
 
   defp handle_candidate!(root, upstream, %{"id" => id, "issue" => issue}, launch) do
     dispatch = dispatch_path(root, id)
+    claim = Path.join([Path.dirname(root), "claims", id])
+    unless File.lstat(claim) == {:error, :enoent}, do: raise("Issue already claimed")
 
     run =
       Path.join([

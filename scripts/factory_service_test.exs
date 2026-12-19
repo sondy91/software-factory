@@ -16,6 +16,102 @@ defmodule FactoryServiceTest do
     %{root: root, queue: Path.join(root, "queue")}
   end
 
+  test "cleanup diagnostics, errors and deadline stay separate from queue work", %{root: root} do
+    run = fn cmd ->
+      FactoryService.cleanup_result("/bin/sh", ["-c", cmd], root, "fixture", 500)
+    end
+
+    assert [%{"decision" => "hold"}] = run.(~s(echo warning >&2; echo '{"decision":"hold"}'))
+    assert %{error: _} = run.("echo invalid")
+    assert %{error: _} = run.("exit 1")
+    assert %{error: _} = run.("(sleep 1; touch orphan) & wait")
+    Process.sleep(800)
+    refute File.exists?(Path.join(root, "orphan"))
+    assert %{error: _} = FactoryService.cleanup_result(nil, [], root, "fixture", 100)
+  end
+
+  test "fresh queue permits first and subsequent dispatch through real cleanup", %{root: root} do
+    checkout = Path.dirname(__DIR__)
+    File.write!(root <> "/service.json", JSON.encode!(%{cleanup_after_merge: true}))
+
+    for _ <- 1..2 do
+      result =
+        FactoryService.dispatch_after_cleanup(
+          root,
+          checkout,
+          fn args ->
+            FactoryService.cleanup_result(
+              System.find_executable("env"),
+              [
+                "-u",
+                "FACTORY_CLEANUP_TEST",
+                "HOME=" <> root,
+                "elixir",
+                "scripts/factory_cleanup.exs" | args
+              ],
+              checkout,
+              "fixture",
+              15000
+            )
+          end,
+          fn -> :dispatched end
+        )
+
+      assert result == :dispatched
+      refute File.exists?(root <> "/cleanup-running")
+    end
+  end
+
+  test "dispatch survives preview failure but fences uncertain deletion across restarts", %{
+    root: root
+  } do
+    File.mkdir!(root <> "/scripts")
+    File.touch!(root <> "/scripts/factory_cleanup.exs")
+
+    config = fn enable ->
+      File.write!(root <> "/service.json", JSON.encode!(%{cleanup_after_merge: enable}))
+    end
+
+    dispatch = fn fun ->
+      FactoryService.dispatch_after_cleanup(root, root, fun, fn -> :dispatched end)
+    end
+
+    config.(false)
+    File.mkdir!(root <> "/cleanup-preview.json")
+    assert :dispatched = dispatch.(fn [] -> [] end)
+    config.(true)
+
+    for {exe, key} <- [{"/bin/sh", nil}, {root <> "/missing", "fixture"}] do
+      assert :dispatched =
+               dispatch.(fn _ -> FactoryService.cleanup_result(exe, [], root, key, 500) end)
+
+      refute File.exists?(root <> "/cleanup-running")
+    end
+
+    assert :dispatched = dispatch.(fn ["--reconcile"] -> [] end)
+
+    assert :dispatched =
+             dispatch.(fn _ ->
+               FactoryService.cleanup_result(
+                 "/bin/sh",
+                 ["-c", "mkdir claim; (sleep 1; touch orphan) & wait"],
+                 root,
+                 "test",
+                 300
+               )
+             end)
+
+    assert File.dir?(root <> "/claim")
+    Process.sleep(850)
+    refute File.exists?(root <> "/orphan")
+    assert {"held", _} = dispatch.(fn _ -> %{error: "Cannot enumerate cleanup children"} end)
+    assert {"held", _} = dispatch.(fn _ -> flunk("repeated action") end)
+    File.rmdir!(root <> "/cleanup-running")
+    File.rm!(root <> "/cleanup-results.json")
+    File.mkdir!(root <> "/cleanup-results.json")
+    assert {"held", _} = dispatch.(fn _ -> [] end)
+  end
+
   defp ops(main) do
     trace = fn step, sha -> send(self(), {step, sha}) end
 
