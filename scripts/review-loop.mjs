@@ -61,6 +61,21 @@ export function decide(report, previous = []) {
   return report.verdict === "pass" ? "pass" : "hold";
 }
 
+// Require a named observable (file, assertion, control or state) in the steps and result.
+// The independent reviewer still judges whether the observation proves the criterion.
+function hasObservation(entry) {
+  try {
+    const target = text(entry.target);
+    return (
+      target.trim().length >= 4 &&
+      text(entry.workflow ?? entry.response).includes(target) &&
+      text(entry.result).includes(target) &&
+      text(entry.expected).includes(target)
+    );
+  } catch {
+    return false;
+  }
+}
 function distinctKey(value) {
   return value.toLowerCase().replace(/[\d\s\W_]+/g, "");
 }
@@ -103,6 +118,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const workflows = new Set();
   for (const [i, entry] of evidence.entries()) {
     requireThat(
+      hasObservation(entry),
+      "Include a criterion-specific action, expected behavior and observed result",
+    );
+    requireThat(
       typeof entry?.workflow === "string" &&
         entry.workflow.trim().length >= 16 &&
         !workflows.has(distinctKey(entry.workflow)),
@@ -127,6 +146,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     requireThat(
       findings.some((f) => f.id === id),
       "Unknown reply",
+    );
+    requireThat(
+      hasObservation(reply),
+      "Identify the affected location and record verification for each reply",
     );
     const { response, check, result, dispute } = reply ?? {};
     requireThat(
@@ -179,67 +202,79 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     timeout: Math.min(240000, remaining),
     model: state.reviewer,
   });
-  requireThat(
-    review.session &&
-      review.session !== builder &&
-      !rounds.some((r) => r.session === review.session) &&
-      review.model === state.reviewer &&
-      Number.isSafeInteger(review.tokens) &&
-      review.tokens > 0,
-    "Invalid reviewer identity or usage",
-  );
-  state.spent += review.tokens;
-  let decision = decide(review.report, packet.prior);
-  const assessments = review.report.assessments;
-  requireThat(
-    assessments?.length === count &&
-      assessments.every(
-        (a, i) =>
-          a.number === i + 1 &&
-          observedResult(a.basis) &&
-          assessments.findIndex((other) => distinctKey(other.basis) === distinctKey(a.basis)) ===
-            i &&
-          typeof a.verified === "boolean",
-      ),
-    "Missing criterion assessment",
-  );
-  if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
-  if (
-    now() >= deadline ||
-    state.spent > budget ||
-    (decision === "repair" && rounds.length + 1 >= limit)
-  )
-    decision = "hold";
-  const round = {
-    ...review,
-    base,
-    head,
-    builder,
-    builderModel: model,
-    criteriaHash: digest(criteria),
-    evidence,
-    answers,
-    decision,
-    number: rounds.length + 1,
-  };
-  rounds.push(round);
-  if (decision === "hold") {
-    state.stopped = true;
-    round.reason =
-      state.spent > budget
-        ? "Token budget exhausted"
-        : now() >= deadline
-          ? "Review deadline reached"
-          : rounds.length >= limit
-            ? "Round limit reached"
-            : "Reviewer needs further evidence";
+  return review?.then ? review.then(complete) : complete(review);
+  function complete(review) {
+    requireThat(
+      review.session &&
+        review.session !== builder &&
+        !rounds.some((r) => r.session === review.session) &&
+        review.model === state.reviewer &&
+        Number.isSafeInteger(review.tokens) &&
+        review.tokens > 0,
+      "Invalid reviewer identity or usage",
+    );
+    state.spent += review.tokens;
+    let decision = decide(review.report, packet.prior);
+    const assessments = review.report.assessments;
+    requireThat(
+      assessments?.length === count &&
+        assessments.every(
+          (a, i) =>
+            a.number === i + 1 &&
+            observedResult(a.basis) &&
+            a.basis.includes(evidence[i].target) &&
+            assessments.findIndex((other) => distinctKey(other.basis) === distinctKey(a.basis)) ===
+              i &&
+            typeof a.verified === "boolean",
+        ),
+      "Missing criterion assessment",
+    );
+    if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
+    if (
+      now() >= deadline ||
+      state.spent > budget ||
+      (decision === "repair" && rounds.length + 1 >= limit)
+    )
+      decision = "hold";
+    const round = {
+      ...review,
+      base,
+      head,
+      builder,
+      builderModel: model,
+      criteriaHash: digest(criteria),
+      evidence,
+      answers,
+      decision,
+      number: rounds.length + 1,
+    };
+    rounds.push(round);
+    if (decision === "hold") {
+      state.stopped = true;
+      round.reason =
+        state.spent > budget
+          ? "Token budget exhausted"
+          : now() >= deadline
+            ? "Review deadline reached"
+            : rounds.length >= limit
+              ? "Round limit reached"
+              : "Reviewer needs further evidence";
+    }
+    return round;
   }
-  return round;
 }
 
 export function messages(r) {
   const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
 
+  if (r.draftViolation)
+    return [
+      ...r.postedBodies,
+      "**Controller" +
+        prefix +
+        " · hold**\n\nRestore the PR to draft and reconcile outstanding findings — " +
+        openIds(r),
+    ];
   const items = [];
   if (r.number > 1 && r.answers)
     items.push(
@@ -322,7 +357,7 @@ export async function deliver(state, post, save, beforeWrite = () => {}) {
   for (const [i, body] of messages(round).entries()) {
     if (round.comments[i]) continue;
     const retry = !!state.pending;
-    if (!retry) beforeWrite();
+    if (!retry) await beforeWrite(body);
     state.pending ??= { id: randomUUID(), body, parentId: state.thread };
     requireThat(state.pending.body === body, "Comment changed");
     save();
@@ -564,7 +599,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         reason = "Restore draft status or reconcile the GitHub branch before review.";
         checkDraft(meta, base);
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
-        round = reviewRound(state, { ...input, diff }, (options) => {
+        round = await reviewRound(state, { ...input, diff }, async (options) => {
           state.attempt.builder = input.builder;
           state.attempt.builderModel = input.model;
           state.attempt.answers = input.answers;
@@ -575,7 +610,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             Object.assign(state.attempt, info);
             save();
           };
-          const response = reviewer({ ...options, record });
+          const response = await reviewer({ ...options, record });
           record({ session: response.session, tokens: response.tokens });
           return response;
         });
@@ -584,6 +619,8 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         state.stopped = true;
         if (
           [
+            "Include a criterion-specific action, expected behavior and observed result",
+            "Identify the affected location and record verification for each reply",
             "Specify distinct reproduction steps for each criterion",
             "Malformed reviewer event",
             "Repeated disagreement. Operator decision required",
@@ -630,20 +667,32 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           approval === approvalFor(last),
         "Review exact comment text first",
       );
-      const beforeWrite = () => {
-        if (last.intervention || state.stopped) return;
+      let send;
+      const prepare = async () =>
+        post
+          ? (item, retry) => post(state, item, retry)
+          : (await import("./review-comments.mjs")).prepareComment(state);
+      const beforeWrite = async (body) => {
+        // A failed read is safe to retry. Record intent only after authorization checks.
+        send = await prepare();
+        if (body.startsWith("**Controller")) return;
         try {
           checkDraft(meta, base);
         } catch {
+          last.postedBodies = messages(last).slice(0, last.comments.length);
+          last.draftViolation = true;
           last.decision = "hold";
-          last.reason = "Restore draft status and reconcile the current GitHub branch";
           state.stopped = true;
           save();
           throw Error("Draft changed. Preview the hold before posting");
         }
       };
-      post ??= (await import("./review-comments.mjs")).reviewComment;
-      await deliver(state, (comment, retry) => post(state, comment, retry), save, beforeWrite);
+      await deliver(
+        state,
+        async (item, retry) => (retry ? (await prepare())(item, true) : send(item, false)),
+        save,
+        beforeWrite,
+      );
     } else requireThat(mode === "show", "Use run, show or post");
     const result = state.rounds.at(-1);
     if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
