@@ -65,7 +65,7 @@ function completeNodes(connection) {
     : null;
 }
 
-async function linear(
+export async function linear(
   query,
   variables,
   token,
@@ -108,7 +108,21 @@ async function readIssues(query, variables, token, request) {
   return issues;
 }
 
-function matchesRun(issue, issueId, identifier) {
+export function blocked(issue) {
+  const relations = completeNodes(issue.inverseRelations);
+  return (
+    !relations ||
+    relations.some(
+      (relation) =>
+        typeof relation?.type !== "string" ||
+        !relation.type.trim() ||
+        (relation.type.trim().toLowerCase() === "blocks" &&
+          !TERMINAL_STATES.has(relation.issue?.state?.name)),
+    )
+  );
+}
+
+export function matchesRun(issue, issueId, identifier) {
   return (
     issue?.id === issueId &&
     issue.identifier === identifier &&
@@ -145,7 +159,11 @@ export async function transition(
     throw new Error("Linear issue identity, project or owner does not match the run.");
   }
   if (!claim && issue.state?.name === to) return to;
-  if (issue.state?.name !== from || (claim && eligibility(issue, "queue").length !== 0)) {
+  if (
+    issue.state?.name !== from ||
+    blocked(issue) ||
+    (claim && eligibility(issue, "queue").length !== 0)
+  ) {
     throw new Error("Linear issue no longer meets the transition requirements.");
   }
   const targets = completeNodes(issue.team.states)?.filter((state) => state?.name === to);
@@ -243,17 +261,7 @@ function eligibility(issue, mode) {
   ) {
     reasons.push(`Issue must have a verified ${labelName} opt-in label.`);
   }
-  const relations = completeNodes(issue.inverseRelations);
-  if (
-    !relations ||
-    relations.some(
-      (relation) =>
-        typeof relation?.type !== "string" ||
-        !relation.type.trim() ||
-        (relation.type.trim().toLowerCase() === "blocks" &&
-          !TERMINAL_STATES.has(relation.issue?.state?.name)),
-    )
-  ) {
+  if (blocked(issue)) {
     reasons.push("Issue has an unresolved blocker or incomplete relation data.");
   }
 
@@ -322,7 +330,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const [, , value, mode, ...extra] = process.argv;
     if (value === "--require-writer" && !mode) {
       controllerWriteKey(process.env.LINEAR_API_KEY);
-    } else if ((value === "--claim" || value === "--review") && mode && extra.length === 1) {
+    } else if (
+      ((value === "--claim" && extra.length === 1) ||
+        (value === "--review" && extra.length === 4)) &&
+      mode
+    ) {
+      if (value === "--review") {
+        const { requirePass } = await import("./review-loop.mjs");
+        requirePass(extra[1], mode, extra[0], extra[2], extra[3]);
+      }
       const writeKey = controllerWriteKey(process.env.LINEAR_API_KEY);
       console.log(
         await transition(
