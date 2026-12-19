@@ -10,7 +10,7 @@ const sha = /^[a-f0-9]{40}$/;
 function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
-function text(value) {
+function text(value, field = "reviewer text") {
   requireThat(
     typeof value === "string" &&
       value.trim() &&
@@ -18,7 +18,7 @@ function text(value) {
       !/[\x00-\x1f]|bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)|https?:|@|!\[|\]\(/i.test(
         value,
       ),
-    "Unsafe or missing review text",
+    "Unsafe or missing " + field,
   );
   return value;
 }
@@ -38,7 +38,7 @@ export function decide(report, previous = []) {
       "Invalid finding",
     );
     seen.add(f.id);
-    [f.location, f.problem, f.fix, f.verify].forEach(text);
+    [f.location, f.problem, f.fix, f.verify].forEach((value) => text(value));
   }
   const old = previous.at(-1)?.findings ?? [];
   for (const id of report.resolved) {
@@ -63,13 +63,31 @@ export function decide(report, previous = []) {
 
 // Require a named observable (file, assertion, control or state) in the steps and result.
 // The independent reviewer still judges whether the observation proves the criterion.
+function measurement(value) {
+  const match = /\[([a-z][a-z0-9_.-]{2,60})=([a-z0-9_.:/-]{1,100})\]$/i.exec(text(value));
+  if (
+    !match ||
+    /^(?:tests?|checks?|status|result|outcome|success|passed|works?)$/i.test(match[1]) ||
+    /^(?:ok|passed|success|succeeded|works?|verified|expected)$/i.test(match[2])
+  )
+    return null;
+  return match;
+}
 function hasObservation(entry) {
   try {
     const target = text(entry.target);
+    const expected = measurement(entry.expected);
+    const observed = measurement(entry.result);
+    if (!expected || !observed || expected[1] !== observed[1]) return false;
+    if (
+      entry.response !== undefined &&
+      (!text(entry.response).includes(observed[1]) || !entry.response.includes(target))
+    )
+      return false;
     return (
       /^(?=.{4,120}$)(?=.*[._/#:-])[A-Za-z0-9][A-Za-z0-9._/#:-]*$/.test(target) &&
       [entry.expected, entry.result, entry.workflow ?? entry.response].every(
-        (value) => text(value).replace(target, "").trim().length >= 12,
+        (value) => text(value).split("[")[0].replace(target, "").trim().length >= 12,
       ) &&
       distinctKey(entry.expected) !== distinctKey(entry.result) &&
       text(entry.workflow ?? entry.response).includes(target) &&
@@ -92,9 +110,9 @@ function observedResult(value) {
     )
   );
 }
-function validCheck(value) {
+function validCheck(value, field) {
   return /^(?:[a-z0-9_-]+ +(?:--?\w|[a-z0-9_.-]+[/:.])|(?:workflow|fixture|test) +.{8})/i.test(
-    text(value),
+    text(value, field),
   );
 }
 export function reviewRound(state, input, run = reviewSession, now = Date.now) {
@@ -134,7 +152,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     workflows.add(distinctKey(entry.workflow));
     requireThat(
       entry.criterion === items[i] &&
-        validCheck(entry.check) &&
+        validCheck(entry.check, "criterion check") &&
         observedResult(entry.result) &&
         text(entry.workflow).length >= 12 &&
         !observed.has(distinctKey(entry.result)),
@@ -142,8 +160,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     observed.add(distinctKey(entry.result));
   }
-  text(builder);
-  text(model);
+  text(builder, "builder identity");
+  text(model, "builder model");
   const findings = prev?.report.findings ?? [];
   const disputes = [];
   for (const [id, reply] of Object.entries(answers)) {
@@ -167,7 +185,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     requireThat(
       text(response).length >= 12 &&
-        validCheck(check) &&
+        validCheck(check, "reply check") &&
         observedResult(result) &&
         typeof dispute === "boolean",
       "Provide a finding response, check and observed result",
@@ -227,6 +245,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             a.number === i + 1 &&
             observedResult(a.basis) &&
             a.basis.includes(evidence[i].target) &&
+            a.basis.includes(measurement(evidence[i].result)[0]) &&
+            (!a.verified ||
+              measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
             assessments.findIndex((other) => distinctKey(other.basis) === distinctKey(a.basis)) ===
               i &&
             typeof a.verified === "boolean",
@@ -278,8 +299,7 @@ export function messages(r) {
         prefix +
         " · hold**\n\n" +
         r.deliveryHold +
-        " Reconcile outstanding findings — " +
-        openIds(r),
+        (r.intervention ? " " + r.intervention : " Reconcile outstanding findings — " + openIds(r)),
     ];
   const items = [];
   if (r.number > 1 && r.answers && !r.interrupted)
@@ -393,7 +413,7 @@ export function requirePass(root, id, issue, base, head) {
 }
 
 function openIds(last) {
-  return last?.report?.findings.map((f) => f.id).join(", ") || "none";
+  return last?.outstanding ?? (last?.report?.findings.map((f) => f.id).join(", ") || "none");
 }
 function checkDraft(meta, base) {
   const rows = JSON.parse(
@@ -512,6 +532,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         number: state.rounds.length + 1,
         decision: "hold",
         comments: [],
+        outstanding: openIds(last),
         intervention:
           "Reviewer interrupted. Reconcile the recorded session before starting a new run. Open findings — " +
           openIds(last),
@@ -642,7 +663,11 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Provide a finding response, check and observed result",
             "Reply to each blocking finding",
             "Unknown reply",
-            "Unsafe or missing review text",
+            "Unsafe or missing reviewer text",
+            "Unsafe or missing builder identity",
+            "Unsafe or missing builder model",
+            "Unsafe or missing criterion check",
+            "Unsafe or missing reply check",
             "Invalid reviewer identity or usage",
             "Already reviewed. Supply new evidence for disputes",
             "Review failed or timed out. Reconcile before retry.",
@@ -658,6 +683,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           builderModel: state.attempt.builderModel,
           answers: state.attempt.answers,
           evidence: state.attempt.evidence,
+          outstanding: openIds(last),
           intervention: reason + " Open findings — " + openIds(last),
           number: state.rounds.length + 1,
         };

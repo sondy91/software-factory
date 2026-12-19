@@ -23,20 +23,20 @@ const input = {
     {
       criterion: "Test behavior",
       target: "receipt.json",
-      expected: "The receipt.json file should contain one entry",
+      expected: "The receipt.json file should contain one entry [receipt.entries=1]",
       check: "node --test",
       workflow: "Post twice and count entries in receipt.json",
-      result: "Two deliveries produced one entry in receipt.json",
+      result: "Two deliveries produced one entry in receipt.json [receipt.entries=1]",
     },
   ],
 };
 const answer = (response, dispute = false) => ({
-  response: response + " in receipt.json",
+  response: response + " to prevent receipt.id changes in receipt.json",
   target: "receipt.json",
-  expected: "The receipt.json file must preserve the original ID",
+  expected: "The receipt.json file must preserve the original ID [receipt.id=original]",
   dispute,
   check: "node --test",
-  result: "Retry kept the original ID in receipt.json",
+  result: "Retry kept the original ID in receipt.json [receipt.id=original]",
 });
 const finding = (severity, id = "F1") => ({
   severity,
@@ -53,7 +53,8 @@ const report = (findings = [], resolved = []) => ({
     {
       number: 1,
       verified: true,
-      basis: "The single entry in receipt.json matches the one expected delivery",
+      basis:
+        "The single entry in receipt.json matches the one expected delivery [receipt.entries=1]",
     },
   ],
   findings,
@@ -213,10 +214,10 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
       {
         criterion: "Test behavior",
         target: "receipt.json",
-        expected: "The receipt.json file should contain one entry",
+        expected: "The receipt.json file should contain one entry [receipt.entries=1]",
         check: "fixture repeat behavior",
         workflow: "Replay receipt.json with a fresh request",
-        result: "Three retries preserved the ID in receipt.json",
+        result: "Three retries preserved the ID in receipt.json [receipt.entries=1]",
       },
     ],
   });
@@ -327,6 +328,7 @@ globalThis.fetch=async(_,opts)=>{
  const {query,variables}=JSON.parse(opts.body);
  if(query.includes("ReviewReceipt"))return Response.json({data:{comment:JSON.parse(fs.readFileSync(root+"/"+variables.id))}});
  if(query.includes("commentCreate")){
+  fs.appendFileSync(root+"/creates",variables.input.id+"\\n");
   const comment={...variables.input,issue:selected,parent:variables.input.parentId?{id:variables.input.parentId}:null};
   fs.writeFileSync(root+"/"+comment.id,JSON.stringify(comment),{flag:"wx"});
   if(fs.existsSync(root+"/interrupt")){fs.unlinkSync(root+"/interrupt");throw Error("lost acknowledgement")}
@@ -347,6 +349,7 @@ globalThis.fetch=async(_,opts)=>{
       encoding: "utf8",
       stdio: "pipe",
     });
+  const creates = () => readFileSync(join(root, "creates"), "utf8").trim().split("\n");
   write("offline", true);
   assert.throws(
     () => cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval),
@@ -359,7 +362,9 @@ globalThis.fetch=async(_,opts)=>{
     () => cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval),
     /Linear request failed/,
   );
+  const pending = JSON.parse(readFileSync(join(clean, "independent-review.json"))).pending;
   cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval);
+  assert.deepEqual(creates(), [pending.id]);
   assert.equal(requirePass(clean, id, issue, base, first), input.criteria);
   const sync = () =>
     cli("scripts/factory-preflight.mjs", "--review", id, issue, clean, base, first);
@@ -437,6 +442,9 @@ esac
   }
   write("view", { ...pr, isDraft: false });
   const approved = JSON.parse(readFileSync(join(coordinator, "independent-review.json")));
+  write("coordinator/independent-review.json", { ...approved, pending });
+  assert.throws(invoke, /Independent review required/);
+  assert.ok(!existsSync(join(root, "writes")));
   for (const change of [
     { decision: "repair" },
     { decision: "hold" },
@@ -558,6 +566,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         mkdirSync(recovery);
         for (const file of ["run.json", "independent-review.json", "review-input.json"])
           write("recovery-" + fault + "/" + file, JSON.parse(readFileSync(join(root, file))));
+        const before = creates().length;
         const postCLI = (approval) => cli("scripts/review-loop.mjs", "post", recovery, approval);
         write("interrupt", true);
         assert.throws(() => postCLI(preview.approval), /Linear request failed/);
@@ -587,6 +596,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         postCLI(paused.approval);
         const comments = loadRecovery().rounds.at(-1).comments;
         assert.equal(comments.length, 2);
+        assert.deepEqual(creates().slice(before), comments);
         assert.equal(comments[0], sent.id);
         assert.equal(JSON.parse(readFileSync(join(root, comments[1]))).parent.id, sent.parentId);
         write("prs", []);
@@ -614,8 +624,10 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       F3: answer("Validated the review receipt"),
       F4: {
         ...answer("Checked the current branch"),
+        response: "Reject mismatched receipt.json revisions before changing branch.state",
+        expected: "Stale receipt.json should block publication [branch.state=hold]",
         check: "fixture stale branch guard",
-        result: "Mismatched receipt.json revision triggered a hold",
+        result: "Mismatched receipt.json revision triggered a hold [branch.state=hold]",
       },
     },
   });
@@ -635,8 +647,40 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   assert.match(hold.comments[1], /timed out/);
   assert.match(hold.comments[1], /F3, F4/);
   assert.equal(hold.decision, "hold");
+  const expectedBody = [
+    "**Builder · Round 5 · " + head.slice(0, 12) + "**",
+    "F3 fixed — Validated the review receipt to prevent receipt.id changes in receipt.json Check — node --test — Retry kept the original ID in receipt.json [receipt.id=original]",
+    "F4 fixed — Reject mismatched receipt.json revisions before changing branch.state Check — fixture stale branch guard — Mismatched receipt.json revision triggered a hold [branch.state=hold]",
+    "Checks — 1. node --test — Two deliveries produced one entry in receipt.json [receipt.entries=1]",
+  ].join("\n\n");
+  assert.equal(hold.comments[0], expectedBody);
+  const initial = creates().length;
+  const recovery = join(root, "lost-timeout");
+  mkdirSync(recovery);
+  for (const file of ["run.json", "independent-review.json", "review-input.json"])
+    write("lost-timeout/" + file, JSON.parse(readFileSync(join(root, file))));
+  write("interrupt", true);
+  const postLost = (approval) => cli("scripts/review-loop.mjs", "post", recovery, approval);
+  assert.throws(() => postLost(hold.approval), /Linear request failed/);
+  const meta = JSON.parse(readFileSync(join(recovery, "run.json")));
+  write("lost-timeout/run.json", { ...meta, workspace: join(root, "absent") });
+  assert.throws(() => postLost(hold.approval), /Preview the hold/);
+  const paused = JSON.parse(cli("scripts/review-loop.mjs", "show", recovery));
+  assert.match(paused.comments[1], /Checkout changed.*timed out.*F3, F4/);
+  postLost(paused.approval);
+  postLost(paused.approval);
+  const lost = JSON.parse(readFileSync(join(recovery, "independent-review.json")));
+  assert.deepEqual(creates().slice(initial), lost.rounds.at(-1).comments);
+  assert.equal(creates().length, initial + 2);
+  assert.equal(JSON.parse(readFileSync(join(root, creates()[initial]))).body, expectedBody);
+  assert.match(
+    JSON.parse(readFileSync(join(root, creates()[initial + 1]))).body,
+    /timed out.*F3, F4/,
+  );
+  assert.ok(!existsSync(join(root, "writes")));
   cli("scripts/review-loop.mjs", "post", root, hold.approval);
   cli("scripts/review-loop.mjs", "post", root, hold.approval);
+  assert.equal(creates().length, initial + 4);
   denyActual(root);
   const finished = JSON.parse(readFileSync(ledger));
   const ids = finished.rounds.at(-1).comments;
@@ -716,7 +760,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     ...first,
     criterion: "Second",
     workflow: "Restart and read the saved receipt.json from disk",
-    result: "Restart restored the original ID from receipt.json",
+    result: "Restart restored the original ID from receipt.json [receipt.entries=1]",
   };
   const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
   const assessment = report().assessments[0];
@@ -824,4 +868,58 @@ test("interrupted attempt can post a hold without a workspace", async (t) => {
   assert.equal(preview.decision, "hold");
   await main(["post", root, preview.approval], async (_, item) => item.id);
   assert.equal(JSON.parse(readFileSync(file)).rounds[0].attempt, "attempt");
+});
+
+test("unsafe inputs identify the source without repeating private text", () => {
+  const secret = "bearer private";
+  assert.throws(
+    () => turn(state(), report(), { builder: secret }),
+    /^Error: Unsafe or missing builder identity$/,
+  );
+  assert.throws(
+    () => turn(state(), report(), { model: secret }),
+    /^Error: Unsafe or missing builder model$/,
+  );
+  assert.throws(
+    () => turn(state(), { ...report(), summary: secret }),
+    /^Error: Unsafe or missing reviewer text$/,
+  );
+});
+
+test("a named target alone cannot substantiate a criterion, reply or assessment", () => {
+  const generic = {
+    target: "fixture.test",
+    workflow: "Run fixture.test and inspect its result",
+    expected: "The fixture.test should work",
+    result: "The fixture.test checks succeeded",
+    check: "node --test",
+  };
+  assert.throws(
+    () => turn(state(), report(), { evidence: [{ ...input.evidence[0], ...generic }] }),
+    /criterion-specific/,
+  );
+  const s = state();
+  turn(s, report([finding("moderate")]));
+  assert.throws(
+    () =>
+      turn(s, report([], ["F1"]), {
+        head: "c".repeat(40),
+        answers: {
+          F1: {
+            ...generic,
+            dispute: false,
+            response: "Made the necessary changes in fixture.test",
+          },
+        },
+      }),
+    /affected location/,
+  );
+  const r = report();
+  r.assessments[0].basis = "The receipt.json behaved as expected";
+  assert.throws(() => turn(state(), r), /assessment/);
+  const mismatch = {
+    ...input.evidence[0],
+    expected: "The receipt.json file should contain two entries [receipt.entries=2]",
+  };
+  assert.throws(() => turn(state(), report(), { evidence: [mismatch] }), /assessment/);
 });
