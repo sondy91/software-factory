@@ -97,6 +97,14 @@ defmodule FactoryCleanup do
 
   # The supervisor can opt into the same preview and exact-token checks.
   def reconcile(root, ops \\ {&idle?/1, &live_evidence/3}) do
+    if absent(root) or absent(Path.join(dir(root), "dispatches")) do
+      []
+    else
+      next_dispatch(root, ops)
+    end
+  end
+
+  defp next_dispatch(root, ops) do
     ids =
       Path.join(dir(root), "dispatches")
       |> dir()
@@ -286,6 +294,29 @@ defmodule FactoryCleanup do
     pending = Path.join(r, "cleanup.pending")
 
     inode = File.lstat!(meta).inode
+    registrations = Path.join(meta, "worktrees")
+
+    unless absent(registrations) do
+      for entry <- File.ls!(dir(registrations)) do
+        folder = dir(Path.join(registrations, entry))
+
+        for name <- ~w(gitdir commondir HEAD) do
+          check(
+            File.lstat!(Path.join(folder, name)).type == :regular,
+            "invalid registration pointer"
+          )
+        end
+
+        check(
+          File.read!(Path.join(folder, "commondir")) == "../..\n" and
+            Path.expand("../..", folder) == meta,
+          "foreign common directory"
+        )
+
+        check(absent(Path.join(folder, "config.worktree")), "registration configuration")
+      end
+    end
+
     trees = git(repo, ["worktree", "list", "--porcelain"]) |> String.split("\n\n")
 
     kind =

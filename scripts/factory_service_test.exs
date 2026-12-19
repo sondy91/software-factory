@@ -30,6 +30,38 @@ defmodule FactoryServiceTest do
     assert %{error: _} = FactoryService.cleanup_result(nil, [], root, "fixture", 100)
   end
 
+  test "fresh queue permits first and subsequent dispatch through real cleanup", %{root: root} do
+    checkout = Path.dirname(__DIR__)
+    File.write!(root <> "/service.json", JSON.encode!(%{cleanup_after_merge: true}))
+
+    for _ <- 1..2 do
+      result =
+        FactoryService.dispatch_after_cleanup(
+          root,
+          checkout,
+          fn args ->
+            FactoryService.cleanup_result(
+              System.find_executable("env"),
+              [
+                "-u",
+                "FACTORY_CLEANUP_TEST",
+                "HOME=" <> root,
+                "elixir",
+                "scripts/factory_cleanup.exs" | args
+              ],
+              checkout,
+              "fixture",
+              15000
+            )
+          end,
+          fn -> :dispatched end
+        )
+
+      assert result == :dispatched
+      refute File.exists?(root <> "/cleanup-running")
+    end
+  end
+
   test "dispatch survives preview failure but fences uncertain deletion across restarts", %{
     root: root
   } do

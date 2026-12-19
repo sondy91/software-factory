@@ -363,6 +363,20 @@ defmodule FactoryCleanupTest do
 
   for stale <- [true, false] do
     @tag linked: true
+    test "foreign common directory holds before registration inspection stale=#{stale}", c do
+      reg = git(c.p, ["rev-parse", "--absolute-git-dir"])
+      if unquote(stale), do: File.rm_rf!(c.p)
+      plan = sweep(c)
+      target = c.r <> "/foreign"
+      git(c.s, ["clone", "--quiet", "--no-local", c.s, target])
+      File.write!(reg <> "/commondir", target <> "/.git\n")
+      assert sweep(c).reason == "foreign common directory"
+      assert sweep(c, [plan.token]).decision == :hold
+      assert File.dir?(reg)
+      assert File.dir?(target <> "/.git")
+    end
+
+    @tag linked: true
     test "protect registration state and unpublished objects stale=#{stale}", c do
       reg = git(c.p, ["rev-parse", "--absolute-git-dir"])
       git(c.p, ["commit", "--allow-empty", "-m", "unpublished"])
