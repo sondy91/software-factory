@@ -27,10 +27,14 @@ defmodule FactoryCleanupTest do
   setup context do
     {tmp, 0} = System.cmd("pwd", ["-P"], cd: System.tmp_dir!())
 
-    root =
-      Path.join(String.trim(tmp), "cleanup-#{Base.encode16(:crypto.strong_rand_bytes(10))}/queue")
+    home = Path.join(String.trim(tmp), "cleanup-#{Base.encode16(:crypto.strong_rand_bytes(10))}")
 
-    on_exit(fn -> File.rm_rf!(Path.dirname(root)) end)
+    root =
+      if context[:command],
+        do: Path.join(home, "Library/Application Support/SoftwareFactory/queue"),
+        else: Path.join(home, "queue")
+
+    on_exit(fn -> File.rm_rf!(home) end)
     d = root <> "/dispatches/" <> @id
     r = root <> "/runs/AS-999-1111111111111111"
     p = r <> "/work/AS-999"
@@ -110,7 +114,95 @@ defmodule FactoryCleanupTest do
     }
 
     save(r <> "/merge.json", evidence)
-    %{root: root, d: d, r: r, p: p, s: s, evidence: evidence}
+    %{home: home, root: root, d: d, r: r, p: p, s: s, evidence: evidence}
+  end
+
+  @tag command: true
+  test "reconciliation command checks live processes and external evidence before retirement",
+       c do
+    home = c.home
+    tip = c.evidence.approved_head
+    release = Path.dirname(c.root) <> "/service/revisions/keep"
+    File.mkdir_p!(release)
+    File.write!(release <> "/fixture", "keep")
+
+    save(home <> "/pr", [
+      %{
+        number: 1,
+        isCrossRepository: false,
+        headRefName: @branch,
+        headRefOid: tip,
+        baseRefName: "main",
+        state: "MERGED",
+        mergedAt: "2026-01-02T00:00:00Z",
+        mergeCommit: %{oid: c.evidence.merge_sha},
+        commits: [%{oid: tip}],
+        latestReviews: [
+          %{state: "APPROVED", commit: %{oid: tip}, submittedAt: "2026-01-01T00:00:00Z"}
+        ],
+        statusCheckRollup: [
+          %{name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS"}
+        ],
+        body:
+          "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `#{tip}`\n\n## Operator-reviewed test evidence\n\nFixture passed"
+      }
+    ])
+
+    save(home <> "/compare", %{merge_base_commit: %{sha: c.evidence.merge_sha}})
+
+    File.write!(home <> "/gh", ~S"""
+    #!/bin/sh
+    if [ "$1" = api ]; then cat "$HOME/compare"; else cat "$HOME/pr"; fi
+    """)
+
+    File.chmod!(home <> "/gh", 0o700)
+
+    File.write!(home <> "/fixture.mjs", ~S"""
+    import fs from 'node:fs';
+    globalThis.fetch=async()=>Response.json({data:{issues:{nodes:[JSON.parse(fs.readFileSync(process.env.HOME+"/issue"))]}}});
+    """)
+
+    issue = fn state ->
+      save(home <> "/issue", %{
+        id: @id,
+        identifier: "AS-999",
+        team: %{id: "55b59153-cdcb-427a-aed2-52a5e1c475bb"},
+        project: %{id: c.evidence.project},
+        assignee: %{id: c.evidence.owner},
+        state: %{name: state},
+        inverseRelations: %{nodes: [], pageInfo: %{hasNextPage: false}}
+      })
+    end
+
+    run = fn ->
+      {out, 0} =
+        System.cmd("elixir", [Path.join(__DIR__, "factory_cleanup.exs"), "--reconcile"],
+          env: [
+            {"HOME", home},
+            {"PATH", home <> ":" <> System.get_env("PATH")},
+            {"NODE_OPTIONS", "--import=" <> home <> "/fixture.mjs"},
+            {"LINEAR_API_KEY", "fixture"},
+            {"FACTORY_CLEANUP_TEST", nil}
+          ]
+        )
+
+      JSON.decode!(out)
+    end
+
+    issue.("In Progress")
+    assert run.()["decision"] == "hold"
+    issue.("Done")
+
+    File.open!(c.p <> "/file", [:read], fn _ ->
+      assert run.()["reason"] == "active process or process inspection failed"
+    end)
+
+    assert File.dir?(c.p)
+    result = run.()
+    assert result["decision"] == "removed", inspect(result)
+    refute File.exists?(c.p)
+    assert File.regular?(c.r <> "/commit.json")
+    assert File.read!(release <> "/fixture") == "keep"
   end
 
   for linked <- [false, true] do
