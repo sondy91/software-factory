@@ -482,6 +482,88 @@ esac
   assert.equal(readFileSync(join(root, "writes"), "utf8"), "x");
   rmSync(join(root, "writes"));
   write("prs", []);
+  const sensitive = "password=" + "private-sentinel";
+  for (const [source, patch, summary] of [
+    ["builder identity", { builder: sensitive }],
+    ["builder model", { model: sensitive }],
+    ["reviewer text", {}, "assistant: private-sentinel"],
+  ]) {
+    const dir = join(root, source);
+    mkdirSync(dir);
+    write(source + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+    write(source + "/review-input.json", { ...input, base, head: first, ...patch });
+    write("response", { ...report(), summary: summary ?? "valid summary" });
+    const before = creates().length;
+    const preview = JSON.parse(cli("scripts/review-loop.mjs", "run", dir));
+    assert.equal(preview.decision, "hold");
+    const expected = "Unsafe or missing " + source + " Open findings — none";
+    const load = () => JSON.parse(readFileSync(join(dir, "independent-review.json")));
+    assert.equal(load().rounds[0].intervention, expected);
+    assert.ok(load().stopped);
+    cli("scripts/review-loop.mjs", "post", dir, preview.approval);
+    assert.equal(creates().length, before + 1);
+    const rendered = JSON.parse(readFileSync(join(root, creates().at(-1)))).body;
+    assert.equal(
+      rendered,
+      "**Controller · Round 1 · " + first.slice(0, 12) + " · hold**\n\n" + expected,
+    );
+    assert.throws(() => requirePass(dir, id, issue, base, first));
+  }
+  const stopped = join(root, "stopped");
+  mkdirSync(stopped);
+  write("stopped/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("stopped/review-input.json", { ...input, base, head: first });
+  const initialState = {
+    ...state(),
+    id,
+    issue,
+    run: "test-run",
+    limit: 1,
+    reviewer: "gpt-6.3-astra",
+  };
+  write("stopped/independent-review.json", initialState);
+  write("response", report([finding("high"), finding("moderate", "F2")]));
+  const step = (mode, approval) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, stopped, ...(approval ? [approval] : [])));
+  const stop = step("run");
+  assert.equal(stop.decision, "hold");
+  assert.equal(stop.continuation, null);
+  step("post", stop.approval);
+  const renewal = step("show").continuation;
+  assert.throws(() => step("continue", stop.approval));
+  const restored = step("continue", renewal);
+  assert.equal(restored.outstanding, "F1, F2");
+  assert.throws(() => step("continue", renewal));
+  const resumed = JSON.parse(readFileSync(join(stopped, "independent-review.json")));
+  assert.equal(resumed.thread, restored.thread);
+  assert.equal(resumed.continuations[0].limit, 1);
+  const next = {
+    ...input,
+    base,
+    head: commit("repair"),
+    answers: { F1: answer("Persisted the original receipt"), F2: answer("Guarded a second write") },
+  };
+  assert.throws(() => turn(structuredClone(resumed), report(), next), /omitted/);
+  assert.throws(() => turn(structuredClone(resumed), report([], ["F1"]), next), /omitted/);
+  write("stopped/review-input.json", next);
+  write("response", report([], ["F1", "F2"]));
+  const pass = await main(["run", stopped], undefined, ({ packet }) => {
+    assert.deepEqual(
+      packet.prior[0].findings.map((f) => f.id),
+      ["F1", "F2"],
+    );
+    return {
+      session: "fresh",
+      model: resumed.reviewer,
+      tokens: 33,
+      report: report([], ["F1", "F2"]),
+    };
+  });
+  assert.equal(pass.decision, "pass");
+  step("post", pass.approval);
+  assert.equal(requirePass(stopped, id, issue, base, next.head), input.criteria);
+  for (const receipt of creates().slice(-2))
+    assert.equal(JSON.parse(readFileSync(join(root, receipt))).parent.id, restored.thread);
   const receipts = new Set();
   const post = async (_, item, retry) => {
     if (!retry) {
@@ -922,4 +1004,51 @@ test("a named target alone cannot substantiate a criterion, reply or assessment"
     expected: "The receipt.json file should contain two entries [receipt.entries=2]",
   };
   assert.throws(() => turn(state(), report(), { evidence: [mismatch] }), /assessment/);
+});
+
+test("private extras, generic measurements and contradictory repairs never reach review", () => {
+  let calls = 0;
+  const spy = () => {
+    calls++;
+    throw Error("transport called");
+  };
+  const generic = {
+    ...input.evidence[0],
+    target: "fixture.test",
+    workflow: "Run fixture.test and inspect its result",
+    expected: "The fixture.test should work [fixture.status=green]",
+    result: "The fixture.test checks succeeded [fixture.status=green]",
+  };
+  for (const bad of [
+    generic,
+    { ...input.evidence[0], transcript: "user: private-sentinel" },
+    { ...input.evidence[0], check: "node --test password=private-sentinel" },
+  ])
+    assert.throws(() =>
+      reviewRound(
+        state(),
+        {
+          ...input,
+          criteria: input.criteria + "\n* Second",
+          evidence: [input.evidence[0], { ...bad, criterion: "Second" }],
+        },
+        spy,
+      ),
+    );
+  const s = state();
+  turn(s, report([finding("moderate")]));
+  const valid = JSON.parse(
+    readFileSync("docs/INDEPENDENT-REVIEW.md", "utf8").match(/`(\{"F1":.*?\})`/)[1],
+  );
+  const next = { ...input, head: "e".repeat(40), answers: valid };
+  for (const extra of [
+    { raw: "assistant: private-sentinel" },
+    { result: valid.F1.result.replace("=0", "=2") },
+  ])
+    assert.throws(
+      () => reviewRound(s, { ...next, answers: { F1: { ...valid.F1, ...extra } } }, spy),
+      /affected location/,
+    );
+  assert.equal(calls, 0);
+  assert.equal(turn(s, report([], ["F1"]), next).decision, "pass");
 });

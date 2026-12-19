@@ -10,11 +10,23 @@ const sha = /^[a-f0-9]{40}$/;
 function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
+const privateContent =
+  /\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+function exactFields(value, fields) {
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join(" ") === fields.split(" ").sort().join(" ") &&
+    fields.split(" ").every((k) => Object.hasOwn(value, k))
+  );
+}
 function text(value, field = "reviewer text") {
   requireThat(
     typeof value === "string" &&
       value.trim() &&
       value.length <= 1200 &&
+      !privateContent.test(value) &&
       !/[\x00-\x1f]|bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)|https?:|@|!\[|\]\(/i.test(
         value,
       ),
@@ -25,7 +37,8 @@ function text(value, field = "reviewer text") {
 
 export function decide(report, previous = []) {
   requireThat(
-    ["pass", "repair", "hold"].includes(report.verdict) &&
+    exactFields(report, "verdict summary assessments findings resolved") &&
+      ["pass", "repair", "hold"].includes(report.verdict) &&
       Array.isArray(report.findings) &&
       Array.isArray(report.resolved),
     "Invalid verdict",
@@ -34,7 +47,11 @@ export function decide(report, previous = []) {
   const seen = new Set();
   for (const f of report.findings) {
     requireThat(
-      /^F[1-9]\d*$/.test(f.id) && !seen.has(f.id) && severities.includes(f.severity),
+      exactFields(f, "id severity location problem fix verify") &&
+        typeof f.id === "string" &&
+        /^F[1-9]\d*$/.test(f.id) &&
+        !seen.has(f.id) &&
+        severities.includes(f.severity),
       "Invalid finding",
     );
     seen.add(f.id);
@@ -43,7 +60,9 @@ export function decide(report, previous = []) {
   const old = previous.at(-1)?.findings ?? [];
   for (const id of report.resolved) {
     requireThat(
-      !seen.has(id) && previous.some((r) => r.findings.some((f) => f.id === id)),
+      typeof id === "string" &&
+        !seen.has(id) &&
+        previous.some((r) => r.findings.some((f) => f.id === id)),
       "Unknown or conflicting resolution",
     );
     seen.add(id);
@@ -67,8 +86,8 @@ function measurement(value) {
   const match = /\[([a-z][a-z0-9_.-]{2,60})=([a-z0-9_.:/-]{1,100})\]$/i.exec(text(value));
   if (
     !match ||
-    /^(?:tests?|checks?|status|result|outcome|success|passed|works?)$/i.test(match[1]) ||
-    /^(?:ok|passed|success|succeeded|works?|verified|expected)$/i.test(match[2])
+    /(?:^|[._-])(?:tests?|checks?|status|result|outcome|success|passed|works?)$/i.test(match[1]) ||
+    /^(?:ok|green|passed|success|succeeded|works?|verified|expected)$/i.test(match[2])
   )
     return null;
   return match;
@@ -79,6 +98,7 @@ function hasObservation(entry) {
     const expected = measurement(entry.expected);
     const observed = measurement(entry.result);
     if (!expected || !observed || expected[1] !== observed[1]) return false;
+    if (entry.response !== undefined && !entry.dispute && expected[0] !== observed[0]) return false;
     if (
       entry.response !== undefined &&
       (!text(entry.response).includes(observed[1]) || !entry.response.includes(target))
@@ -118,7 +138,7 @@ function validCheck(value, field) {
 export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
   const { rounds, deadline, limit, budget } = state;
-  const prev = rounds.at(-1);
+  const prev = rounds.findLast((r) => r.report);
   requireThat(!state.stopped, "Review paused");
   requireThat(rounds.length < limit, "Review paused. Round limit reached");
   requireThat(now() < deadline, "Review paused. Deadline reached");
@@ -127,6 +147,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
   );
+  requireThat(!privateContent.test(criteria), "Unsafe criterion text");
   const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
   const items = Array.from(section?.matchAll(/^ *(?:[-*]|\d+\.) +(.+)$/gm) ?? [], (m) =>
     m[1].trim(),
@@ -140,7 +161,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const workflows = new Set();
   for (const [i, entry] of evidence.entries()) {
     requireThat(
-      hasObservation(entry),
+      exactFields(entry, "criterion workflow expected result check target") &&
+        hasObservation(entry),
       "Include a criterion-specific action, expected behavior and observed result",
     );
     requireThat(
@@ -170,7 +192,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       "Unknown reply",
     );
     requireThat(
-      hasObservation(reply),
+      exactFields(reply, "response dispute expected result check target") && hasObservation(reply),
       "Identify the affected location and record verification for each reply",
     );
     const { response, check, result, dispute } = reply ?? {};
@@ -194,7 +216,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   }
   const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
-  if (rounds.some((r) => r.head === head && r.base === base)) {
+  if (rounds.some((r) => r.report && r.head === head && r.base === base)) {
     requireThat(
       prev.head === head &&
         blocking.length &&
@@ -204,9 +226,22 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
   }
   requireThat(
-    !disputes.some((id) => prev.answers[id]?.dispute),
+    !disputes.some((id) => prev?.answers?.[id]?.dispute),
     "Repeated disagreement. Operator decision required",
   );
+  const prior = rounds.map((r) => r.report).filter(Boolean);
+  for (const [i, report] of prior.entries()) {
+    decide(report, prior.slice(0, i));
+    for (const a of report.assessments) {
+      requireThat(
+        exactFields(a, "number verified basis") &&
+          Number.isSafeInteger(a.number) &&
+          typeof a.verified === "boolean",
+        "Invalid prior assessment",
+      );
+      text(a.basis);
+    }
+  }
   const packet = {
     issue: state.issue,
     base,
@@ -215,7 +250,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     evidence,
     diff,
     answers,
-    prior: rounds.map((r) => r.report),
+    prior,
   };
   const remaining = deadline - now();
   requireThat(remaining > 0, "Review paused. Deadline reached");
@@ -242,6 +277,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       assessments?.length === count &&
         assessments.every(
           (a, i) =>
+            exactFields(a, "number verified basis") &&
             a.number === i + 1 &&
             observedResult(a.basis) &&
             a.basis.includes(evidence[i].target) &&
@@ -368,7 +404,10 @@ export function ready(state, { issue, base, head, criteria }) {
     r.report.assessments.every((a) => a.verified === true) &&
     decide(
       r.report,
-      state.rounds.slice(0, -1).map((x) => x.report),
+      state.rounds
+        .slice(0, -1)
+        .map((x) => x.report)
+        .filter(Boolean),
     ) === "pass" &&
     r.base === base &&
     r.head === head &&
@@ -519,7 +558,42 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
     const last = state.rounds.at(-1);
     const approvalFor = (r) =>
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
-    if (mode === "interrupt") {
+    const renewal = () =>
+      state.stopped &&
+      last &&
+      !state.pending &&
+      !state.attempt &&
+      state.thread &&
+      last.comments.length === messages(last).length
+        ? digest(["continue", state])
+        : null;
+    if (mode === "continue") {
+      requireThat(
+        approval && approval === renewal(),
+        "Reconcile the stopped ledger and approve its continuation",
+      );
+      (state.continuations ??= []).push({
+        approval,
+        after: last.number,
+        thread: state.thread,
+        outstanding: openIds(last),
+        deadline: state.deadline,
+        budget: state.budget,
+        limit: state.limit,
+        spent: state.spent,
+      });
+      state.stopped = false;
+      state.deadline = Date.now() + 86400000;
+      state.limit = state.rounds.length + 8;
+      state.budget = state.spent + 400000;
+      save();
+      return {
+        run: state.run,
+        thread: state.thread,
+        after: last.number,
+        outstanding: openIds(last),
+      };
+    } else if (mode === "interrupt") {
       requireThat(
         state.attempt && approval === state.attempt.id && !state.pending,
         "Confirm the interrupted attempt ID after process reconciliation",
@@ -662,6 +736,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Missing criterion assessment",
             "Provide a finding response, check and observed result",
             "Reply to each blocking finding",
+            "Unsafe criterion text",
             "Unknown reply",
             "Unsafe or missing reviewer text",
             "Unsafe or missing builder identity",
@@ -736,7 +811,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         beforeWrite,
         verifySnapshot,
       );
-    } else requireThat(mode === "show", "Use run, show or post");
+    } else requireThat(mode === "show", "Use run, show, post, interrupt or continue");
     const result = state.rounds.at(-1);
     if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
     if (result)
@@ -744,6 +819,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         decision: result.decision,
         comments: messages(result),
         approval: approvalFor(result),
+        continuation: renewal(),
       };
   } finally {
     rmdirSync(lock);
