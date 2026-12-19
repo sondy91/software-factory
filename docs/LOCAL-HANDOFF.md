@@ -21,6 +21,7 @@ For a blocked queue ticket use the original absolute run directory in both comma
 ```sh
 elixir "$handoff" save "$RUN_ROOT"
 elixir "$handoff" plan "$RUN_ROOT" inkling-2-mini:26b-a5b-nvfp4
+elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST inkling-2-mini:26b-a5b-nvfp4
 elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST inkling-2-mini:26b-a5b-nvfp4
 ```
 
@@ -33,3 +34,7 @@ If preflight fails, check the server and exact installed tag with `codex-local s
 For live verification record the hosted session, observed local model from Codex and the local server, resulting diff and independently rerun checks in operator evidence. An intent or zero exit alone cannot establish completion. Use normal snapshot, resolution, review and publication gates. Follow the [continuation reconciliation procedure](SCOPED-ACCESS.md) before delivery.
 
 In AS-100, hosted Codex prepared the handoff. Ollama loaded `qwen3.8:27b-mlx` and ran the 11 baseline continuation tests, then reached the deadline before editing. After process and claim reconciliation, `mtplx/mtplx-qwen4-35b-a3b-optimized-speed` added a checkpoint mismatch assertion in the same workspace and passed the 11 tests. This proves local completion with MTPLX. Ollama-only completion remains unverified.
+
+For factory work, only the isolated operator may record the explicit workspace-write decision. Use `deny` to decline. A grant expires in ten minutes and is consumed once. A prior scoped access request or journal disallows this path. A read decision never authorizes a local writer.
+
+After a failed or timed-out attempt, stop all descendants, reconcile the issue claim and inspect the controller and writer locks. Archive the local decision, consumption record, intent and checkpoint together in a new private attempt directory after review. Preserve the original dispatch, report and all scoped access records. A retry requires a new checkpoint and decision. Never clear a denial to retry without a new operator decision.

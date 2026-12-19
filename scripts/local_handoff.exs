@@ -187,6 +187,24 @@ defmodule LocalHandoff do
     |> Base.encode16(case: :lower)
   end
 
+  def decide(root, model, digest, verdict)
+      when verdict in ["approve", "deny"] and root != "manual" do
+    {_, _, b} = context(root)
+    unless approval(root, model) == digest, do: raise("Plan changed")
+
+    File.write!(
+      Path.join(root, "local-decision.json"),
+      JSON.encode!(%{
+        operation: "local.workspace-write",
+        session: b["session"],
+        digest: digest,
+        verdict: verdict,
+        expires: System.system_time(:second) + 600
+      }),
+      [:exclusive, :sync]
+    )
+  end
+
   defp with_claim(nil, _attempt, fun), do: fun.()
 
   defp with_claim(b, attempt, fun) do
@@ -255,15 +273,7 @@ defmodule LocalHandoff do
                do: raise("Checkpoint changed while acquiring claim")
 
         if b do
-          {:ok, pid, request} = FactoryRun.continuation_session!(b, :local, approved)
-
-          try do
-            :ok = WorkerAccess.decide(pid, request, :approve)
-            {:ok, %{base_sha: base}} = WorkerAccess.execute(pid, request)
-            true = base == JSON.decode!(b["source"])["base_sha"]
-          after
-            GenServer.stop(pid)
-          end
+          :ok = FactoryRun.continuation_session!(b, :local, approved)
         end
 
         File.write!(
@@ -305,6 +315,9 @@ defmodule LocalHandoff do
       "Local session exited with requested model #{model}. Review changes and verify checks."
     )
   end
+
+  def main(["decide", root, verdict, digest | models]) when length(models) <= 1,
+    do: decide(root, List.first(models, @model), digest, verdict)
 
   def main(["save", target]) do
     save(target, Map.new(@fields, fn key -> {key, IO.gets("#{key}> ") |> String.trim()} end))

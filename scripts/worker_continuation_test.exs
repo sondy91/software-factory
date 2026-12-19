@@ -90,7 +90,7 @@ defmodule WorkerContinuationTest do
     %{root: root, workspace: workspace, work: work, r: r, bin: bin}
   end
 
-  for mode <- [:success, :failure, :busy] do
+  for mode <- [:success, :failure, :busy, :denied] do
     @tag launch: mode
     test "local checkpoint and claimed launch #{mode}", c do
       git = fn args -> {_, 0} = System.cmd("git", args, cd: c.workspace) end
@@ -202,7 +202,29 @@ defmodule WorkerContinuationTest do
 
       File.rm!(c.root <> "/access-session.jsonl")
 
+      File.write!(c.workspace <> "/.factory-worker-access.json", JSON.encode!(c.r))
+      assert_raise RuntimeError, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+      File.rm!(c.workspace <> "/.factory-worker-access.json")
+      refute File.exists?(c.root <> "/args")
+
+      LocalHandoff.decide(
+        c.root,
+        "fixture:1",
+        approved,
+        if(c.launch == :denied, do: "deny", else: "approve")
+      )
+
       case c.launch do
+        :denied ->
+          assert_raise RuntimeError, ~r/denied/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", approved)
+          end
+
+          refute File.exists?(c.root <> "/args")
+          refute File.exists?(claim)
+          refute File.exists?(c.work <> "/.controller-lock")
+          refute File.exists?(c.root <> "/continuation.json")
+
         :busy ->
           File.mkdir_p!(claim)
 
@@ -244,15 +266,23 @@ defmodule WorkerContinuationTest do
     end
   end
 
-  test "denied local continuation cannot consume or recreate authorization", c do
-    File.rm!(c.workspace <> "/.factory-worker-access.json")
-    b = FactoryRun.stopped_worker!(c.root)
-    {:ok, pid, request} = FactoryRun.continuation_session!(b, :local, String.duplicate("a", 64))
-    :ok = WorkerAccess.decide(pid, request, :deny)
-    assert {:error, :not_approved} = WorkerAccess.execute(pid, request)
-    GenServer.stop(pid)
-    assert File.exists?(c.root <> "/access-session.jsonl")
-    refute File.exists?(c.root <> "/continuation.json")
+  test "hosted launcher backs off an occupied local workspace and unwinds ownership", c do
+    {_, 0} = System.cmd("git", ["init", "-q"], cd: c.workspace)
+    File.mkdir!(c.workspace <> "/.git/local-writer.lock")
+
+    {message, 1} =
+      System.cmd(
+        "bash",
+        [Path.join(__DIR__, "continue-worker.sh"), c.workspace, c.work, @issue, "test"],
+        stderr_to_stdout: true
+      )
+
+    assert message =~ "Local writer"
+    refute File.exists?(c.work <> "/.controller-lock")
+
+    refute File.exists?(
+             c.root <> "/Library/Application Support/SoftwareFactory/claims/" <> @issue
+           )
   end
 
   test "manual checkout with registry alias is rejected", c do
