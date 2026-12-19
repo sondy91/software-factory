@@ -124,6 +124,30 @@ defmodule FactoryCleanupTest do
     assert sweep(c, [plan.token]).decision == :hold
   end
 
+  test "retired files and administrative data retain writes through open handles", c do
+    plan = sweep(c)
+    a = File.open!(c.p <> "/file", [:append])
+    b = File.open!(c.p <> "/.git/info/exclude", [:append])
+    assert sweep(c, [plan.token]).decision == :removed
+
+    for f <- [a, b] do
+      IO.write(f, "late")
+      File.close(f)
+    end
+
+    for path <- ["files/file", "administration/info/exclude"] do
+      assert String.ends_with?(File.read!(c.r <> "/cleanup-retired/" <> path), "late")
+    end
+  end
+
+  test "service advances past a stalled dispatch", c do
+    other = "00000000-0000-0000-0000-000000000000"
+    File.mkdir!(c.root <> "/dispatches/" <> other)
+    ops = {fn _ -> true end, &evidence/3}
+    assert [%{decision: :hold}] = FactoryCleanup.reconcile(c.root, ops)
+    assert [%{decision: :removed}] = FactoryCleanup.reconcile(c.root, ops)
+  end
+
   test "automatic reconciliation rechecks evidence and holds a revoked approval", c do
     fresh = fn id, key, run ->
       current = evidence(id, key, run)

@@ -67,9 +67,13 @@ defmodule FactoryCleanup do
   end
 
   def sweep(root, approvals \\ [], ops \\ {&idle?/1, &live_evidence/3}) do
+    selected(root, approvals, ops, :all)
+  end
+
+  defp selected(root, approvals, ops, only) do
     dispatches = dir(Path.join(dir(root), "dispatches"))
 
-    for id <- File.ls!(dispatches), Regex.match?(@uuid, id) do
+    for id <- File.ls!(dispatches), Regex.match?(@uuid, id), only == :all or id == only do
       dispatch = Path.join(dispatches, id)
 
       try do
@@ -93,9 +97,31 @@ defmodule FactoryCleanup do
 
   # The supervisor can opt into the same preview and exact-token checks.
   def reconcile(root, ops \\ {&idle?/1, &live_evidence/3}) do
-    preview = sweep(root, [], ops)
-    approvals = for %{decision: :remove, token: token} <- preview, do: token
-    if approvals == [], do: preview, else: sweep(root, approvals, ops)
+    ids =
+      Path.join(dir(root), "dispatches")
+      |> dir()
+      |> File.ls!()
+      |> Enum.filter(&Regex.match?(@uuid, &1))
+      |> Enum.sort()
+
+    cursor = Path.join(root, "cleanup.cursor")
+    previous = if absent(cursor), do: "", else: File.read!(cursor)
+
+    case Enum.find(ids, List.first(ids), &(&1 > previous)) do
+      nil ->
+        []
+
+      id ->
+        # Advance before external calls so a slow dispatch cannot starve the rest.
+        tmp = cursor <> "." <> Base.encode16(:crypto.strong_rand_bytes(12))
+        File.write!(tmp, id, [:exclusive, :sync])
+        File.rename!(tmp, cursor)
+
+        case selected(root, [], ops, id) do
+          [%{decision: :remove, token: token}] -> selected(root, [token], ops, id)
+          rows -> rows
+        end
+    end
   end
 
   defp process(root, d, r, id, item, approvals, ops) do
@@ -472,16 +498,24 @@ defmodule FactoryCleanup do
     end
   end
 
-  # Share queue admission only for filesystem mutations. Never hold it across remote checks.
+  # The queue checks this issue's existing claim after acquiring admission.
+  # Never acquire the global dispatch lock in a cancellable cleanup process.
   defp exclusive!(root, action) do
-    active = Path.join(root, "active")
-    File.mkdir!(active)
-    inode = File.lstat!(active).inode
+    check(absent(Path.join(root, "active")), "active queue")
+    action.()
+  end
 
-    try do
-      action.()
-    after
-      if File.lstat!(active).inode == inode, do: File.rmdir!(active)
+  defp retire!(r, work, registration) do
+    archive = Path.join(r, "cleanup-retired")
+    File.mkdir!(archive)
+    File.chmod!(archive, 0o700)
+    # Rename the original inodes so even an open writer's final bytes are retained.
+    if work, do: File.rename!(work, Path.join(archive, "files"))
+
+    if registration do
+      File.rename!(registration, Path.join(archive, "registration"))
+    else
+      File.rename!(Path.join(archive, "files/.git"), Path.join(archive, "administration"))
     end
   end
 
@@ -505,7 +539,7 @@ defmodule FactoryCleanup do
 
       exclusive!(root, fn ->
         compare.()
-        File.rm_rf!(staged)
+        retire!(r, staged, nil)
       end)
     else
       if kind != :branch do
@@ -519,7 +553,7 @@ defmodule FactoryCleanup do
 
         exclusive!(root, fn ->
           compare.()
-          git(repo, ["worktree", "remove", "--", path])
+          retire!(r, if(kind == :linked, do: path), reg)
         end)
       end
 
