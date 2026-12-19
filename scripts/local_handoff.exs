@@ -93,7 +93,15 @@ defmodule LocalHandoff do
     data = Map.new(@fields, fn key -> {key, checked!(notes[key])} end)
     path = Path.join(root, "local-handoff.json")
 
-    bytes = JSON.encode!(Map.merge(identity(dir, b), data))
+    bytes =
+      JSON.encode!(
+        Map.put(
+          Map.merge(identity(dir, b), data),
+          "attempt",
+          Base.encode16(:crypto.strong_rand_bytes(16))
+        )
+      )
+
     tmp = path <> "." <> Base.encode16(:crypto.strong_rand_bytes(12))
 
     try do
@@ -236,13 +244,14 @@ defmodule LocalHandoff do
     claim!(b, :release)
   end
 
-  def start(target, model, approved) do
+  def start(target, model, approved, timeout \\ 300_000) when timeout in 1..300_000 do
     {root, dir, b} = context(target)
     data = JSON.decode!(File.read!(Path.join(root, "local-handoff.json")))
     notes = Map.new(@fields, fn key -> {key, checked!(data[key])} end)
 
-    unless data == Map.merge(identity(dir, b), notes),
-      do: raise("Checkpoint mismatch. Reconcile branch and run.")
+    unless is_binary(data["attempt"]) and Regex.match?(~r/\A[A-F0-9]{32}\z/, data["attempt"]) and
+             Map.delete(data, "attempt") == Map.merge(identity(dir, b), notes),
+           do: raise("Checkpoint mismatch. Reconcile branch and run.")
 
     preflight!(model)
     launcher = System.find_executable("codex-local") || raise "Install codex-local first"
@@ -268,7 +277,7 @@ defmodule LocalHandoff do
           manual!(dir)
         end
 
-        unless data == Map.merge(identity(dir, b), notes) and
+        unless Map.delete(data, "attempt") == Map.merge(identity(dir, b), notes) and
                  data == JSON.decode!(File.read!(Path.join(root, "local-handoff.json"))),
                do: raise("Checkpoint changed while acquiring claim")
 
@@ -298,7 +307,7 @@ defmodule LocalHandoff do
 
         args = [Path.join(__DIR__, "local-worker.sh"), dir, home, model, prompt]
 
-        code = FactoryRun.supervise!(System.find_executable("bash"), args, 300_000, :stdio)
+        code = FactoryRun.supervise!(System.find_executable("bash"), args, timeout, :stdio)
         if code != 0, do: raise("Reconcile local worker and retained intent before retry")
       end)
     rescue

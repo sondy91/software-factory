@@ -90,7 +90,7 @@ defmodule WorkerContinuationTest do
     %{root: root, workspace: workspace, work: work, r: r, bin: bin}
   end
 
-  for mode <- [:success, :failure, :busy, :denied, :expired, :consumed] do
+  for mode <- [:success, :failure, :busy, :denied, :expired, :consumed, :timeout] do
     @tag launch: mode
     test "local checkpoint and claimed launch #{mode}", c do
       git = fn args -> {_, 0} = System.cmd("git", args, cd: c.workspace) end
@@ -261,6 +261,36 @@ defmodule WorkerContinuationTest do
           refute File.exists?(c.root <> "/args")
           refute File.exists?(c.workspace <> "/.git/local-writer.lock")
 
+        :timeout ->
+          stub.("codex", ~S"""
+          (trap "" TERM HUP
+           for i in {1..300}; do
+             [[ -e "$HOME/release" ]] && break
+             sleep 0.05
+           done
+           touch "$HOME/finished") </dev/null >/dev/null 2>&1 &
+          wait
+          """)
+
+          assert_raise RuntimeError, ~r/deadline/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", approved, 700)
+          end
+
+          refute File.exists?(c.root <> "/finished")
+
+          assert_raise RuntimeError, ~r/Controller lock/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", approved)
+          end
+
+          File.touch!(c.root <> "/release")
+
+          assert Enum.any?(1..100, fn _ ->
+                   Process.sleep(40)
+                   File.exists?(c.root <> "/finished")
+                 end)
+
+          assert File.dir?(claim)
+
         :failure ->
           stub.("codex", "exit 7")
 
@@ -290,7 +320,7 @@ defmodule WorkerContinuationTest do
           end
       end
 
-      if c.launch in [:failure, :consumed, :denied] do
+      if c.launch in [:failure, :consumed, :denied, :timeout] do
         archive = c.root <> "/reconciled"
         File.mkdir!(archive)
 
@@ -300,17 +330,26 @@ defmodule WorkerContinuationTest do
           if File.exists?(path), do: File.rename!(path, Path.join(archive, file))
         end
 
-        if c.launch == :failure do
+        if c.launch in [:failure, :timeout] do
           File.rename!(claim, archive <> "/claim")
           File.rmdir!(c.work <> "/.controller-lock")
           File.rmdir!(c.workspace <> "/.git/local-writer.lock")
         end
 
         stub.("codex", ~S(touch "$HOME/restarted"))
-        LocalHandoff.save(c.root, Map.put(notes, "next", "reviewed retry"))
+        LocalHandoff.save(c.root, notes)
         fresh = LocalHandoff.approval(c.root, "fixture:1")
         refute fresh == approved
         assert_raise RuntimeError, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+        File.cp!(archive <> "/local-decision.json", c.root <> "/local-decision.json")
+
+        assert_raise RuntimeError, ~r/denied/, fn ->
+          LocalHandoff.start(c.root, "fixture:1", fresh)
+        end
+
+        refute File.exists?(c.root <> "/restarted")
+        refute File.exists?(c.root <> "/continuation.json")
+        File.rm!(c.root <> "/local-decision.json")
         LocalHandoff.decide(c.root, "fixture:1", fresh, "approve")
         LocalHandoff.start(c.root, "fixture:1", fresh)
         assert File.regular?(c.root <> "/restarted")
