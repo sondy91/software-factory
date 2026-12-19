@@ -90,7 +90,7 @@ defmodule WorkerContinuationTest do
     %{root: root, workspace: workspace, work: work, r: r, bin: bin}
   end
 
-  for mode <- [:success, :failure, :busy, :denied] do
+  for mode <- [:success, :failure, :busy, :denied, :expired, :consumed] do
     @tag launch: mode
     test "local checkpoint and claimed launch #{mode}", c do
       git = fn args -> {_, 0} = System.cmd("git", args, cd: c.workspace) end
@@ -207,6 +207,13 @@ defmodule WorkerContinuationTest do
       File.rm!(c.workspace <> "/.factory-worker-access.json")
       refute File.exists?(c.root <> "/args")
 
+      assert_raise RuntimeError, ~r/local-decision/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", approved)
+      end
+
+      refute File.exists?(c.root <> "/continuation.json")
+      refute File.exists?(c.root <> "/args")
+
       LocalHandoff.decide(
         c.root,
         "fixture:1",
@@ -215,6 +222,25 @@ defmodule WorkerContinuationTest do
       )
 
       case c.launch do
+        :expired ->
+          record = c.root <> "/local-decision.json"
+          decision = JSON.decode!(File.read!(record))
+          File.write!(record, JSON.encode!(%{decision | "expires" => 0}))
+
+          assert_raise RuntimeError, ~r/expired/, fn ->
+            LocalHandoff.start(c.root, "fixture:1", approved)
+          end
+
+          refute File.exists?(c.root <> "/continuation.json")
+          refute File.exists?(c.root <> "/args")
+
+        :consumed ->
+          File.cp!(c.root <> "/local-decision.json", c.root <> "/local-consumed.json")
+          assert_raise File.Error, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+          refute File.exists?(c.root <> "/continuation.json")
+          refute File.exists?(c.root <> "/args")
+          refute File.exists?(claim)
+
         :denied ->
           assert_raise RuntimeError, ~r/denied/, fn ->
             LocalHandoff.start(c.root, "fixture:1", approved)
@@ -263,6 +289,135 @@ defmodule WorkerContinuationTest do
             LocalHandoff.start(c.root, "fixture:1", approved)
           end
       end
+
+      if c.launch in [:failure, :consumed, :denied] do
+        archive = c.root <> "/reconciled"
+        File.mkdir!(archive)
+
+        for file <-
+              ~w(continuation.json local-decision.json local-consumed.json local-handoff.json) do
+          path = Path.join(c.root, file)
+          if File.exists?(path), do: File.rename!(path, Path.join(archive, file))
+        end
+
+        if c.launch == :failure do
+          File.rename!(claim, archive <> "/claim")
+          File.rmdir!(c.work <> "/.controller-lock")
+          File.rmdir!(c.workspace <> "/.git/local-writer.lock")
+        end
+
+        stub.("codex", ~S(touch "$HOME/restarted"))
+        LocalHandoff.save(c.root, Map.put(notes, "next", "reviewed retry"))
+        fresh = LocalHandoff.approval(c.root, "fixture:1")
+        refute fresh == approved
+        assert_raise RuntimeError, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+        LocalHandoff.decide(c.root, "fixture:1", fresh, "approve")
+        LocalHandoff.start(c.root, "fixture:1", fresh)
+        assert File.regular?(c.root <> "/restarted")
+        assert File.regular?(archive <> "/local-decision.json")
+      end
+    end
+  end
+
+  for first <- [:local, :hosted] do
+    @tag first: first
+    test "real launchers allow only #{first} writer when starts overlap", c do
+      base = c.root <> "/manual"
+      dir = base <> "/work/example"
+      File.mkdir_p!(dir)
+      File.mkdir_p!(base <> "/upstream/elixir")
+      File.mkdir_p!(base <> "/scratch")
+      File.mkdir_p!(c.root <> "/home")
+      File.touch!(c.root <> "/home/config.toml")
+      {_, 0} = System.cmd("git", ~w(init -q -b ordinary), cd: dir)
+
+      {_, 0} =
+        System.cmd(
+          "git",
+          ~w(-c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m base),
+          cd: dir
+        )
+
+      stub = fn name, body ->
+        path = Path.join(c.bin, name)
+        File.write!(path, "#!/bin/bash\n" <> body)
+        File.chmod!(path, 0o700)
+      end
+
+      real_git = System.find_executable("git")
+
+      stub.(
+        "git",
+        ~s(if [[ "$2" == *"/upstream" ]]; then echo be10a1b79df723d6d7612b5651c8522704dafb2e; exit 0; fi\nexec "#{real_git}" "$@")
+      )
+
+      stub.("node", "exit 0")
+      stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
+      stub.("codex-local", "exit 1")
+
+      pause = ~S"""
+      echo launched >> "$HOME/started"
+      for i in {1..200}; do
+        [[ -e "$HOME/release" ]] && exit 0
+        sleep 0.05
+      done
+      exit 1
+      """
+
+      stub.("codex", pause)
+      stub.("mise", ~S([[ "$*" == *bin/symphony* ]] || exit 0) <> "\n" <> pause)
+      script = Path.join(__DIR__, "run-symphony-eval.sh")
+
+      hosted = fn ->
+        System.cmd(
+          "bash",
+          [
+            script,
+            base <> "/upstream",
+            base <> "/scratch",
+            base <> "/work",
+            @issue,
+            "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
+          ],
+          stderr_to_stdout: true
+        )
+      end
+
+      File.cd!(dir, fn ->
+        notes = Map.new(~w(task changes tests remaining next), &{&1, "manual test"})
+        LocalHandoff.save("manual", notes)
+        digest = LocalHandoff.approval("manual", "fixture:1")
+        local = fn -> LocalHandoff.start("manual", "fixture:1", digest) end
+        first = c.first
+        task = Task.async(if(first == :local, do: local, else: hosted))
+
+        assert Enum.any?(1..100, fn _ ->
+                 Process.sleep(40)
+                 File.exists?(c.root <> "/started")
+               end)
+
+        if first == :local do
+          assert {msg, 1} = hosted.()
+          assert msg =~ "Local writer"
+        else
+          assert_raise RuntimeError, ~r/Hosted controller|Claimed workspace/, local
+        end
+
+        assert File.read!(c.root <> "/started") == "launched\n"
+        File.touch!(c.root <> "/release")
+        result = Task.await(task)
+        if first == :hosted, do: assert(match?({_, 0}, result))
+        refute File.exists?(base <> "/work/.controller-lock")
+        refute File.exists?(dir <> "/.git/local-writer.lock")
+
+        if first == :local do
+          assert {_, 0} = hosted.()
+        else
+          local.()
+        end
+
+        assert File.read!(c.root <> "/started") == "launched\nlaunched\n"
+      end)
     end
   end
 

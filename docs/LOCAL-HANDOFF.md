@@ -37,4 +37,23 @@ In AS-100, hosted Codex prepared the handoff. Ollama loaded `qwen3.8:27b-mlx` an
 
 For factory work, only the isolated operator may record the explicit workspace-write decision. Use `deny` to decline. A grant expires in ten minutes and is consumed once. A prior scoped access request or journal disallows this path. A read decision never authorizes a local writer.
 
-After a failed or timed-out attempt, stop all descendants, reconcile the issue claim and inspect the controller and writer locks. Archive the local decision, consumption record, intent and checkpoint together in a new private attempt directory after review. Preserve the original dispatch, report and all scoped access records. A retry requires a new checkpoint and decision. Never clear a denial to retry without a new operator decision.
+After a failed or timed-out attempt, stop all descendants, reconcile the issue claim and inspect the controller and writer locks. If consumption succeeded but intent creation failed, the decision is spent even when no intent exists. Record which files exist and archive only the present local decision, consumption record, intent and checkpoint together in a new private attempt directory after review. Preserve the original dispatch, report and all scoped access records. A retry requires a new checkpoint and decision. Never clear a denial to retry without a new operator decision.
+
+## macOS sandbox verification
+
+From a disposable Git checkout, run this probe under the trusted local profile. It should create `allowed` and deny both the protected Git write and loopback bind. Check tool integrations separately. This probes the Codex command sandbox, while provider requests run in the client.
+
+```sh
+codex sandbox -c 'sandbox_mode="workspace-write"' -c sandbox_workspace_write.network_access=false -- python3 - <<'PY'
+import pathlib
+import socket
+pathlib.Path("allowed").touch()
+for operation in (lambda: pathlib.Path(".git/forbidden").touch(),
+                  lambda: socket.socket().bind(("127.0.0.1", 0))):
+    try:
+        operation()
+    except PermissionError:
+        continue
+    raise RuntimeError("sandbox permitted a prohibited operation")
+PY
+```
