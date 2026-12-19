@@ -30,6 +30,44 @@ defmodule FactoryServiceTest do
     assert %{error: _} = FactoryService.cleanup_result(nil, [], root, "fixture", 100)
   end
 
+  test "dispatch survives preview failure but fences uncertain deletion across restarts", %{
+    root: root
+  } do
+    File.mkdir!(root <> "/scripts")
+    File.touch!(root <> "/scripts/factory_cleanup.exs")
+
+    config = fn enable ->
+      File.write!(root <> "/service.json", JSON.encode!(%{cleanup_after_merge: enable}))
+    end
+
+    dispatch = fn fun ->
+      FactoryService.dispatch_after_cleanup(root, root, fun, fn -> :dispatched end)
+    end
+
+    config.(false)
+    File.mkdir!(root <> "/cleanup-preview.json")
+    assert :dispatched = dispatch.(fn [] -> [] end)
+    config.(true)
+    assert :dispatched = dispatch.(fn ["--reconcile"] -> [] end)
+
+    assert {"held", _} =
+             dispatch.(fn _ ->
+               FactoryService.cleanup_result(
+                 "/bin/sh",
+                 ["-c", "exec sleep 10"],
+                 root,
+                 "test",
+                 300
+               )
+             end)
+
+    assert {"held", _} = dispatch.(fn _ -> flunk("repeated action") end)
+    File.rmdir!(root <> "/cleanup-running")
+    File.rm!(root <> "/cleanup-results.json")
+    File.mkdir!(root <> "/cleanup-results.json")
+    assert {"held", _} = dispatch.(fn _ -> [] end)
+  end
+
   defp ops(main) do
     trace = fn step, sha -> send(self(), {step, sha}) end
 

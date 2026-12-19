@@ -279,6 +279,21 @@ defmodule FactoryCleanupTest do
     assert sweep(c).reason == "executable mode changed"
   end
 
+  test "stop when fresh evidence sees a write during metadata archival", c do
+    plan = sweep(c)
+
+    idle = fn root ->
+      if Path.wildcard(root <> "/cleanup-metadata-*") != [] do
+        File.write!(root <> "/cleanup.clone/late", "keep")
+      end
+
+      true
+    end
+
+    assert [%{decision: :hold}] = FactoryCleanup.sweep(c.root, [plan.token], {idle, &evidence/3})
+    assert File.read!(c.r <> "/cleanup.clone/late") == "keep"
+  end
+
   for stale <- [true, false] do
     @tag linked: true
     test "protect registration state and unpublished objects stale=#{stale}", c do

@@ -467,6 +467,7 @@ defmodule FactoryCleanup do
       check(verify.() == {:clone, staged, staged, inode, evidence}, "quarantine changed")
       # Preserve all administrative data, including nested operator files outside the index.
       archive_admin!(r, Path.join(staged, ".git"))
+      check(verify.() == {:clone, staged, staged, inode, evidence}, "changed during archive")
       File.rm_rf!(staged)
     else
       if kind != :branch do
@@ -476,6 +477,7 @@ defmodule FactoryCleanup do
               do: folder
 
         archive_admin!(r, reg)
+        check(verify.() == {kind, path, repo, inode, evidence}, "changed during archive")
         git(repo, ["worktree", "remove", "--", path])
       end
 
