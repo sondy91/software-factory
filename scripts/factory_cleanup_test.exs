@@ -294,6 +294,49 @@ defmodule FactoryCleanupTest do
     assert File.read!(c.r <> "/cleanup.clone/late") == "keep"
   end
 
+  for kind <- [:clone, :linked, :stale] do
+    @tag linked: kind != :clone
+    test "nested administrative write during archive holds #{kind}", c do
+      reg =
+        if unquote(kind) == :clone,
+          do: c.r <> "/cleanup.clone/.git",
+          else: git(c.p, ["rev-parse", "--absolute-git-dir"])
+
+      if unquote(kind) == :stale, do: File.rm_rf!(c.p)
+      plan = sweep(c)
+      late = reg <> "/logs/late"
+
+      idle = fn root ->
+        if Path.wildcard(root <> "/cleanup-metadata-*") != [] do
+          File.mkdir_p!(Path.dirname(late))
+          File.write!(late, "keep")
+        end
+
+        true
+      end
+
+      assert [%{decision: :hold}] =
+               FactoryCleanup.sweep(c.root, [plan.token], {idle, &evidence/3})
+
+      assert File.read!(late) == "keep"
+    end
+  end
+
+  test "queue admission during archive prevents removal", c do
+    plan = sweep(c)
+
+    idle = fn root ->
+      if Path.wildcard(root <> "/cleanup-metadata-*") != [],
+        do: File.mkdir_p!(c.root <> "/active")
+
+      true
+    end
+
+    assert [%{decision: :hold}] = FactoryCleanup.sweep(c.root, [plan.token], {idle, &evidence/3})
+    assert File.dir?(c.r <> "/cleanup.clone")
+    assert File.dir?(c.root <> "/active")
+  end
+
   for stale <- [true, false] do
     @tag linked: true
     test "protect registration state and unpublished objects stale=#{stale}", c do

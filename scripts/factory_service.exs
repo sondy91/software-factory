@@ -189,16 +189,18 @@ defmodule FactoryService do
     if left <= 0 or byte_size(output) > 1_048_576 do
       if Port.info(port, :os_pid) == {:os_pid, pid} do
         # Stop the owned tree before killing the root. Git and BEAM ports can start new process groups.
-        stop_tree(pid)
+        :ok = stop_tree(pid)
 
         receive do
           {^port, {:exit_status, _}} -> :ok
         after
           2000 -> raise "Unconfirmed exit"
         end
+      else
+        raise "Cannot confirm cleanup identity"
       end
 
-      %{error: "Cleanup exceeded limit. Reconcile retained per-issue claims."}
+      %{cancelled: true, error: "Cleanup exceeded limit. Reconcile retained per-issue claims."}
     else
       receive do
         {^port, {:data, data}} ->
@@ -228,7 +230,7 @@ defmodule FactoryService do
         if apply?, do: File.mkdir!(fence)
         rows = cleanup.(if(apply?, do: ["--reconcile"], else: []))
         write!(root, if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"), rows)
-        if apply? and is_list(rows), do: File.rmdir!(fence)
+        if apply? and (is_list(rows) or match?(%{cancelled: true}, rows)), do: File.rmdir!(fence)
       rescue
         _ -> IO.puts(:stderr, "Cleanup result unavailable. Inspect service storage.")
       end
@@ -247,7 +249,9 @@ defmodule FactoryService do
         try do
           case System.cmd("pgrep", ["-P", id], stderr_to_stdout: true) do
             {children, 0} ->
-              for child <- String.split(children), do: stop_tree(String.to_integer(child))
+              Enum.each(String.split(children), fn child ->
+                stop_tree(String.to_integer(child))
+              end)
 
             {"", 1} ->
               :ok
@@ -259,8 +263,28 @@ defmodule FactoryService do
           {_, 0} = System.cmd("kill", ["-KILL", id], stderr_to_stdout: true)
         end
 
+        confirm_exit!(id, 40)
+
       _ ->
+        raise "Could not suspend cleanup process"
+    end
+  end
+
+  defp confirm_exit!(id, left) do
+    case System.cmd("ps", ["-p", id, "-o", "stat="], stderr_to_stdout: true) do
+      {"", 1} ->
         :ok
+
+      {state, 0} when left > 0 ->
+        if String.starts_with?(String.trim(state), "Z") do
+          :ok
+        else
+          Process.sleep(10)
+          confirm_exit!(id, left - 1)
+        end
+
+      _ ->
+        raise "Cannot confirm cleanup process exit"
     end
   end
 

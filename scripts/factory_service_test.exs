@@ -50,17 +50,21 @@ defmodule FactoryServiceTest do
     config.(true)
     assert :dispatched = dispatch.(fn ["--reconcile"] -> [] end)
 
-    assert {"held", _} =
+    assert :dispatched =
              dispatch.(fn _ ->
                FactoryService.cleanup_result(
                  "/bin/sh",
-                 ["-c", "exec sleep 10"],
+                 ["-c", "mkdir claim; (sleep 1; touch orphan) & wait"],
                  root,
                  "test",
                  300
                )
              end)
 
+    assert File.dir?(root <> "/claim")
+    Process.sleep(850)
+    refute File.exists?(root <> "/orphan")
+    assert {"held", _} = dispatch.(fn _ -> %{error: "Cannot enumerate cleanup children"} end)
     assert {"held", _} = dispatch.(fn _ -> flunk("repeated action") end)
     File.rmdir!(root <> "/cleanup-running")
     File.rm!(root <> "/cleanup-results.json")

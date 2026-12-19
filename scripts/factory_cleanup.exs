@@ -134,7 +134,7 @@ defmodule FactoryCleanup do
       try do
         audit(r, preview)
         check(verify.() == plan, "plan changed")
-        remove!(plan, item, r, verify)
+        remove!(plan, item, r, verify, root)
         audit(r, %{preview | decision: :removed})
       after
         if File.lstat!(lock).inode == owner, do: File.rmdir!(lock)
@@ -164,6 +164,7 @@ defmodule FactoryCleanup do
   end
 
   defp verify!(root, d, r, id, %{issue: key, path: p, tip: tip, branch: b}, {idle, lookup}, owner) do
+    check(absent(Path.join(root, "active")), "active queue")
     %{"issue_id" => ^id, "issue" => ^key, "run" => ^r} = read(Path.join(dir(d), "intent.json"))
     dir(r)
     work = dir(Path.dirname(p))
@@ -448,10 +449,43 @@ defmodule FactoryCleanup do
     target = Path.join(r, "cleanup-metadata-" <> Base.encode16(:crypto.strong_rand_bytes(12)))
     File.mkdir!(target)
     File.chmod!(target, 0o700)
-    File.cp_r!(folder, Path.join(target, "metadata"))
+    copy = Path.join(target, "metadata")
+    File.cp_r!(folder, copy)
+    fn -> compare!(folder, copy) end
   end
 
-  defp remove!({kind, path, repo, inode, evidence}, item, r, verify) do
+  defp compare!(source, copy) do
+    %{type: type, mode: mode} = File.lstat!(source)
+    %{type: ^type, mode: ^mode} = File.lstat!(copy)
+
+    case type do
+      :directory ->
+        names = Enum.sort(File.ls!(source))
+        check(names == Enum.sort(File.ls!(copy)), "metadata entries changed")
+        Enum.each(names, &compare!(Path.join(source, &1), Path.join(copy, &1)))
+
+      :regular ->
+        check(File.read!(source) == File.read!(copy), "metadata bytes changed")
+
+      :symlink ->
+        check(File.read_link!(source) == File.read_link!(copy), "metadata link changed")
+    end
+  end
+
+  # Share queue admission only for filesystem mutations. Never hold it across remote checks.
+  defp exclusive!(root, action) do
+    active = Path.join(root, "active")
+    File.mkdir!(active)
+    inode = File.lstat!(active).inode
+
+    try do
+      action.()
+    after
+      if File.lstat!(active).inode == inode, do: File.rmdir!(active)
+    end
+  end
+
+  defp remove!({kind, path, repo, inode, evidence}, item, r, verify, root) do
     pending = Path.join(r, "cleanup.pending")
 
     if absent(pending),
@@ -463,12 +497,16 @@ defmodule FactoryCleanup do
 
     if kind == :clone do
       staged = Path.join(r, "cleanup.clone")
-      if path != staged, do: File.rename!(path, staged)
+      if path != staged, do: exclusive!(root, fn -> File.rename!(path, staged) end)
       check(verify.() == {:clone, staged, staged, inode, evidence}, "quarantine changed")
       # Preserve all administrative data, including nested operator files outside the index.
-      archive_admin!(r, Path.join(staged, ".git"))
+      compare = archive_admin!(r, Path.join(staged, ".git"))
       check(verify.() == {:clone, staged, staged, inode, evidence}, "changed during archive")
-      File.rm_rf!(staged)
+
+      exclusive!(root, fn ->
+        compare.()
+        File.rm_rf!(staged)
+      end)
     else
       if kind != :branch do
         [reg] =
@@ -476,13 +514,20 @@ defmodule FactoryCleanup do
               File.read!(Path.join(folder, "gitdir")) == path <> "/.git\n",
               do: folder
 
-        archive_admin!(r, reg)
+        compare = archive_admin!(r, reg)
         check(verify.() == {kind, path, repo, inode, evidence}, "changed during archive")
-        git(repo, ["worktree", "remove", "--", path])
+
+        exclusive!(root, fn ->
+          compare.()
+          git(repo, ["worktree", "remove", "--", path])
+        end)
       end
 
       check(verify.() == {:branch, path, repo, inode, evidence}, "branch no longer safe")
-      git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
+
+      exclusive!(root, fn ->
+        git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
+      end)
     end
 
     File.write!(Path.join(r, "cleanup.done"), item.tip, [:exclusive])
