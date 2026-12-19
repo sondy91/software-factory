@@ -128,11 +128,12 @@ defmodule WorkerContinuationTest do
       saved = File.read!(path)
       assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
 
+      approved = LocalHandoff.approval(c.root, "fixture:1")
       tampered = saved |> JSON.decode!() |> Map.put("head", String.duplicate("b", 40))
       File.write!(path, JSON.encode!(tampered))
 
       assert_raise RuntimeError, ~r/Checkpoint mismatch/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "fixture:1", approved)
       end
 
       File.write!(path, saved)
@@ -147,23 +148,23 @@ defmodule WorkerContinuationTest do
       assert :ok = LocalHandoff.preflight!("mtplx/coding")
 
       assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
-        LocalHandoff.start(c.root, "mtplx/missing", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "mtplx/missing", approved)
       end
 
       assert_raise RuntimeError, ~r/local model ID/, fn ->
-        LocalHandoff.start(c.root, "mtplx/../other", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "mtplx/../other", approved)
       end
 
       stub.("curl", "exit 7")
 
       assert_raise RuntimeError, ~r/codex-local status/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "fixture:1", approved)
       end
 
       stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
 
       assert_raise RuntimeError, ~r/ollama list/, fn ->
-        LocalHandoff.start(c.root, "absent:1", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "absent:1", approved)
       end
 
       assert File.read!(path) == saved
@@ -183,27 +184,40 @@ defmodule WorkerContinuationTest do
       File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "ready_for_review"}))
 
       assert_raise RuntimeError, ~r/Reconcile dispatch/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+        LocalHandoff.start(c.root, "fixture:1", approved)
       end
 
       File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "blocked"}))
       claim = Path.join([c.root, "Library/Application Support/SoftwareFactory/claims", @issue])
+
+      assert_raise RuntimeError, ~r/Approval missing/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", nil)
+      end
+
+      File.touch!(c.root <> "/access-session.jsonl")
+
+      assert_raise RuntimeError, ~r/Reconcile dispatch/, fn ->
+        LocalHandoff.start(c.root, "fixture:1", approved)
+      end
+
+      File.rm!(c.root <> "/access-session.jsonl")
 
       case c.launch do
         :busy ->
           File.mkdir_p!(claim)
 
           assert_raise RuntimeError, ~r/issue claim/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+            LocalHandoff.start(c.root, "fixture:1", approved)
           end
 
           refute File.exists?(c.root <> "/args")
+          refute File.exists?(c.workspace <> "/.git/local-writer.lock")
 
         :failure ->
           stub.("codex", "exit 7")
 
           assert_raise RuntimeError, ~r/retained intent/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+            LocalHandoff.start(c.root, "fixture:1", approved)
           end
 
           assert File.dir?(claim)
@@ -211,7 +225,7 @@ defmodule WorkerContinuationTest do
           assert File.regular?(c.root <> "/continuation.json")
 
         :success ->
-          LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+          LocalHandoff.start(c.root, "fixture:1", approved)
           args = File.read!(Path.join(c.root, "args"))
 
           for item <- [
@@ -224,10 +238,24 @@ defmodule WorkerContinuationTest do
               do: assert(args =~ item)
 
           assert_raise RuntimeError, ~r/existing continuation/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", :confirmed_stopped_and_reviewed)
+            LocalHandoff.start(c.root, "fixture:1", approved)
           end
       end
     end
+  end
+
+  test "manual checkout with registry alias is rejected", c do
+    File.rm!(c.root <> "/run.json")
+    File.rm!(c.workspace <> "/.factory-worker-report.json")
+    {_, 0} = System.cmd("git", ["init", "-q", "-b", "main"], cd: c.workspace)
+    File.ln_s!(c.workspace, c.root <> "/alias")
+    folder = Path.join([c.root, "Library/Application Support/SoftwareFactory/claims", @issue])
+    File.mkdir_p!(folder)
+    File.write!(folder <> "/work-root", c.root <> "/alias")
+
+    File.cd!(c.workspace, fn ->
+      assert_raise RuntimeError, ~r/Claimed workspace/, fn -> LocalHandoff.save("manual", %{}) end
+    end)
   end
 
   test "review, explicit approval, fixed result and one bounded continuation", c do

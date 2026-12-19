@@ -62,6 +62,12 @@ if ! mkdir "$lock"; then
   echo "This work root has a controller lock. Reconcile the prior controller before clearing it." >&2
   exit 2
 fi
+for checkout in "$work_root"/*; do
+  if [[ -e "$checkout/.git" ]]; then
+    gitdir="$(git -C "$checkout" rev-parse --absolute-git-dir)"
+    [[ ! -e "$gitdir/local-writer.lock" ]] || { echo "Local writer requires reconciliation" >&2; exit 1; }
+  fi
+done
 controller_pid=
 completed=0
 cleanup() {

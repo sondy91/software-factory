@@ -8,10 +8,11 @@ For interactive Codex work, run these commands in the task repository, setting `
 handoff=/path/to/software-factory/scripts/local_handoff.exs
 elixir "$handoff" save manual
 codex-local status
-elixir "$handoff" start manual --confirmed-stopped-and-reviewed
+elixir "$handoff" plan manual
+elixir "$handoff" start manual --confirmed-stopped-and-reviewed REVIEWED_DIGEST
 ```
 
-Enter five reviewed lines for the task, existing changes, test commands and outcomes, remaining work and next action. Keep secrets and transcripts out. Pattern checks catch only some credentials. The private `local-handoff.json` lives in the worktree's Git directory or the factory run root. It records branch, HEAD and workspace alongside the summaries. Review uncommitted files again before starting since their contents are not copied or pinned.
+Replace `REVIEWED_DIGEST` with the plan output only after reviewing the selected model, checkpoint, permissions and workspace. The digest binds the operator decision to the checkpoint and model. It cannot authenticate the caller. Enter five reviewed lines for the task, existing changes, test commands and outcomes, remaining work and next action. Keep secrets and transcripts out. Pattern checks catch only some credentials. The private `local-handoff.json` lives in the worktree's Git directory or the factory run root. It records branch, HEAD and workspace alongside the summaries. Review uncommitted files again before starting since their contents are not copied or pinned.
 
 After a manual session, verify the process and all descendants have stopped. Archive both `local-handoff.json` and `local-session.json` from `git rev-parse --absolute-git-dir` into a fresh private directory before saving another checkpoint. Inspect a retained `local-writer.lock` before clearing it. Never reuse an intent after an uncertain exit.
 
@@ -19,7 +20,8 @@ For a blocked queue ticket use the original absolute run directory in both comma
 
 ```sh
 elixir "$handoff" save "$RUN_ROOT"
-elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed inkling-2-mini:26b-a5b-nvfp4
+elixir "$handoff" plan "$RUN_ROOT" inkling-2-mini:26b-a5b-nvfp4
+elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST inkling-2-mini:26b-a5b-nvfp4
 ```
 
 For an existing local MTPLX server, pass `mtplx/<model-id>` in the model argument. The ID must match a model advertised by MTPLX on `http://127.0.0.1:8000/v1/models`. The operator chooses the backend explicitly. Neither server is started or stopped by this command.

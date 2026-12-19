@@ -13,22 +13,31 @@ defmodule LocalHandoff do
   defp registry,
     do: Path.join(System.fetch_env!("HOME"), "Library/Application Support/SoftwareFactory")
 
+  defp inside?(dir, parent) do
+    {parent, 0} = System.cmd("realpath", [parent])
+    {dir, 0} = System.cmd("realpath", [dir])
+    parent = String.trim_trailing(parent)
+    dir = String.trim_trailing(dir)
+    dir == parent or String.starts_with?(dir, parent <> "/")
+  end
+
   defp manual!(dir) do
     branch = git(dir, ~w(symbolic-ref --short HEAD))
 
-    if String.starts_with?(branch, "factory-eval/") or String.starts_with?(dir, registry() <> "/") or
+    if String.starts_with?(branch, "factory-eval/") or
+         (File.dir?(registry()) and inside?(dir, registry())) or
          File.exists?(Path.expand("../../run.json", dir)) or
          File.exists?(Path.join(dir, ".factory-worker-report.json")),
        do: raise("Use the factory run root for claimed work")
 
     for file <- Path.wildcard(registry() <> "/claims/*/work-root") do
-      if String.starts_with?(dir, String.trim(File.read!(file)) <> "/"),
+      if inside?(dir, String.trim(File.read!(file))),
         do: raise("Claimed workspace")
     end
 
     for file <- Path.wildcard(registry() <> "/queue/dispatches/*/intent.json") do
       run = JSON.decode!(File.read!(file))["run"]
-      if String.starts_with?(dir, run <> "/"), do: raise("Dispatched workspace")
+      if inside?(dir, run), do: raise("Dispatched workspace")
     end
   end
 
@@ -137,7 +146,7 @@ defmodule LocalHandoff do
              outcome["status"] == "blocked" and
              git(b["workspace"], ~w(symbolic-ref --short HEAD)) == "factory-eval/" <> id and
              Enum.all?(
-               ~w(commit.json resolution.json),
+               ~w(commit.json resolution.json access-session.jsonl),
                &(File.lstat(Path.join(b["root"], &1)) == {:error, :enoent})
              ),
            do: raise("Reconcile dispatch or delivery state")
@@ -161,7 +170,47 @@ defmodule LocalHandoff do
     end
   end
 
-  def start(target, model, :confirmed_stopped_and_reviewed) do
+  def approval(target, model) do
+    {root, dir, b} = context(target)
+    if b, do: dispatch!(b)
+    checkpoint = File.read!(Path.join(root, "local-handoff.json"))
+
+    :crypto.hash(:sha256, :erlang.term_to_binary({model, identity(dir, b), checkpoint, b}))
+    |> Base.encode16(case: :lower)
+  end
+
+  defp with_claim(nil, fun), do: fun.()
+
+  defp with_claim(b, fun) do
+    claim!(b, :acquire)
+
+    try do
+      lock = Path.join(b["work"], ".controller-lock")
+      File.mkdir!(lock)
+
+      try do
+        fun.()
+      rescue
+        e ->
+          if File.lstat(Path.join(b["root"], "continuation.json")) == {:error, :enoent},
+            do: File.rmdir!(lock)
+
+          reraise e, __STACKTRACE__
+      end
+
+      File.rmdir!(lock)
+    rescue
+      e ->
+        if File.lstat(Path.join(b["root"], "continuation.json")) == {:error, :enoent},
+          do: claim!(b, :release)
+
+        reraise e, __STACKTRACE__
+    end
+
+    claim!(b, :release)
+  end
+
+  def start(target, model, approved) do
     {root, dir, b} = context(target)
     data = JSON.decode!(File.read!(Path.join(root, "local-handoff.json")))
     notes = Map.new(@fields, fn key -> {key, checked!(data[key])} end)
@@ -175,45 +224,53 @@ defmodule LocalHandoff do
     home = Path.expand("../../home", String.trim(real))
     unless File.regular?(Path.join(home, "config.toml")), do: raise("Check codex-local home")
     if b, do: dispatch!(b)
+    if approved != approval(target, model), do: raise("Approval missing or changed")
     workspace_lock = Path.join(git(dir, ~w(rev-parse --absolute-git-dir)), "local-writer.lock")
     File.mkdir!(workspace_lock)
-    # Retain all fences on ambiguous failures. The operator reconciles outside this process.
-    if b do
-      claim!(b, :acquire)
-      File.mkdir!(Path.join(b["work"], ".controller-lock"))
-      dispatch!(b)
-
-      unless WorkerContinuation.unchanged_under_lock?(b),
-        do: raise("Reconcile changed worker state")
-    else
-      manual!(dir)
-    end
-
-    unless data == Map.merge(identity(dir, b), notes) and
-             data == JSON.decode!(File.read!(Path.join(root, "local-handoff.json"))),
-           do: raise("Checkpoint changed while acquiring claim")
-
     intent = Path.join(root, if(b, do: "continuation.json", else: "local-session.json"))
 
-    File.write!(intent, JSON.encode!(%{model: model, issue: b["issue"], session: b["session"]}), [
-      :exclusive
-    ])
+    try do
+      with_claim(b, fn ->
+        if b do
+          dispatch!(b)
 
-    prompt = """
-    Continue this reviewed task in place. Inspect the diff and run relevant checks.
-    Leave changes uncommitted for operator review. No publication, tracker operations
-    or changes to factory records. Summarize results and remaining work.
-    #{JSON.encode!(notes)}
-    """
+          unless WorkerContinuation.unchanged_under_lock?(b),
+            do: raise("Reconcile changed worker state")
+        else
+          manual!(dir)
+        end
 
-    args = [Path.join(__DIR__, "local-worker.sh"), dir, home, model, prompt]
+        unless data == Map.merge(identity(dir, b), notes) and
+                 data == JSON.decode!(File.read!(Path.join(root, "local-handoff.json"))),
+               do: raise("Checkpoint changed while acquiring claim")
 
-    code = FactoryRun.supervise!(System.find_executable("bash"), args, 300_000, :stdio)
-    if code != 0, do: raise("Reconcile local worker and retained intent before retry")
+        File.write!(
+          intent,
+          JSON.encode!(%{
+            model: model,
+            issue: b["issue"],
+            session: b["session"],
+            approval: approved
+          }),
+          [:exclusive, :sync]
+        )
 
-    if b do
-      File.rmdir!(Path.join(b["work"], ".controller-lock"))
-      claim!(b, :release)
+        prompt = """
+        Continue this reviewed task in place. Inspect the diff and run relevant checks.
+        Leave changes uncommitted for operator review. No publication, tracker operations
+        or changes to factory records. Summarize results and remaining work.
+        #{JSON.encode!(notes)}
+        """
+
+        args = [Path.join(__DIR__, "local-worker.sh"), dir, home, model, prompt]
+
+        code = FactoryRun.supervise!(System.find_executable("bash"), args, 300_000, :stdio)
+        if code != 0, do: raise("Reconcile local worker and retained intent before retry")
+      end)
+    rescue
+      e ->
+        if File.lstat(intent) == {:error, :enoent}, do: File.rmdir!(workspace_lock)
+        reraise e, __STACKTRACE__
     end
 
     File.rmdir!(workspace_lock)
@@ -227,9 +284,12 @@ defmodule LocalHandoff do
     save(target, Map.new(@fields, fn key -> {key, IO.gets("#{key}> ") |> String.trim()} end))
   end
 
-  def main(["start", target, "--confirmed-stopped-and-reviewed" | models])
+  def main(["plan", target | models]) when length(models) <= 1,
+    do: IO.puts(approval(target, List.first(models, @model)))
+
+  def main(["start", target, "--confirmed-stopped-and-reviewed", digest | models])
       when length(models) <= 1,
-      do: start(target, List.first(models, @model), :confirmed_stopped_and_reviewed)
+      do: start(target, List.first(models, @model), digest)
 
   def main(_),
     do: raise("Use save or start with manual or absolute run root and confirm stopped worker")
