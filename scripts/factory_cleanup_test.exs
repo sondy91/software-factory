@@ -220,6 +220,49 @@ defmodule FactoryCleanupTest do
     refute File.exists?(marker)
   end
 
+  @tag linked: true
+  test "missing directory with staged bytes or revert state retains registration", c do
+    reg = git(c.p, ["rev-parse", "--absolute-git-dir"])
+    File.write!(c.p <> "/file", "staged")
+    git(c.p, ["add", "file"])
+    File.rm_rf!(c.p)
+    File.write!(reg <> "/REVERT_HEAD", c.evidence.approved_head)
+    assert sweep(c).reason == "checkpoint or incomplete Git operation"
+    File.rm!(reg <> "/REVERT_HEAD")
+    assert sweep(c).decision == :hold
+    assert File.regular?(reg <> "/index")
+  end
+
+  test "raw file changes and interrupted cleanup cannot block unrelated dispatches", c do
+    File.write!(c.p <> "/.git/info/attributes", "file text\n")
+    File.write!(c.p <> "/file", "test\r\n")
+    assert sweep(c).reason == "working bytes changed"
+    File.write!(c.p <> "/file", "test")
+    token = sweep(c).token
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        FactoryCleanup.sweep(
+          c.root,
+          [token],
+          {fn _ ->
+             if File.dir?(Path.dirname(c.root) <> "/claims/" <> @id) do
+               send(parent, :locked)
+               Process.sleep(:infinity)
+             end
+
+             true
+           end, &evidence/3}
+        )
+      end)
+
+    assert_receive :locked, 5000
+    Process.exit(pid, :kill)
+    refute File.exists?(c.root <> "/active")
+    assert sweep(c).decision == :hold
+  end
+
   for stale <- [true, false] do
     @tag linked: true
     test "protect registration state and unpublished objects stale=#{stale}", c do

@@ -359,23 +359,27 @@ defmodule FactoryService do
         checkout = revision.(sha)
 
         if File.regular?(Path.join(checkout, "scripts/factory_cleanup.exs")) do
-          apply? = read(root, "service.json")["cleanup_after_merge"] == true
-          args = if apply?, do: ["--reconcile"], else: []
+          try do
+            apply? = read(root, "service.json")["cleanup_after_merge"] == true
+            args = if apply?, do: ["--reconcile"], else: []
 
-          preview =
-            cleanup_result(
-              System.find_executable("elixir"),
-              ["scripts/factory_cleanup.exs" | args],
-              checkout,
-              File.read!(key_file) |> String.trim(),
-              45_000
+            preview =
+              cleanup_result(
+                System.find_executable("elixir"),
+                ["scripts/factory_cleanup.exs" | args],
+                checkout,
+                File.read!(key_file) |> String.trim(),
+                45_000
+              )
+
+            write!(
+              root,
+              if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"),
+              preview
             )
-
-          write!(
-            root,
-            if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"),
-            preview
-          )
+          rescue
+            _ -> IO.puts(:stderr, "Cleanup result unavailable. Inspect service storage.")
+          end
         end
 
         case queue_command.(sha, ["run-once", symphony]) do

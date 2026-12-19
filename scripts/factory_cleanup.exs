@@ -109,7 +109,7 @@ defmodule FactoryCleanup do
   end
 
   defp inspect_item(root, d, r, id, item, approvals, ops) do
-    verify = fn -> verify!(root, d, r, id, item, ops) end
+    verify = fn -> verify!(root, d, r, id, item, ops, nil) end
     check(absent(Path.join(root, "active")), "active queue")
     plan = verify.()
 
@@ -125,8 +125,11 @@ defmodule FactoryCleanup do
       })
 
     if token in approvals do
-      lock = Path.join(root, "active")
+      lock = Path.join([Path.dirname(root), "claims", id])
+      File.mkdir_p!(Path.dirname(lock))
       File.mkdir!(lock)
+      owner = File.lstat!(lock).inode
+      verify = fn -> verify!(root, d, r, id, item, ops, owner) end
 
       try do
         audit(r, preview)
@@ -134,7 +137,7 @@ defmodule FactoryCleanup do
         remove!(plan, item, r, verify)
         audit(r, %{preview | decision: :removed})
       after
-        File.rmdir!(lock)
+        if File.lstat!(lock).inode == owner, do: File.rmdir!(lock)
       end
     else
       preview
@@ -160,14 +163,20 @@ defmodule FactoryCleanup do
     result
   end
 
-  defp verify!(root, d, r, id, %{issue: key, path: p, tip: tip, branch: b}, {idle, lookup}) do
+  defp verify!(root, d, r, id, %{issue: key, path: p, tip: tip, branch: b}, {idle, lookup}, owner) do
     %{"issue_id" => ^id, "issue" => ^key, "run" => ^r} = read(Path.join(dir(d), "intent.json"))
     dir(r)
     work = dir(Path.dirname(p))
     check(absent(Path.join(work, ".controller-lock")), "controller lock")
     scratch = Path.join(r, "scratch")
     claim = Path.join([Path.dirname(root), "claims", id])
-    check(absent(claim) and absent(Path.join(r, "cleanup.done")), "claimed or already completed")
+
+    owned =
+      if owner,
+        do: File.lstat!(dir(claim)).inode == owner and File.ls!(claim) == [],
+        else: absent(claim)
+
+    check(owned and absent(Path.join(r, "cleanup.done")), "claimed or already completed")
     %{"status" => "ready_for_review"} = read(Path.join(d, "outcome.json"))
 
     %{
@@ -294,8 +303,13 @@ defmodule FactoryCleanup do
 
     for location <- [meta | registration],
         file <-
-          ~w(local-handoff.json local-session.json MERGE_HEAD CHERRY_PICK_HEAD rebase-apply rebase-merge sequencer) do
+          ~w(local-handoff.json local-session.json MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD REBASE_HEAD BISECT_LOG BISECT_START MERGE_MSG AUTO_MERGE rebase-apply rebase-merge sequencer) do
       check(absent(Path.join(location, file)), "checkpoint or incomplete Git operation")
+    end
+
+    for reg <- registration do
+      check(File.lstat!(Path.join(reg, "index")).type == :regular, "missing registration index")
+      git(repo, ["--git-dir=" <> reg, "diff-index", "--cached", "--quiet", tip, "--"])
     end
 
     check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
@@ -355,6 +369,25 @@ defmodule FactoryCleanup do
         not Regex.match?(~r/^[a-zS] /m, git(path, ["ls-files", "-v"])),
         "hidden index changes"
       )
+
+      # Compare raw bytes. Git status can normalize line endings through attributes.
+      for entry <- String.split(git(path, ["ls-tree", "-rz", tip]), <<0>>, trim: true) do
+        [info, name] = String.split(entry, "\t", parts: 2)
+        [mode, "blob", oid] = String.split(info)
+        file = Path.join(path, name)
+
+        bytes =
+          case {mode, File.lstat!(file).type} do
+            {"120000", :symlink} -> File.read_link!(file)
+            {m, :regular} when m in ["100644", "100755"] -> File.read!(file)
+          end
+
+        raw =
+          :crypto.hash(:sha, ["blob ", Integer.to_string(byte_size(bytes)), <<0>>, bytes])
+          |> Base.encode16(case: :lower)
+
+        check(raw == oid, "working bytes changed")
+      end
 
       status =
         git(path, [
