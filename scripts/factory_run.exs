@@ -327,6 +327,9 @@ defmodule FactoryRun do
              decision["digest"] == approval and decision["session"] == binding["session"],
            do: raise("Local workspace write denied or expired")
 
+    unless Regex.match?(~r/\A[a-f0-9]{64}\z/, approval), do: raise("Invalid grant")
+    # This receipt stays with the run even when an operator archives attempt records.
+    write_new!(Path.join(root, "spent-" <> approval), JSON.encode!(decision))
     write_new!(Path.join(root, "local-consumed.json"), JSON.encode!(decision))
     :ok
   end

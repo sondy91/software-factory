@@ -315,7 +315,10 @@ defmodule WorkerContinuationTest do
               ],
               do: assert(args =~ item)
 
-          assert_raise RuntimeError, ~r/existing continuation/, fn ->
+          assert File.dir?(claim)
+          assert File.dir?(c.workspace <> "/.git/local-writer.lock")
+
+          assert_raise RuntimeError, ~r/Controller lock/, fn ->
             LocalHandoff.start(c.root, "fixture:1", approved)
           end
       end
@@ -334,6 +337,17 @@ defmodule WorkerContinuationTest do
           File.rename!(claim, archive <> "/claim")
           File.rmdir!(c.work <> "/.controller-lock")
           File.rmdir!(c.workspace <> "/.git/local-writer.lock")
+        end
+
+        if c.launch in [:failure, :timeout] do
+          for name <- ~w(local-handoff.json local-decision.json),
+              do: File.cp!(Path.join(archive, name), Path.join(c.root, name))
+
+          assert_raise File.Error, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+          refute File.exists?(c.root <> "/continuation.json")
+
+          for name <- ~w(local-handoff.json local-decision.json),
+              do: File.rm!(Path.join(c.root, name))
         end
 
         stub.("codex", ~S(touch "$HOME/restarted"))
@@ -403,7 +417,17 @@ defmodule WorkerContinuationTest do
       exit 1
       """
 
-      stub.("codex", pause)
+      stub.(
+        "codex",
+        pause
+        |> String.replace("&& exit 0", "&& break")
+        |> Kernel.<>("\n")
+        |> String.replace("exit 1", ~S"""
+        (sleep 1; touch "$HOME/descendant-finished") </dev/null >/dev/null 2>&1 &
+        exit 0
+        """)
+      )
+
       stub.("mise", ~S([[ "$*" == *bin/symphony* ]] || exit 0) <> "\n" <> pause)
       script = Path.join(__DIR__, "run-symphony-eval.sh")
 
@@ -447,13 +471,27 @@ defmodule WorkerContinuationTest do
         result = Task.await(task)
         if first == :hosted, do: assert(match?({_, 0}, result))
         refute File.exists?(base <> "/work/.controller-lock")
-        refute File.exists?(dir <> "/.git/local-writer.lock")
 
         if first == :local do
+          assert File.dir?(dir <> "/.git/local-writer.lock")
+          assert {msg, 1} = hosted.()
+          assert msg =~ "Local writer"
+
+          assert Enum.any?(1..100, fn _ ->
+                   Process.sleep(30)
+                   File.exists?(c.root <> "/descendant-finished")
+                 end)
+
+          File.rmdir!(dir <> "/.git/local-writer.lock")
           assert {_, 0} = hosted.()
         else
           local.()
         end
+
+        assert Enum.any?(1..100, fn _ ->
+                 Process.sleep(30)
+                 File.exists?(c.root <> "/descendant-finished")
+               end)
 
         assert File.read!(c.root <> "/started") == "launched\nlaunched\n"
       end)

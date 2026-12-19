@@ -232,7 +232,7 @@ defmodule LocalHandoff do
           reraise e, __STACKTRACE__
       end
 
-      File.rmdir!(lock)
+      unless Process.get(attempt), do: File.rmdir!(lock)
     rescue
       e ->
         if !Process.get(attempt),
@@ -241,7 +241,7 @@ defmodule LocalHandoff do
         reraise e, __STACKTRACE__
     end
 
-    claim!(b, :release)
+    unless Process.get(attempt), do: claim!(b, :release)
   end
 
   def start(target, model, approved, timeout \\ 300_000) when timeout in 1..300_000 do
@@ -318,10 +318,8 @@ defmodule LocalHandoff do
       Process.delete(attempt)
     end
 
-    File.rmdir!(workspace_lock)
-
     IO.puts(
-      "Local session exited with requested model #{model}. Review changes and verify checks."
+      "Local session exited with requested model #{model}. Reconcile descendants, locks and claims before any reuse. Review changes and verify checks."
     )
   end
 
