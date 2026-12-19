@@ -1,0 +1,562 @@
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync, renameSync, mkdirSync, rmdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { reviewSession, severities } from "./review-session.mjs";
+
+const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const sha = /^[a-f0-9]{40}$/;
+function requireThat(ok, msg) {
+  if (!ok) throw Error(msg);
+}
+function text(value) {
+  requireThat(
+    typeof value === "string" &&
+      value.trim() &&
+      value.length <= 1200 &&
+      !/[\x00-\x1f]|bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)|https?:|@|!\[|\]\(/i.test(
+        value,
+      ),
+    "Unsafe or missing review text",
+  );
+  return value;
+}
+
+export function decide(report, previous = []) {
+  requireThat(
+    ["pass", "repair", "hold"].includes(report.verdict) &&
+      Array.isArray(report.findings) &&
+      Array.isArray(report.resolved),
+    "Invalid verdict",
+  );
+  text(report.summary);
+  const seen = new Set();
+  for (const f of report.findings) {
+    requireThat(
+      /^F[1-9]\d*$/.test(f.id) && !seen.has(f.id) && severities.includes(f.severity),
+      "Invalid finding",
+    );
+    seen.add(f.id);
+    [f.location, f.problem, f.fix, f.verify].forEach(text);
+  }
+  const old = previous.at(-1)?.findings ?? [];
+  for (const id of report.resolved) {
+    requireThat(
+      !seen.has(id) && previous.some((r) => r.findings.some((f) => f.id === id)),
+      "Unknown or conflicting resolution",
+    );
+    seen.add(id);
+  }
+  for (const f of old) {
+    requireThat(seen.has(f.id), "Prior finding omitted");
+    const current = report.findings.find((x) => x.id === f.id);
+    requireThat(!(current?.severity === "low" && f.severity !== "low"), "Unverified downgrade");
+  }
+  for (const f of report.findings)
+    requireThat(!previous.some((r) => r.resolved.includes(f.id)), "Reused resolved ID");
+  report.findings.sort((a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity));
+  if (report.verdict === "hold") return "hold";
+  if (report.findings.some((f) => f.severity !== "low")) return "repair";
+  return report.verdict === "pass" ? "pass" : "hold";
+}
+
+export function reviewRound(state, input, run = reviewSession, now = Date.now) {
+  const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
+  const { rounds, deadline, limit, budget } = state;
+  const prev = rounds.at(-1);
+  requireThat(
+    !state.stopped && rounds.length < limit && now() < deadline && state.spent < budget,
+    "Review paused. Inspect budget or prior failure.",
+  );
+  requireThat(
+    sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
+    "Missing snapshot or criteria",
+  );
+  const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
+  const items = Array.from(section?.matchAll(/^ *(?:[-*]|\d+\.) +(.+)$/gm) ?? [], (m) =>
+    m[1].trim(),
+  );
+  const count = items.length;
+  requireThat(
+    count && Array.isArray(evidence) && evidence.length === count,
+    "Provide one result per acceptance criterion",
+  );
+  const observed = new Set();
+  for (const [i, entry] of evidence.entries()) {
+    requireThat(
+      entry.criterion === items[i] &&
+        /\S+ +\S+/.test(text(entry.check)) &&
+        text(entry.result).length >= 12 &&
+        !/^(?:all )?(?:tests? )?(?:passed|ok|success)[.!]?$/i.test(entry.result) &&
+        !observed.has(entry.result),
+      "Provide distinct observed results for each criterion",
+    );
+    observed.add(entry.result);
+  }
+  text(builder);
+  text(model);
+  const findings = prev?.report.findings ?? [];
+  const disputes = [];
+  for (const [id, reply] of Object.entries(answers)) {
+    requireThat(
+      findings.some((f) => f.id === id),
+      "Unknown reply",
+    );
+    requireThat(/^.{8,} — .{8,}$/.test(text(reply)), "Explain each finding and its verification");
+    if (text(reply).startsWith("Dispute — ")) disputes.push(id);
+  }
+  const blocking = findings.filter((f) => f.severity !== "low");
+  for (const f of blocking) text(answers[f.id]);
+  if (rounds.some((r) => r.head === head && r.base === base)) {
+    requireThat(
+      prev.head === head &&
+        blocking.length &&
+        blocking.every((f) => disputes.includes(f.id)) &&
+        digest(prev.evidence) !== digest(evidence),
+      "Already reviewed. Supply new evidence for disputes",
+    );
+  }
+  requireThat(
+    !disputes.some((id) => prev.answers[id]?.startsWith("Dispute — ")),
+    "Repeated disagreement. Operator decision required",
+  );
+  const packet = {
+    issue: state.issue,
+    base,
+    head,
+    criteria,
+    evidence,
+    diff,
+    answers,
+    prior: rounds.map((r) => r.report),
+  };
+  const review = run({
+    packet,
+    timeout: Math.min(240000, deadline - now()),
+    model: state.reviewer,
+  });
+  requireThat(
+    review.session &&
+      review.session !== builder &&
+      !rounds.some((r) => r.session === review.session) &&
+      review.model === state.reviewer &&
+      Number.isSafeInteger(review.tokens) &&
+      review.tokens > 0,
+    "Invalid reviewer identity or usage",
+  );
+  state.spent += review.tokens;
+  let decision = decide(review.report, packet.prior);
+  const assessments = review.report.assessments;
+  requireThat(
+    assessments?.length === count &&
+      assessments.every(
+        (a, i) =>
+          a.number === i + 1 && text(a.basis).length >= 12 && typeof a.verified === "boolean",
+      ),
+    "Missing criterion assessment",
+  );
+  if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
+  if (
+    now() >= deadline ||
+    state.spent > budget ||
+    (decision === "repair" && rounds.length + 1 >= limit)
+  )
+    decision = "hold";
+  const round = {
+    ...review,
+    base,
+    head,
+    builder,
+    builderModel: model,
+    criteriaHash: digest(criteria),
+    evidence,
+    answers,
+    decision,
+    number: rounds.length + 1,
+  };
+  rounds.push(round);
+  if (decision === "hold") {
+    state.stopped = true;
+    round.reason =
+      state.spent > budget
+        ? "Token budget exhausted"
+        : now() >= deadline
+          ? "Review deadline reached"
+          : rounds.length >= limit
+            ? "Round limit reached"
+            : "Reviewer needs further evidence";
+  }
+  return round;
+}
+
+export function messages(r) {
+  const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
+
+  const items = [];
+  if (r.number > 1 && r.answers)
+    items.push(
+      "**Builder" +
+        prefix +
+        "**\n\n" +
+        Object.entries(r.answers)
+          .map(([id, body]) => id + " — " + body)
+          .join("\n\n") +
+        "\n\nChecks — " +
+        r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
+    );
+  if (r.intervention) return [...items, "**Controller" + prefix + " · hold**\n\n" + r.intervention];
+  const details = r.report.findings.map(
+    (f) =>
+      "**" +
+      f.severity.toUpperCase() +
+      " " +
+      f.id +
+      "** · " +
+      f.location +
+      "\n\n" +
+      f.problem +
+      " " +
+      f.fix +
+      " Verify — " +
+      f.verify,
+  );
+  if (r.report.resolved.length) details.unshift("Verified fixes — " + r.report.resolved.join(", "));
+  items.push(
+    [
+      "**Reviewer" + prefix + " · " + r.decision + "**",
+      r.report.summary,
+      ...r.report.assessments.map(
+        (a) => "Criterion " + a.number + (a.verified ? " verified — " : " open — ") + a.basis,
+      ),
+      ...details,
+      r.decision === "hold" ? r.reason + ". Reconcile unresolved findings before a new run." : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
+  return items;
+}
+
+export function ready(state, { issue, base, head, criteria }) {
+  const r = state.rounds.at(-1);
+  return (
+    !state.pending &&
+    !state.attempt &&
+    !state.stopped &&
+    state.issue === issue &&
+    r?.decision === "pass" &&
+    r.report.assessments.length === r.evidence.length &&
+    r.report.assessments.every((a) => a.verified === true) &&
+    decide(
+      r.report,
+      state.rounds.slice(0, -1).map((x) => x.report),
+    ) === "pass" &&
+    r.base === base &&
+    r.head === head &&
+    r.criteriaHash === digest(criteria) &&
+    r.comments.length === messages(r).length
+  );
+}
+
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+export async function deliver(state, post, save) {
+  const round = state.rounds.at(-1);
+  for (const [i, body] of messages(round).entries()) {
+    if (round.comments[i]) continue;
+    const retry = !!state.pending;
+    state.pending ??= { id: randomUUID(), body, parentId: state.thread };
+    requireThat(state.pending.body === body, "Comment changed");
+    save();
+    const id = await post(state.pending, retry);
+    requireThat(id === state.pending.id, "Unconfirmed comment");
+    state.thread ??= id;
+    round.comments.push(id);
+    delete state.pending;
+    save();
+  }
+}
+
+export function requirePass(root, id, issue, base, head) {
+  const state = read(join(root, "independent-review.json"));
+  const input = read(join(root, "review-input.json"));
+  requireThat(
+    !state.attempt &&
+      state.id === id &&
+      input.head === head &&
+      input.base === base &&
+      state.rounds.at(-1)?.inputHash === digest(input) &&
+      ready(state, { issue, base, head, criteria: input.criteria }),
+    "Independent review required for this revision",
+  );
+  return input.criteria;
+}
+
+function openIds(last) {
+  return last?.report?.findings.map((f) => f.id).join(", ") || "none";
+}
+export async function main([mode, root, approval], post, reviewer = reviewSession) {
+  const meta = read(join(root, "run.json"));
+  const file = join(root, "independent-review.json");
+  const lock = file + ".lock";
+  const raw = (...args) =>
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-C",
+          meta.workspace,
+          ...args,
+        ],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            PATH: process.env.PATH,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_OPTIONAL_LOCKS: "0",
+            GIT_ALLOW_PROTOCOL: "",
+            GIT_NO_REPLACE_OBJECTS: "1",
+          },
+        },
+      ),
+    );
+  const git = (...args) => raw(...args).trim();
+  requireThat(
+    meta.repo === "sondy91/software-factory" && meta.base === "main",
+    "Wrong factory workspace",
+  );
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const state = existsSync(file)
+      ? read(file)
+      : {
+          issue: meta.issue_key,
+          id: meta.issue_id,
+          run: randomUUID(),
+          rounds: [],
+          limit: 8,
+          deadline: Date.now() + 86400000,
+          budget: 400000,
+          spent: 0,
+          reviewer: "gpt-6.3-astra",
+        };
+    requireThat(state.issue === meta.issue_key && state.id === meta.issue_id, "Wrong review run");
+    const save = () => {
+      const tmp = file + "." + randomUUID();
+      writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: "wx", flush: true });
+      renameSync(tmp, file);
+    };
+    let head = "unavailable";
+    const base = meta.base_sha;
+    const last = state.rounds.at(-1);
+    const approvalFor = (r) =>
+      digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
+    if (mode === "interrupt") {
+      requireThat(
+        state.attempt && approval === state.attempt.id && !state.pending,
+        "Confirm the interrupted attempt ID after process reconciliation",
+      );
+      state.stopped = true;
+      state.rounds.push({
+        ...state.attempt,
+        number: state.rounds.length + 1,
+        decision: "hold",
+        comments: [],
+        intervention:
+          "Reviewer interrupted. Reconcile the recorded session before starting a new run. Open findings — " +
+          openIds(last),
+      });
+      delete state.attempt;
+      save();
+    } else if (mode === "run") {
+      requireThat(
+        !state.stopped &&
+          !state.pending &&
+          !state.attempt &&
+          (!last || last.comments.length === messages(last).length),
+        "Reconcile previous round first",
+      );
+      state.attempt = { head, base, id: randomUUID() };
+      save();
+      let round;
+      let reason = "Refresh the clean workspace and exact base and head.";
+      try {
+        head = git("rev-parse", "HEAD");
+        state.attempt.head = head;
+        requireThat(
+          git("branch", "--show-current") === "factory-eval/" + meta.issue_id,
+          "Wrong branch",
+        );
+        const keys = git("config", "--local", "--no-includes", "--name-only", "--list").split("\n");
+        requireThat(
+          keys.every((k) =>
+            /^(?:core\.(?:repositoryformatversion|bare|filemode|logallrefupdates|ignorecase|precomposeunicode)|branch\..+|remote\..+|user\.(?:name|email)|factory\..+)$/i.test(
+              k,
+            ),
+          ),
+          "Unsafe Git configuration",
+        );
+        requireThat(
+          sha.test(base) && git("status", "--porcelain", "--ignore-submodules=all") === "",
+          "Dirty workspace",
+        );
+        git("merge-base", "--is-ancestor", base, head);
+        reason = "Provide review-input.json with current base and candidate head.";
+        const input = read(join(root, "review-input.json"));
+        requireThat(input.head === head && input.base === base, "Stale evidence");
+        reason = "Inspect omitted, binary or submodule changes and the dedicated reviewer home.";
+        const inventory = git(
+          "diff-tree",
+          "--no-commit-id",
+          "-r",
+          "--raw",
+          "--no-renames",
+          "--ignore-submodules=none",
+          base,
+          head,
+          "--",
+        );
+        const diff = raw(
+          "diff",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--full-index",
+          "--src-prefix=a/",
+          "--dst-prefix=b/",
+          base,
+          head,
+          "--",
+        );
+        requireThat(
+          process.env.CODEX_HOME &&
+            inventory &&
+            !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
+            !/^Binary files .* differ$/m.test(diff) &&
+            inventory.split("\n").every((line, i) => {
+              const name = line.split("\t")[1];
+              return (
+                name &&
+                /^[a-zA-Z0-9_.\/ -]+$/.test(name) &&
+                Array.from(diff.matchAll(/^diff --git (.*)$/gm))[i]?.[1] ===
+                  "a/" + name + " b/" + name
+              );
+            }) &&
+            inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
+          "Unsupported snapshot",
+        );
+        reason = "Restore draft status or reconcile the GitHub branch before review.";
+        const rows = JSON.parse(
+          execFileSync(
+            "gh",
+            [
+              "pr",
+              "list",
+              "--repo",
+              meta.repo,
+              "--state",
+              "open",
+              "--head",
+              "factory-eval/" + meta.issue_id,
+              "--json",
+              "isDraft,isCrossRepository,baseRefName,baseRefOid",
+            ],
+            {
+              encoding: "utf8",
+              timeout: 15000,
+              stdio: ["ignore", "pipe", "pipe"],
+              env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                GH_TOKEN: process.env.GH_TOKEN,
+                GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+              },
+            },
+          ),
+        );
+        requireThat(
+          Array.isArray(rows) &&
+            rows.length <= 1 &&
+            rows.every(
+              (p) =>
+                p.isDraft === true &&
+                p.isCrossRepository === false &&
+                p.baseRefName === "main" &&
+                p.baseRefOid === base,
+            ),
+          "Reconcile PR",
+        );
+        reason = "Check each criterion, evidence, builder identity, limits and replies.";
+        round = reviewRound(state, { ...input, diff }, (options) => {
+          state.attempt.answers = input.answers;
+          state.attempt.evidence = input.evidence;
+          save();
+          reason = "Inspect malformed or incomplete reviewer output before retry.";
+          return reviewer(options);
+        });
+        round.inputHash = digest(input);
+      } catch (error) {
+        state.stopped = true;
+        if (
+          [
+            "Repeated disagreement. Operator decision required",
+            "Provide distinct observed results for each criterion",
+            "Provide one result per acceptance criterion",
+            "Unsafe Git configuration",
+            "Review paused. Inspect budget or prior failure.",
+            "Review failed or timed out. Reconcile before retry.",
+          ].includes(error.message)
+        )
+          reason = error.message;
+        round = {
+          head,
+          base,
+          decision: "hold",
+          answers: state.attempt.answers,
+          evidence: state.attempt.evidence,
+          intervention: reason + " Open findings — " + openIds(last),
+          number: state.rounds.length + 1,
+        };
+        state.rounds.push(round);
+      }
+      round.comments = [];
+      round.attempt = state.attempt.id;
+      delete state.attempt;
+      save();
+    } else if (mode === "post") {
+      requireThat(
+        !state.attempt &&
+          last &&
+          (last.intervention || (last.head === git("rev-parse", "HEAD") && last.base === base)) &&
+          approval === approvalFor(last),
+        "Review exact comment text first",
+      );
+      post ??= (await import("./review-comments.mjs")).reviewComment;
+      await deliver(state, (comment, retry) => post(state, comment, retry), save);
+    } else requireThat(mode === "show", "Use run, show or post");
+    const result = state.rounds.at(-1);
+    if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
+    if (result)
+      return {
+        decision: result.decision,
+        comments: messages(result),
+        approval: approvalFor(result),
+      };
+  } finally {
+    rmdirSync(lock);
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main(process.argv.slice(2))
+    .then((result) => console.log(JSON.stringify(result, null, 2)))
+    .catch((e) => {
+      console.error(e.message);
+      process.exitCode = 1;
+    });
