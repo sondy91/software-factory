@@ -24,7 +24,9 @@ defmodule FactoryServiceTest do
     assert [%{"decision" => "hold"}] = run.(~s(echo warning >&2; echo '{"decision":"hold"}'))
     assert %{error: _} = run.("echo invalid")
     assert %{error: _} = run.("exit 1")
-    assert %{error: _} = run.("exec sleep 10")
+    assert %{error: _} = run.("(sleep 1; touch orphan) & wait")
+    Process.sleep(800)
+    refute File.exists?(Path.join(root, "orphan"))
     assert %{error: _} = FactoryService.cleanup_result(nil, [], root, "fixture", 100)
   end
 

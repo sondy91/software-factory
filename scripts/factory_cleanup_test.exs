@@ -263,6 +263,22 @@ defmodule FactoryCleanupTest do
     assert sweep(c).decision == :hold
   end
 
+  @tag linked: true
+  test "stale hidden index entries hold", c do
+    git(c.p, ["update-index", "--skip-worktree", "file"])
+    File.rm_rf!(c.p)
+    assert sweep(c).reason == "hidden registration flags"
+  end
+
+  test "preserve operator files and executable bit changes even with filemode off", c do
+    File.write!(c.p <> "/.git/local-notes.txt", "keep me")
+    assert sweep(c).reason == "unexpected administrative files"
+    File.rm!(c.p <> "/.git/local-notes.txt")
+    git(c.p, ["config", "core.filemode", "false"])
+    File.chmod!(c.p <> "/file", 0o755)
+    assert sweep(c).reason == "executable mode changed"
+  end
+
   for stale <- [true, false] do
     @tag linked: true
     test "protect registration state and unpublished objects stale=#{stale}", c do

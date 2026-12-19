@@ -309,7 +309,20 @@ defmodule FactoryCleanup do
 
     for reg <- registration do
       check(File.lstat!(Path.join(reg, "index")).type == :regular, "missing registration index")
+
+      check(
+        not Regex.match?(~r/^[a-zS] /m, git(repo, ["--git-dir=" <> reg, "ls-files", "-v"])),
+        "hidden registration flags"
+      )
+
       git(repo, ["--git-dir=" <> reg, "diff-index", "--cached", "--quiet", tip, "--"])
+    end
+
+    for admin <- if(kind == :clone, do: [meta], else: registration) do
+      allowed =
+        ~w(HEAD refs logs objects hooks config description index info packed-refs COMMIT_EDITMSG ORIG_HEAD FETCH_HEAD commondir gitdir)
+
+      check(File.ls!(admin) -- allowed == [], "unexpected administrative files")
     end
 
     check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
@@ -378,8 +391,13 @@ defmodule FactoryCleanup do
 
         bytes =
           case {mode, File.lstat!(file).type} do
-            {"120000", :symlink} -> File.read_link!(file)
-            {m, :regular} when m in ["100644", "100755"] -> File.read!(file)
+            {"120000", :symlink} ->
+              File.read_link!(file)
+
+            {m, :regular} when m in ["100644", "100755"] ->
+              executable = Bitwise.band(File.lstat!(file).mode, 0o100) != 0
+              check(executable == (m == "100755"), "executable mode changed")
+              File.read!(file)
           end
 
         raw =
@@ -426,6 +444,13 @@ defmodule FactoryCleanup do
 
   defp preserved?(_, _, _, _), do: false
 
+  defp archive_admin!(r, folder) do
+    target = Path.join(r, "cleanup-metadata-" <> Base.encode16(:crypto.strong_rand_bytes(12)))
+    File.mkdir!(target)
+    File.chmod!(target, 0o700)
+    File.cp_r!(folder, Path.join(target, "metadata"))
+  end
+
   defp remove!({kind, path, repo, inode, evidence}, item, r, verify) do
     pending = Path.join(r, "cleanup.pending")
 
@@ -440,9 +465,20 @@ defmodule FactoryCleanup do
       staged = Path.join(r, "cleanup.clone")
       if path != staged, do: File.rename!(path, staged)
       check(verify.() == {:clone, staged, staged, inode, evidence}, "quarantine changed")
+      # Preserve all administrative data, including nested operator files outside the index.
+      archive_admin!(r, Path.join(staged, ".git"))
       File.rm_rf!(staged)
     else
-      if kind != :branch, do: git(repo, ["worktree", "remove", "--", path])
+      if kind != :branch do
+        [reg] =
+          for folder <- Path.wildcard(Path.join(repo, ".git/worktrees/*")),
+              File.read!(Path.join(folder, "gitdir")) == path <> "/.git\n",
+              do: folder
+
+        archive_admin!(r, reg)
+        git(repo, ["worktree", "remove", "--", path])
+      end
+
       check(verify.() == {:branch, path, repo, inode, evidence}, "branch no longer safe")
       git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
     end

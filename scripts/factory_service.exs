@@ -187,10 +187,12 @@ defmodule FactoryService do
     left = deadline - System.monotonic_time(:millisecond)
 
     if left <= 0 or byte_size(output) > 1_048_576 do
-      if Port.info(port, :os_pid) == {:os_pid, pid},
-        do: System.cmd("kill", ["-KILL", Integer.to_string(pid)], stderr_to_stdout: true)
+      if Port.info(port, :os_pid) == {:os_pid, pid} do
+        # Stop the owned tree before killing the root. Git and BEAM ports can start new process groups.
+        stop_tree(pid)
+      end
 
-      %{error: "Cleanup exceeded limit. Inspect retained queue locks."}
+      %{error: "Cleanup exceeded limit. Reconcile retained per-issue claims."}
     else
       receive do
         {^port, {:data, data}} ->
@@ -206,6 +208,28 @@ defmodule FactoryService do
       after
         left -> collect_cleanup(port, pid, deadline, output)
       end
+    end
+  end
+
+  defp stop_tree(pid) do
+    id = Integer.to_string(pid)
+
+    case System.cmd("kill", ["-STOP", id], stderr_to_stdout: true) do
+      {_, 0} ->
+        try do
+          case System.cmd("pgrep", ["-P", id], stderr_to_stdout: true) do
+            {children, 0} ->
+              for child <- String.split(children), do: stop_tree(String.to_integer(child))
+
+            _ ->
+              :ok
+          end
+        after
+          System.cmd("kill", ["-KILL", id], stderr_to_stdout: true)
+        end
+
+      _ ->
+        :ok
     end
   end
 
