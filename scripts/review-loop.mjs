@@ -74,13 +74,42 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
   );
-  text(evidence);
+  const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
+  const count = section?.match(/^ *(?:[-*]|\d+\.) +\S/gm)?.length;
+  requireThat(
+    count && Array.isArray(evidence) && evidence.length === count,
+    "Provide one result per acceptance criterion",
+  );
+  for (const entry of evidence) {
+    text(entry.check);
+    text(entry.result);
+  }
   text(builder);
   text(model);
-  requireThat(!rounds.some((r) => r.base === base && r.head === head), "Already reviewed");
-  const blocking = prev?.report.findings.filter((f) => f.severity !== "low") ?? [];
+  const findings = prev?.report.findings ?? [];
+  const disputes = [];
+  for (const [id, reply] of Object.entries(answers)) {
+    requireThat(
+      findings.some((f) => f.id === id),
+      "Unknown reply",
+    );
+    if (text(reply).startsWith("Dispute — ")) disputes.push(id);
+  }
+  const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) text(answers[f.id]);
-  requireThat(Object.keys(answers).length === blocking.length, "Reply to each blocking finding");
+  if (rounds.some((r) => r.head === head && r.base === base)) {
+    requireThat(
+      prev.head === head &&
+        blocking.length &&
+        blocking.every((f) => disputes.includes(f.id)) &&
+        digest(prev.evidence) !== digest(evidence),
+      "Already reviewed. Supply new evidence for disputes",
+    );
+  }
+  requireThat(
+    !disputes.some((id) => prev.answers[id]?.startsWith("Dispute — ")),
+    "Repeated disagreement. Operator decision required",
+  );
   const packet = {
     issue: state.issue,
     base,
@@ -142,6 +171,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
 
 export function messages(r) {
   const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
+  if (r.intervention) return ["**Controller" + prefix + " · hold**\n\n" + r.intervention];
   const items = [];
   if (r.number > 1)
     items.push(
@@ -152,7 +182,7 @@ export function messages(r) {
           .map(([id, body]) => id + " — " + body)
           .join("\n\n") +
         "\n\nChecks — " +
-        r.evidence,
+        r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
     );
   const details = r.report.findings.map(
     (f) =>
@@ -232,9 +262,10 @@ export function requirePass(root, id, issue, base, head) {
       ready(state, { issue, base, head, criteria: input.criteria }),
     "Independent review required for this revision",
   );
+  return input.criteria;
 }
 
-async function main([mode, root, approval]) {
+export async function main([mode, root, approval], post = reviewComment, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
   const file = join(root, "independent-review.json");
   const lock = file + ".lock";
@@ -279,41 +310,80 @@ async function main([mode, root, approval]) {
     };
     const head = git("rev-parse", "HEAD"),
       base = meta.base_sha;
-    requireThat(
-      sha.test(base) && git("status", "--porcelain") === "",
-      "Dirty or invalid workspace",
-    );
-    git("merge-base", "--is-ancestor", base, head);
-    const input = read(join(root, "review-input.json"));
-    requireThat(input.head === head && input.base === base, "Stale evidence");
     const last = state.rounds.at(-1);
     const approvalFor = (r) =>
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
     if (mode === "run") {
       requireThat(
-        !state.pending &&
+        !state.stopped &&
+          !state.pending &&
           !state.attempt &&
           (!last || last.comments.length === messages(last).length),
         "Reconcile previous round first",
       );
-      const diff = git("diff", "--no-ext-diff", "--no-textconv", base, head, "--");
       state.attempt = { head, base, id: randomUUID() };
       save();
       let round;
+      let reason = "Refresh the clean workspace and exact base and head.";
       try {
         requireThat(
-          process.env.CODEX_HOME && !/^Binary files .* differ$/m.test(diff),
-          "Dedicated reviewer home and text diff required",
+          sha.test(base) && git("status", "--porcelain", "--ignore-submodules=none") === "",
+          "Dirty workspace",
         );
-        round = reviewRound(state, { ...input, diff });
-      } catch {
+        git("merge-base", "--is-ancestor", base, head);
+        const input = read(join(root, "review-input.json"));
+        requireThat(input.head === head && input.base === base, "Stale evidence");
+        reason = "Inspect omitted, binary or submodule changes and the dedicated reviewer home.";
+        const inventory = git(
+          "diff-tree",
+          "--no-commit-id",
+          "-r",
+          "--raw",
+          "--no-renames",
+          "--ignore-submodules=none",
+          base,
+          head,
+          "--",
+        );
+        const diff = git(
+          "diff",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--full-index",
+          base,
+          head,
+          "--",
+        );
+        requireThat(
+          process.env.CODEX_HOME &&
+            inventory &&
+            !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
+            !/^Binary files .* differ$/m.test(diff) &&
+            inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
+          "Unsupported snapshot",
+        );
+        reason = "Check each criterion, evidence, builder identity, limits and replies.";
+        round = reviewRound(state, { ...input, diff }, (options) => {
+          reason = "Reconcile timed out or failed reviewer session and validate its response.";
+          return reviewer(options);
+        });
+        round.inputHash = digest(input);
+      } catch (error) {
         state.stopped = true;
-        state.intervention =
-          "Review incomplete. Check credentials, text diff, evidence, prior answers, limits and reviewer attempt before starting a new run.";
-        save();
-        throw Error(state.intervention);
+        if (error.message === "Repeated disagreement. Operator decision required")
+          reason = error.message;
+        round = {
+          head,
+          base,
+          decision: "hold",
+          intervention: reason,
+          number: state.rounds.length + 1,
+        };
+        state.rounds.push(round);
       }
-      round.inputHash = digest(input);
       round.comments = [];
       round.attempt = state.attempt.id;
       delete state.attempt;
@@ -321,33 +391,29 @@ async function main([mode, root, approval]) {
     } else if (mode === "post") {
       requireThat(
         !state.attempt &&
-          last?.head === head &&
-          last.base === base &&
+          last &&
+          (last.intervention || (last.head === head && last.base === base)) &&
           approval === approvalFor(last),
         "Review exact comment text first",
       );
-      await deliver(state, (comment, retry) => reviewComment(state, comment, retry), save);
+      await deliver(state, (comment, retry) => post(state, comment, retry), save);
     } else requireThat(mode === "show", "Use run, show or post");
     const result = state.rounds.at(-1);
     if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
     if (result)
-      console.log(
-        JSON.stringify(
-          {
-            decision: result.decision,
-            comments: messages(result),
-            approval: approvalFor(result),
-          },
-          null,
-          2,
-        ),
-      );
+      return {
+        decision: result.decision,
+        comments: messages(result),
+        approval: approvalFor(result),
+      };
   } finally {
     rmdirSync(lock);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main(process.argv.slice(2)).catch((e) => {
-    console.error(e.message);
-    process.exitCode = 1;
-  });
+  main(process.argv.slice(2))
+    .then((result) => console.log(JSON.stringify(result, null, 2)))
+    .catch((e) => {
+      console.error(e.message);
+      process.exitCode = 1;
+    });

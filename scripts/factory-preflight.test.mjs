@@ -256,3 +256,11 @@ test("selected queue preflight rejects a label removal, status change and unreso
     assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
   }
 });
+
+test("a changed Linear description invalidates independent review", async () => {
+  const selected = transitionIssue({ state: { name: "In Progress" } });
+  await assert.rejects(
+    transition(issueId, "AS-999", "review", token, "writer", reply([selected]), "prior criteria"),
+    /Linear criteria changed/,
+  );
+});

@@ -15,11 +15,11 @@ const input = {
   issue: "AS-103",
   head: "b".repeat(40),
   base: "a".repeat(40),
-  criteria: "Test behavior",
+  criteria: "## Acceptance criteria\n* Test behavior",
   builder: "builder",
   model: "builderModel",
   diff: "patch",
-  evidence: "tests passed",
+  evidence: [{ check: "node --test", result: "all tests passed" }],
 };
 const finding = (severity, id = "F1") => ({
   severity,
@@ -168,4 +168,125 @@ test("Linear reconciles an interrupted threaded reply against the issue and exac
   issue.inverseRelations.pageInfo.hasNextPage = true;
   await assert.rejects(reviewComment(s, item, false, request, "test"), /changed/);
   assert.equal(writes, 1);
+});
+
+test("unchanged dispute requires fresh evidence and cannot repeat", () => {
+  const s = state();
+  const feedback = report([finding("moderate"), finding("low", "F2")]);
+  turn(s, feedback);
+  const answers = { F1: "Dispute — see fixture", F2: "Optional follow-up" };
+  assert.throws(() => turn(s, feedback, { answers }), /new evidence/);
+  turn(s, feedback, { answers, evidence: [{ check: "fixture", result: "reproduced" }] });
+  assert.throws(() => turn(s, feedback, { answers }), /Repeated disagreement/);
+  assert.throws(() => turn(state(), report(), { evidence: "tests pass" }));
+});
+
+import { main, requirePass } from "./review-loop.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("controller reloads the review ledger and reconciles replies across CLI invocations", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "review-fixture-"));
+  const old = { ...process.env };
+  t.after(() => {
+    process.env.PATH = old.PATH;
+    if (old.CODEX_HOME === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = old.CODEX_HOME;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const workspace = join(root, "work");
+  const id = "fixture",
+    issue = input.issue;
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { PATH: old.PATH, GIT_CONFIG_GLOBAL: "/dev/null" } },
+    ).trim();
+  git("init", "-q", "-b", "factory-eval/" + id, workspace);
+  const commit = (i) => {
+    writeFileSync(join(workspace, "file"), String(i));
+    git("-C", workspace, "add", "file");
+    git("-C", workspace, "commit", "-qm", "fixture");
+    return git("-C", workspace, "rev-parse", "HEAD");
+  };
+  const base = commit(0);
+  const write = (name, value) => writeFileSync(join(root, name), JSON.stringify(value));
+  write("run.json", {
+    workspace,
+    issue_id: id,
+    issue_key: issue,
+    repo: "sondy91/software-factory",
+    base: "main",
+    base_sha: base,
+  });
+  process.env.PATH = root + ":" + old.PATH;
+  process.env.CODEX_HOME = root;
+  writeFileSync(
+    join(root, "codex"),
+    `#!/usr/bin/env node
+const fs=require("node:fs");
+const args=process.argv;
+if(!args.includes("read-only")||!args.includes("shell_tool"))process.exit(1);
+const result=JSON.parse(fs.readFileSync(process.env.CODEX_HOME+"/response"));
+fs.readFileSync(0);
+fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(result));
+console.log(JSON.stringify({type:"thread.started",thread_id:require("node:crypto").randomUUID()}));
+console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
+`,
+    { mode: 0o700 },
+  );
+  const receipts = new Set();
+  const post = async (_, item, retry) => {
+    if (!retry) {
+      receipts.add(item.id);
+      if (receipts.size === 1) throw Error("interrupted");
+    }
+    assert.ok(receipts.has(item.id));
+    return item.id;
+  };
+  for (const [i, review] of [
+    report([finding("high")]),
+    report([finding("moderate", "F2")], ["F1"]),
+    report([], ["F2"]),
+  ].entries()) {
+    const head = commit(i + 1);
+    write("review-input.json", {
+      ...input,
+      head,
+      base,
+      answers: i ? { ["F" + i]: "Fixed with test" } : {},
+    });
+    write("response", review);
+    const preview = await main(["run", root]);
+    assert.equal(preview.decision, i === 2 ? "pass" : "repair");
+    const send = () => main(["post", root, preview.approval], post);
+    if (!i) await assert.rejects(send, /interrupted/);
+    assert.throws(() => requirePass(root, id, issue, base, head));
+    await send();
+    if (i === 2) {
+      assert.equal(requirePass(root, id, issue, base, head), input.criteria);
+      assert.throws(() => requirePass(root, id, issue, base, input.head));
+    }
+  }
+  assert.equal(receipts.size, 5);
+  const head = commit(4);
+  write("review-input.json", { ...input, head, base });
+  const hold = await main(["run", root], post, () => {
+    throw Error("timeout");
+  });
+  assert.equal(hold.decision, "hold");
+  await main(["post", root, hold.approval], post);
+  assert.ok(JSON.parse(readFileSync(join(root, "independent-review.json"))).stopped);
+  assert.throws(() => requirePass(root, id, issue, base, head));
 });

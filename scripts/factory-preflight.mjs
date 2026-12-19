@@ -139,6 +139,7 @@ export async function transition(
   readToken,
   writeToken,
   request = fetch,
+  reviewedCriteria,
 ) {
   if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
     throw new Error("Invalid transition issue identity.");
@@ -158,6 +159,8 @@ export async function transition(
   if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier)) {
     throw new Error("Linear issue identity, project or owner does not match the run.");
   }
+  if (!claim && reviewedCriteria !== undefined && reviewedCriteria !== issue.description)
+    throw Error("Linear criteria changed");
   if (!claim && issue.state?.name === to) return to;
   if (
     issue.state?.name !== from ||
@@ -335,9 +338,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         (value === "--review" && extra.length === 4)) &&
       mode
     ) {
+      let reviewedCriteria;
       if (value === "--review") {
         const { requirePass } = await import("./review-loop.mjs");
-        requirePass(extra[1], mode, extra[0], extra[2], extra[3]);
+        reviewedCriteria = requirePass(extra[1], mode, extra[0], extra[2], extra[3]);
       }
       const writeKey = controllerWriteKey(process.env.LINEAR_API_KEY);
       console.log(
@@ -347,6 +351,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           value === "--claim" ? "claim" : "review",
           process.env.LINEAR_API_KEY || writeKey,
           writeKey,
+          fetch,
+          reviewedCriteria,
         ),
       );
     } else if (value === "--queue" && !mode) {

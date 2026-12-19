@@ -47,6 +47,16 @@ export function reviewSession({ packet, timeout, model }) {
         "exec",
         "--ephemeral",
         "--ignore-user-config",
+        ...[
+          "shell_tool",
+          "unified_exec",
+          "multi_agent",
+          "plugins",
+          "apps",
+          "shell_snapshot",
+        ].flatMap((name) => ["--disable", name]),
+        "-c",
+        'web_search="disabled"',
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
@@ -66,7 +76,7 @@ export function reviewSession({ packet, timeout, model }) {
         timeout,
         killSignal: "SIGKILL",
         maxBuffer: 4 * 1024 * 1024,
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME },
+        env: { PATH: process.env.PATH, HOME: temp, CODEX_HOME: process.env.CODEX_HOME },
       },
     );
     if (run.status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
