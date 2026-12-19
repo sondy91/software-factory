@@ -16,6 +16,18 @@ defmodule FactoryServiceTest do
     %{root: root, queue: Path.join(root, "queue")}
   end
 
+  test "cleanup diagnostics, errors and deadline stay separate from queue work", %{root: root} do
+    run = fn cmd ->
+      FactoryService.cleanup_result("/bin/sh", ["-c", cmd], root, "fixture", 500)
+    end
+
+    assert [%{"decision" => "hold"}] = run.(~s(echo warning >&2; echo '{"decision":"hold"}'))
+    assert %{error: _} = run.("echo invalid")
+    assert %{error: _} = run.("exit 1")
+    assert %{error: _} = run.("exec sleep 10")
+    assert %{error: _} = FactoryService.cleanup_result(nil, [], root, "fixture", 100)
+  end
+
   defp ops(main) do
     trace = fn step, sha -> send(self(), {step, sha}) end
 

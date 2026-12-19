@@ -278,15 +278,21 @@ test("cleanup requires fresh Done identity, linked merged PR, passing CI and app
     latestReviews: [reviewed],
     statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
   };
-  const check = (patch = {}, linear = {}) =>
+  const check = (patch = {}, linear = {}, ancestor = "b".repeat(40)) =>
     verifyCleanup(
       issueId,
       "AS-999",
       token,
       reply([transitionIssue({ state: { name: "Done" }, ...linear })]),
       () => [{ ...pr, ...patch }],
+      () => ({ merge_base_commit: { sha: ancestor } }),
     );
   assert.equal((await check()).approved_head, tip);
+  for (const merge of [tip, "b".repeat(40)])
+    await assert.rejects(
+      check({ mergeCommit: { oid: merge } }, {}, "c".repeat(40)),
+      /current main/,
+    );
   for (const patch of [
     { state: "OPEN" },
     { body: "unlinked" },

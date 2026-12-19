@@ -39,7 +39,13 @@ defmodule FactoryCleanup do
         ],
         env:
           env ++
-            [{"LINEAR_API_KEY", nil}, {"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_ALLOW_PROTOCOL", ""}],
+            [
+              {"GIT_CONFIG_NOSYSTEM", "1"},
+              {"GIT_CONFIG_GLOBAL", "/dev/null"},
+              {"LINEAR_API_KEY", nil},
+              {"GIT_OPTIONAL_LOCKS", "0"},
+              {"GIT_ALLOW_PROTOCOL", ""}
+            ],
         stderr_to_stdout: true
       )
 
@@ -219,6 +225,28 @@ defmodule FactoryCleanup do
 
     repo = if kind == :clone, do: path, else: dir(scratch)
     meta = dir(Path.join(repo, ".git"))
+    config = Path.join(meta, "config")
+
+    check(
+      File.lstat!(config).type == :regular and absent(Path.join(meta, "config.worktree")),
+      "unsafe Git configuration"
+    )
+
+    keys =
+      git(repo, ["config", "--no-includes", "--file", config, "--name-only", "--list"])
+      |> String.split("\n")
+
+    check(
+      Enum.all?(
+        keys,
+        &Regex.match?(
+          ~r/\A(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|factory\.(issue|repository|commit|base)|remote\.origin\.(url|fetch)|branch\.main\.(remote|merge)|user\.(name|email))\z/,
+          &1
+        )
+      ),
+      "unsupported Git configuration"
+    )
+
     pending = Path.join(r, "cleanup.pending")
 
     inode = File.lstat!(meta).inode
@@ -245,9 +273,29 @@ defmodule FactoryCleanup do
         kind
       end
 
-    for file <-
+    registration =
+      if kind in [:linked, :stale] do
+        regs = dir(Path.join(meta, "worktrees"))
+
+        [reg] =
+          for entry <- File.ls!(regs),
+              folder = dir(Path.join(regs, entry)),
+              File.read!(Path.join(folder, "gitdir")) == p <> "/.git\n",
+              do: folder
+
+        if kind == :linked,
+          do: check(File.read!(p <> "/.git") == "gitdir: " <> reg <> "\n", "foreign Git pointer")
+
+        check(absent(Path.join(reg, "locked")), "locked registration")
+        [reg]
+      else
+        []
+      end
+
+    for location <- [meta | registration],
+        file <-
           ~w(local-handoff.json local-session.json MERGE_HEAD CHERRY_PICK_HEAD rebase-apply rebase-merge sequencer) do
-      check(absent(Path.join(meta, file)), "checkpoint or incomplete Git operation")
+      check(absent(Path.join(location, file)), "checkpoint or incomplete Git operation")
     end
 
     check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
@@ -257,6 +305,8 @@ defmodule FactoryCleanup do
         git(repo, ["rev-list", "--parents", "-1", tip]) == "#{tip} #{base}",
       "changed or unpublished tip"
     )
+
+    check(git(repo, ["fsck", "--no-reflogs", "--unreachable"]) == "", "unreachable objects")
 
     if kind == :clone do
       check(
@@ -274,8 +324,6 @@ defmodule FactoryCleanup do
           absent(meta <> "/objects/info/alternates"),
         "shared Git storage"
       )
-
-      check(git(repo, ["fsck", "--no-reflogs", "--unreachable"]) == "", "unreachable objects")
     else
       check(
         path == p and git(repo, ["config", "--local", "factory.issue"]) == id and

@@ -161,6 +161,54 @@ defmodule FactoryService do
     end
   end
 
+  # Keep diagnostics on stderr and never block queue admission on cleanup.
+  def cleanup_result(executable, args, checkout, key, timeout) do
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :exit_status,
+        :binary,
+        args: args,
+        cd: checkout,
+        env: [{~c"LINEAR_API_KEY", String.to_charlist(key)}]
+      ])
+
+    {:os_pid, pid} = Port.info(port, :os_pid)
+
+    try do
+      collect_cleanup(port, pid, System.monotonic_time(:millisecond) + timeout, "")
+    after
+      if Port.info(port), do: Port.close(port)
+    end
+  rescue
+    _ -> %{error: "Cleanup unavailable"}
+  end
+
+  defp collect_cleanup(port, pid, deadline, output) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 or byte_size(output) > 1_048_576 do
+      if Port.info(port, :os_pid) == {:os_pid, pid},
+        do: System.cmd("kill", ["-KILL", Integer.to_string(pid)], stderr_to_stdout: true)
+
+      %{error: "Cleanup exceeded limit. Inspect retained queue locks."}
+    else
+      receive do
+        {^port, {:data, data}} ->
+          collect_cleanup(port, pid, deadline, output <> data)
+
+        {^port, {:exit_status, 0}} ->
+          output
+          |> String.split("\n", trim: true)
+          |> Enum.map(fn line -> %{"decision" => _} = JSON.decode!(line) end)
+
+        {^port, {:exit_status, _}} ->
+          %{error: "Cleanup failed"}
+      after
+        left -> collect_cleanup(port, pid, deadline, output)
+      end
+    end
+  end
+
   defp command!(command, args, options, error) do
     case System.cmd(command, args, [stderr_to_stdout: true] ++ options) do
       {output, 0} -> String.trim(output)
@@ -315,14 +363,13 @@ defmodule FactoryService do
           args = if apply?, do: ["--reconcile"], else: []
 
           preview =
-            case System.cmd("elixir", ["scripts/factory_cleanup.exs" | args],
-                   cd: checkout,
-                   env: [{"LINEAR_API_KEY", File.read!(key_file) |> String.trim()}],
-                   stderr_to_stdout: true
-                 ) do
-              {output, 0} -> String.split(output, "\n", trim: true) |> Enum.map(&JSON.decode!/1)
-              _ -> %{error: "Cleanup unavailable"}
-            end
+            cleanup_result(
+              System.find_executable("elixir"),
+              ["scripts/factory_cleanup.exs" | args],
+              checkout,
+              File.read!(key_file) |> String.trim(),
+              45_000
+            )
 
           write!(
             root,

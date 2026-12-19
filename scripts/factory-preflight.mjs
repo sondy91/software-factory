@@ -118,7 +118,14 @@ function matchesRun(issue, issueId, identifier) {
   );
 }
 
-export async function verifyCleanup(id, key, token, request = fetch, github = readMergedPR) {
+export async function verifyCleanup(
+  id,
+  key,
+  token,
+  request = fetch,
+  github = readMergedPR,
+  compare = compareMain,
+) {
   if (!UUID.test(id) || !/^AS-[0-9]+$/.test(key)) throw new Error("Invalid cleanup identity.");
   const { nodes } = await readIssues(
     TRANSITION_ISSUE,
@@ -176,6 +183,9 @@ export async function verifyCleanup(id, key, token, request = fetch, github = re
   ) {
     throw new Error("Missing unique merged factory PR, exact-head approval or passing checks.");
   }
+  const merge = pr.mergeCommit?.oid;
+  if (!/^[0-9a-f]{40}$/.test(merge) || compare(repo, merge)?.merge_base_commit?.sha !== merge)
+    throw new Error("Merge is absent from current main.");
   return {
     project: PROJECT_ID,
     owner: OWNER_ID,
@@ -196,6 +206,25 @@ export async function verifyCleanup(id, key, token, request = fetch, github = re
     merge_sha: pr.mergeCommit.oid,
     on_main: true,
   };
+}
+
+function compareMain(repo, merge) {
+  const env = { ...process.env };
+  delete env.LINEAR_API_KEY;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  return JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "api",
+        "repos/" + repo + "/compare/" + merge + "...main",
+        "--jq",
+        "{merge_base_commit: .merge_base_commit}",
+      ],
+      { env, encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] },
+    ),
+  );
 }
 
 function readMergedPR(repo, branch) {

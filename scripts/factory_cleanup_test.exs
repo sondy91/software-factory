@@ -211,7 +211,29 @@ defmodule FactoryCleanupTest do
     assert git(c.s, ["branch", "--list", @branch]) == ""
   end
 
+  test "reject a filter before invoking it", c do
+    marker = c.r <> "/invoked"
+    git(c.p, ["config", "filter.bad.clean", "touch '" <> marker <> "' && cat"])
+    File.write!(c.p <> "/.git/info/attributes", "file filter=bad\n")
+    File.write!(c.p <> "/file", "changed")
+    assert sweep(c).reason == "unsupported Git configuration"
+    refute File.exists?(marker)
+  end
+
   for stale <- [true, false] do
+    @tag linked: true
+    test "protect registration state and unpublished objects stale=#{stale}", c do
+      reg = git(c.p, ["rev-parse", "--absolute-git-dir"])
+      git(c.p, ["commit", "--allow-empty", "-m", "unpublished"])
+      git(c.p, ["reset", "--soft", "HEAD^"])
+      if unquote(stale), do: File.rm_rf!(c.p)
+      marker = reg <> "/local-handoff.json"
+      File.write!(marker, "checkpoint")
+      assert sweep(c).reason == "checkpoint or incomplete Git operation"
+      File.rm!(marker)
+      assert sweep(c).reason == "unreachable objects"
+    end
+
     @tag linked: true
     test "linked removal stale=#{stale}", c do
       if unquote(stale), do: File.rm_rf!(c.p)
