@@ -78,4 +78,4 @@ References point to moving upstream documents. The evaluation pins the code actu
 
 ## Local Codex handoff
 
-Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and request a fresh Ollama session on the same branch. The operator can select an installed Ollama model or a model already served by MTPLX.
+Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and continue on the same branch with the loaded MTPLX model. Ollama requires an explicit model tag.

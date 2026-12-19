@@ -1,4 +1,4 @@
-# Continue a stopped task with Ollama
+# Continue a stopped task with MTPLX
 
 Run from a trusted operator checkout on the Mac. Stop hosted Codex and inspect its children, pending commands, edits and external effects. Keep the controller paused during reconciliation. Never confirm while any writer may still be alive. Interactive sessions outside the factory rely on this manual check.
 
@@ -7,7 +7,7 @@ For interactive Codex work, run these commands in the task repository, setting `
 ```sh
 handoff=/path/to/software-factory/scripts/local_handoff.exs
 elixir "$handoff" save manual
-codex-local status
+mtplx status
 elixir "$handoff" plan manual
 elixir "$handoff" start manual --confirmed-stopped-and-reviewed REVIEWED_DIGEST
 ```
@@ -20,14 +20,16 @@ For a blocked queue ticket use the original absolute run directory in both comma
 
 ```sh
 elixir "$handoff" save "$RUN_ROOT"
-elixir "$handoff" plan "$RUN_ROOT" inkling-2-mini:26b-a5b-nvfp4
-elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST inkling-2-mini:26b-a5b-nvfp4
-elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST inkling-2-mini:26b-a5b-nvfp4
+elixir "$handoff" plan "$RUN_ROOT"
+elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST
+elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST
 ```
 
-For an existing local MTPLX server, pass `mtplx/<model-id>` in the model argument. The ID must match a model advertised by MTPLX on `http://127.0.0.1:8000/v1/models`. The operator chooses the backend explicitly. Neither server is started or stopped by this command.
+With no model argument the controller requires exactly one loaded MTPLX model at `http://127.0.0.1:8000/v1/models`. The plan prints the selected model on stderr. To pin a model, append the same `mtplx/<model-id>` to plan, decide and start. Namespaced IDs such as `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed` are supported. A changed selection invalidates the digest. The controller never falls back to another provider or starts a server.
 
-Omitting the tag selects `qwen3.8:27b-mlx`. The launcher resolves the installed codex-local bin symlink and uses its sibling home directory and local provider with a pinned loopback URL. This supports tags beyond the wrapper's presets. The launcher disables plugins, apps and agent delegation and ignores user configuration. The local provider is configured explicitly. The ephemeral Codex exec session uses workspace-write, noninteractive execution, disabled shell network and a five-minute deadline. The Codex client itself needs loopback access. Use the same isolated operator environment as for hosted continuation.
+Ollama is opt-in only. Supply an installed `name:tag` in place of the MTPLX selection. Use a trusted Ollama daemon with [cloud features disabled](https://docs.ollama.com/faq). Configure `OLLAMA_NO_CLOUD=1` on the server before startup. The controller checks [model metadata](https://github.com/ollama/ollama/blob/main/api/types.go) for cloud tags, remote host or model indicators and a positive local size with a recognized format. This check cannot enforce daemon network isolation or prevent an operator from changing a tag during execution.
+
+Install Codex on the trusted PATH. The launcher creates a dedicated `local-home-<attempt>` in the private run or Git directory. Retain this with the attempt until operator reconciliation. The launcher disables plugins, apps and agent delegation and ignores user configuration. The local provider is configured explicitly. The ephemeral Codex exec session uses workspace-write, noninteractive execution, disabled shell network and a five-minute deadline. The Codex client itself needs loopback access. Use the same isolated operator environment as for hosted continuation.
 
 If preflight fails, check the server and exact installed tag with `codex-local status`, then repeat start. No model is downloaded. After intent creation, failures require process and claim reconciliation. The exclusive intent records the requested model in `local-session.json` or the shared factory `continuation.json`. Factory execution also acquires the existing issue claim and controller lock. Preserve the original dispatch and hosted report. Archive intent only after operator reconciliation, including on success. The factory delivery gate stays closed until then.
 
@@ -57,3 +59,7 @@ for operation in (lambda: pathlib.Path(".git/forbidden").touch(),
     raise RuntimeError("sandbox permitted a prohibited operation")
 PY
 ```
+
+## MTPLX smoke test
+
+With Inkling 2 Mini Bare Speed loaded, the default plan selected `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed`. The first request exposed an unsupported hosted web search tool. With web search explicitly disabled, the real Codex session completed a disposable manual handoff. The operator check found only untracked `result.txt`, containing the eight bytes `MTPLX_OK`. No commit was created by the worker.

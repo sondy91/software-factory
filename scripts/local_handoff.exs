@@ -2,7 +2,6 @@ System.put_env("FACTORY_RUN_TEST", "1")
 unless Code.ensure_loaded?(FactoryRun), do: Code.require_file("factory_run.exs", __DIR__)
 
 defmodule LocalHandoff do
-  @model "qwen3.8:27b-mlx"
   @fields ~w(task changes tests remaining next)
 
   defp git(dir, args) do
@@ -119,16 +118,38 @@ defmodule LocalHandoff do
     IO.puts(path)
   end
 
-  def preflight!("mtplx/" <> model) do
-    unless Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z/, model),
-      do: raise("Specify mtplx/ followed by a local model ID")
-
+  @model_id ~r|\A[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)?\z|
+  defp mtplx_models! do
     with {body, 0} <-
            System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:8000/v1/models)),
-         {:ok, %{"data" => models}} when is_list(models) <- JSON.decode(body),
-         true <- Enum.any?(models, &match?(%{"id" => ^model, "owned_by" => "mtplx"}, &1)) do
-      :ok
+         {:ok, %{"data" => models}} when is_list(models) <- JSON.decode(body) do
+      Enum.filter(models, fn
+        %{"owned_by" => "mtplx", "id" => id} when is_binary(id) ->
+          Regex.match?(@model_id, id)
+
+        _ ->
+          false
+      end)
     else
+      _ -> raise "Check MTPLX on loopback port 8000. Checkpoint retained."
+    end
+  end
+
+  def select_model!([model]), do: model
+
+  def select_model!([]) do
+    case Enum.filter(mtplx_models!(), &(&1["loaded"] == true)) do
+      [%{"id" => id}] -> "mtplx/" <> id
+      _ -> raise "Select one MTPLX model explicitly with mtplx/<model-id>. Checkpoint retained."
+    end
+  end
+
+  def preflight!("mtplx/" <> model) do
+    unless Regex.match?(@model_id, model),
+      do: raise("Specify mtplx/ followed by a local model ID")
+
+    case Enum.filter(mtplx_models!(), &(&1["id"] == model)) do
+      [_] -> :ok
       _ -> raise "Check MTPLX on loopback port 8000 and the served model ID. Checkpoint retained."
     end
   end
@@ -140,10 +161,16 @@ defmodule LocalHandoff do
     case System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:11434/api/tags)) do
       {body, 0} ->
         with {:ok, %{"models" => models}} when is_list(models) <- JSON.decode(body),
-             true <- Enum.any?(models, &(is_map(&1) and &1["name"] == model)) do
+             [entry] <- Enum.filter(models, &(is_map(&1) and &1["name"] == model)),
+             false <- Regex.match?(~r/(?:^|[-:.])cloud(?:$|[-:.])/i, model),
+             false <- Map.has_key?(entry, "remote_host") or Map.has_key?(entry, "remote_model"),
+             %{"size" => size, "details" => %{"format" => format}}
+             when is_integer(size) and size > 0 and format in ["gguf", "safetensors", "mlx"] <-
+               entry do
           :ok
         else
-          _ -> raise "Check ollama list and install or select #{model}. Checkpoint retained."
+          _ ->
+            raise "Check ollama list and select a downloaded local model. Cloud or ambiguous model rejected for #{model}. Checkpoint retained."
         end
 
       _ ->
@@ -254,10 +281,8 @@ defmodule LocalHandoff do
            do: raise("Checkpoint mismatch. Reconcile branch and run.")
 
     preflight!(model)
-    launcher = System.find_executable("codex-local") || raise "Install codex-local first"
-    {real, 0} = System.cmd("realpath", [launcher])
-    home = Path.expand("../../home", String.trim(real))
-    unless File.regular?(Path.join(home, "config.toml")), do: raise("Check codex-local home")
+    System.find_executable("codex") || raise "Install Codex first"
+    home = Path.join(root, "local-home-" <> data["attempt"])
     if b, do: dispatch!(b)
     if approved != approval(target, model), do: raise("Approval missing or changed")
     workspace_lock = Path.join(git(dir, ~w(rev-parse --absolute-git-dir)), "local-writer.lock")
@@ -298,6 +323,9 @@ defmodule LocalHandoff do
 
         Process.put(attempt, true)
 
+        File.mkdir!(home)
+        File.chmod!(home, 0o700)
+
         prompt = """
         Continue this reviewed task in place. Inspect the diff and run relevant checks.
         Leave changes uncommitted for operator review. No publication, tracker operations
@@ -324,18 +352,22 @@ defmodule LocalHandoff do
   end
 
   def main(["decide", root, verdict, digest | models]) when length(models) <= 1,
-    do: decide(root, List.first(models, @model), digest, verdict)
+    do: decide(root, select_model!(models), digest, verdict)
 
   def main(["save", target]) do
     save(target, Map.new(@fields, fn key -> {key, IO.gets("#{key}> ") |> String.trim()} end))
   end
 
-  def main(["plan", target | models]) when length(models) <= 1,
-    do: IO.puts(approval(target, List.first(models, @model)))
+  def main(["plan", target | models]) when length(models) <= 1 do
+    model = select_model!(models)
+    preflight!(model)
+    IO.puts(:stderr, "Selected local model #{model}")
+    IO.puts(approval(target, model))
+  end
 
   def main(["start", target, "--confirmed-stopped-and-reviewed", digest | models])
       when length(models) <= 1,
-      do: start(target, List.first(models, @model), digest)
+      do: start(target, select_model!(models), digest)
 
   def main(_),
     do: raise("Use save or start with manual or absolute run root and confirm stopped worker")

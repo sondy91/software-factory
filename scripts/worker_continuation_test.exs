@@ -146,6 +146,16 @@ defmodule WorkerContinuationTest do
 
       stub.("curl", ~s(echo '{"data":[{"id":"coding","owned_by":"mtplx"}]}'))
       assert :ok = LocalHandoff.preflight!("mtplx/coding")
+      assert_raise RuntimeError, ~r/Select one MTPLX/, fn -> LocalHandoff.select_model!([]) end
+
+      stub.(
+        "curl",
+        ~s(echo '{"data":[{"id":"Publisher/Inkling","loaded":true,"owned_by":"mtplx"},{"id":"other","loaded":false,"owned_by":"mtplx"}]}')
+      )
+
+      assert "mtplx/Publisher/Inkling" = LocalHandoff.select_model!([])
+      assert :ok = LocalHandoff.preflight!("mtplx/Publisher/Inkling")
+      refute approved == LocalHandoff.approval(c.root, "mtplx/Publisher/Inkling")
 
       assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
         LocalHandoff.start(c.root, "mtplx/missing", approved)
@@ -161,7 +171,10 @@ defmodule WorkerContinuationTest do
         LocalHandoff.start(c.root, "fixture:1", approved)
       end
 
-      stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
+      stub.(
+        "curl",
+        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
+      )
 
       assert_raise RuntimeError, ~r/ollama list/, fn ->
         LocalHandoff.start(c.root, "absent:1", approved)
@@ -219,6 +232,35 @@ defmodule WorkerContinuationTest do
         "fixture:1",
         approved,
         if(c.launch == :denied, do: "deny", else: "approve")
+      )
+
+      for extra <- [
+            %{"remote_host" => "remote"},
+            %{"remote_model" => "other"},
+            %{"size" => 0},
+            %{"details" => %{}}
+          ] do
+        metadata =
+          Map.merge(
+            %{"name" => "fixture:1", "size" => 1024, "details" => %{"format" => "gguf"}},
+            extra
+          )
+
+        stub.("curl", "echo '" <> JSON.encode!(%{models: [metadata]}) <> "'")
+
+        assert_raise RuntimeError, ~r/Cloud or ambiguous/, fn ->
+          LocalHandoff.start(c.root, "fixture:1", approved)
+        end
+
+        refute File.exists?(c.root <> "/local-consumed.json")
+        refute File.exists?(c.root <> "/spent-" <> approved)
+        refute File.exists?(c.root <> "/continuation.json")
+        assert File.read!(path) == saved
+      end
+
+      stub.(
+        "curl",
+        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
       )
 
       case c.launch do
@@ -311,6 +353,7 @@ defmodule WorkerContinuationTest do
                 "workspace-write",
                 c.workspace,
                 "fixture step",
+                ~s(web_search="disabled"),
                 "network_access=false"
               ],
               do: assert(args =~ item)
@@ -405,7 +448,12 @@ defmodule WorkerContinuationTest do
       )
 
       stub.("node", "exit 0")
-      stub.("curl", ~s(echo '{"models":[{"name":"fixture:1"}]}'))
+
+      stub.(
+        "curl",
+        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
+      )
+
       stub.("codex-local", "exit 1")
 
       pause = ~S"""
