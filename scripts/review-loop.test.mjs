@@ -307,7 +307,13 @@ const root=process.env.CODEX_HOME;
 const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:${JSON.stringify(input.criteria)},project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
 globalThis.fetch=async(_,opts)=>{
  const {query,variables}=JSON.parse(opts.body);
- if(query.includes("commentCreate"))return Response.json({data:{commentCreate:{success:true,comment:{...variables.input,issue:selected}}}});
+ if(query.includes("ReviewReceipt"))return Response.json({data:{comment:JSON.parse(fs.readFileSync(root+"/"+variables.id))}});
+ if(query.includes("commentCreate")){
+  const comment={...variables.input,issue:selected,parent:variables.input.parentId?{id:variables.input.parentId}:null};
+  fs.writeFileSync(root+"/"+comment.id,JSON.stringify(comment),{flag:"wx"});
+  if(fs.existsSync(root+"/interrupt")){fs.unlinkSync(root+"/interrupt");throw Error("lost acknowledgement")}
+  return Response.json({data:{commentCreate:{success:true,comment}}});
+ }
  if(query.includes("ReviewIssue"))return Response.json({data:{issue:selected}});
  if(query.includes("issueUpdate")){
   fs.appendFileSync(root+"/writes","x");
@@ -322,6 +328,11 @@ globalThis.fetch=async(_,opts)=>{
       encoding: "utf8",
       stdio: "pipe",
     });
+  write("interrupt", true);
+  assert.throws(
+    () => cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval),
+    /Linear request failed/,
+  );
   cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval);
   assert.equal(requirePass(clean, id, issue, base, first), input.criteria);
   const sync = () =>
@@ -386,6 +397,19 @@ esac
         stdio: "pipe",
       },
     );
+  const approved = JSON.parse(readFileSync(join(coordinator, "independent-review.json")));
+  for (const change of [
+    { decision: "repair" },
+    { decision: "hold" },
+    { head: base },
+    { comments: [] },
+  ]) {
+    const denied = structuredClone(approved);
+    Object.assign(denied.rounds[0], change);
+    write("coordinator/independent-review.json", denied);
+    assert.throws(invoke, /Independent review required/);
+  }
+  write("coordinator/independent-review.json", approved);
   assert.match(invoke(), /Linear In Review/);
   assert.match(invoke(), /Linear In Review/);
   writeFileSync(join(root, "gh"), ghScript);
@@ -430,8 +454,23 @@ esac
     }
   }
   assert.equal(receipts.size, 5);
-  const head = commit(4);
-  write("review-input.json", { ...input, head, base });
+  write("review-input.json", { ...input, head: commit(4), base });
+  write("response", report([finding("high", "F3"), finding("moderate", "F4")]));
+  const reopened = await main(["run", root]);
+  await main(["post", root, reopened.approval], post);
+  const head = commit(5);
+  write("review-input.json", {
+    ...input,
+    head,
+    base,
+    answers: {
+      F3: answer("Validated the review receipt"),
+      F4: {
+        ...answer("Checked the current branch"),
+        result: "Mismatched revision triggered a hold",
+      },
+    },
+  });
   const ledger = join(root, "independent-review.json");
   const prior = JSON.parse(readFileSync(ledger));
   prior.deadline = Date.now() + 1500;
@@ -443,7 +482,10 @@ esac
       timeout: 5000,
     }),
   );
-  assert.match(hold.comments[0], /timed out/);
+  assert.match(hold.comments[0], /Validated the review receipt/);
+  assert.match(hold.comments[0], /Mismatched revision triggered a hold/);
+  assert.match(hold.comments[1], /timed out/);
+  assert.match(hold.comments[1], /F3, F4/);
   assert.equal(hold.decision, "hold");
   await main(["post", root, hold.approval], post);
   assert.ok(JSON.parse(readFileSync(join(root, "independent-review.json"))).stopped);
@@ -485,4 +527,130 @@ esac
   writeFileSync(join(workspace, "file"), "modified");
   await unsupported("filter");
   assert.throws(() => readFileSync(join(root, "filter-ran")), /ENOENT/);
+});
+
+import { reviewSession } from "./review-session.mjs";
+test("deadline expiring immediately before launch cannot turn into an unlimited timeout", () => {
+  const s = state();
+  s.deadline = 2;
+  let now = 0,
+    called = false;
+  assert.throws(
+    () =>
+      reviewRound(
+        s,
+        input,
+        () => {
+          called = true;
+        },
+        () => ++now,
+      ),
+    /Deadline/,
+  );
+  assert.equal(called, false);
+  for (const timeout of [0, -1, 240001]) assert.throws(() => reviewSession({ timeout }), /timeout/);
+});
+
+test("cosmetic changes cannot replace distinct outcomes or workflow evidence", () => {
+  const first = input.evidence[0];
+  const second = {
+    ...first,
+    criterion: "Second",
+    workflow: "Restart the command and inspect the second result",
+    result: "Restart restored the previously saved receipt",
+  };
+  const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
+  const assessment = report().assessments[0];
+  const complete = {
+    ...report(),
+    assessments: [assessment, { number: 2, verified: true, basis: second.result }],
+  };
+  assert.equal(turn(state(), complete, patch).decision, "pass");
+  for (const bad of [
+    { workflow: "Run all tests" },
+    { workflow: first.workflow + " 2" },
+    { result: "Everything passed for case 2" },
+    { result: first.result + " 2" },
+  ]) {
+    assert.throws(() =>
+      turn(state(), complete, { ...patch, evidence: [first, { ...second, ...bad }] }),
+    );
+  }
+  assert.throws(
+    () =>
+      turn(
+        state(),
+        {
+          ...complete,
+          assessments: [assessment, { ...assessment, number: 2, basis: assessment.basis + " 2" }],
+        },
+        patch,
+      ),
+    /assessment/,
+  );
+});
+
+test("a resumed builder receipt never authorizes the next write after promotion", async () => {
+  const s = state();
+  turn(s, report([finding("high")]));
+  await deliver(
+    s,
+    async (item) => item.id,
+    () => {},
+  );
+  turn(s, report([finding("high")]), {
+    head: "c".repeat(40),
+    answers: { F1: answer("Added a regression guard") },
+  });
+  await assert.rejects(
+    deliver(
+      s,
+      async () => {
+        throw Error("lost");
+      },
+      () => {},
+    ),
+  );
+  const operations = [];
+  await assert.rejects(
+    deliver(
+      s,
+      async (item, retry) => {
+        operations.push(retry);
+        return item.id;
+      },
+      () => {},
+      () => {
+        throw Error("promoted");
+      },
+    ),
+    /promoted/,
+  );
+  assert.deepEqual(operations, [true]);
+  assert.equal(s.rounds.at(-1).comments.length, 1);
+  assert.ok(!s.pending);
+});
+
+test("interrupted attempt can post a hold without a workspace", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "interrupted-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(
+    join(root, "run.json"),
+    JSON.stringify({
+      issue_key: input.issue,
+      issue_id: "fixture",
+      repo: "sondy91/software-factory",
+      base: "main",
+      base_sha: input.base,
+    }),
+  );
+  const file = join(root, "independent-review.json");
+  const s = state();
+  s.id = "fixture";
+  s.attempt = { id: "attempt", head: input.head, session: null, tokens: null };
+  writeFileSync(file, JSON.stringify(s));
+  const preview = await main(["interrupt", root, "attempt"]);
+  assert.equal(preview.decision, "hold");
+  await main(["post", root, preview.approval], async (_, item) => item.id);
+  assert.equal(JSON.parse(readFileSync(file)).rounds[0].attempt, "attempt");
 });

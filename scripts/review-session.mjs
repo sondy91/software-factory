@@ -34,7 +34,9 @@ const schema = object({
   resolved: { type: "array", items: string },
 });
 
-export function reviewSession({ packet, timeout, model }) {
+export function reviewSession({ packet, timeout, model, record = () => {} }) {
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 240000)
+    throw Error("Invalid reviewer timeout");
   const temp = mkdtempSync(join(tmpdir(), "factory-review-"));
   try {
     const format = join(temp, "schema.json"),
@@ -83,13 +85,26 @@ export function reviewSession({ packet, timeout, model }) {
         env: { PATH: process.env.PATH, HOME: temp, CODEX_HOME: process.env.CODEX_HOME },
       },
     );
-    if (run.status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
-    const events = run.stdout
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = [];
+    let malformed = false;
+    for (const line of (run.stdout ?? "").trim().split("\n")) {
+      try {
+        const event = JSON.parse(line);
+        if (event?.type) events.push(event);
+        else malformed = true;
+      } catch {
+        malformed = true;
+      }
+    }
     const session = events.find((e) => e.type === "thread.started")?.thread_id;
     const usage = events.find((e) => e.type === "turn.completed")?.usage;
+    const tokens = usage?.input_tokens + usage?.output_tokens;
+    record({
+      session: typeof session === "string" ? session : null,
+      tokens: Number.isSafeInteger(tokens) ? tokens : null,
+    });
+    if (run.status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
+    if (malformed) throw Error("Malformed reviewer event");
     if (
       !session ||
       !usage ||

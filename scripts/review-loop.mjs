@@ -61,9 +61,13 @@ export function decide(report, previous = []) {
   return report.verdict === "pass" ? "pass" : "hold";
 }
 
+function distinctKey(value) {
+  return value.toLowerCase().replace(/[\d\s\W_]+/g, "");
+}
 function observedResult(value) {
   return (
     text(value).length >= 12 &&
+    !/^(?:everything|all tests|checks?|tests?) (?:passed|worked|succeeded)\b/i.test(value) &&
     !/^(?:all )?(?:(?:tests?|checks?|workflow|criterion)\s*\d*\s*)?(?:passed|ok|success|verified|complete)(?:\s*\d+)?[.!]?$/i.test(
       value.trim(),
     )
@@ -96,16 +100,24 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     "Provide one result per acceptance criterion",
   );
   const observed = new Set();
+  const workflows = new Set();
   for (const [i, entry] of evidence.entries()) {
+    requireThat(
+      typeof entry?.workflow === "string" &&
+        entry.workflow.trim().length >= 16 &&
+        !workflows.has(distinctKey(entry.workflow)),
+      "Specify distinct reproduction steps for each criterion",
+    );
+    workflows.add(distinctKey(entry.workflow));
     requireThat(
       entry.criterion === items[i] &&
         validCheck(entry.check) &&
         observedResult(entry.result) &&
         text(entry.workflow).length >= 12 &&
-        !observed.has(entry.result),
+        !observed.has(distinctKey(entry.result)),
       "Provide distinct observed results for each criterion",
     );
-    observed.add(entry.result);
+    observed.add(distinctKey(entry.result));
   }
   text(builder);
   text(model);
@@ -116,7 +128,16 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       findings.some((f) => f.id === id),
       "Unknown reply",
     );
-    const { response, check, result, dispute } = reply;
+    const { response, check, result, dispute } = reply ?? {};
+    requireThat(
+      typeof response === "string" &&
+        !/^(?:fixed|resolved|addressed) (?:the |this )?(?:issue|bug|problem|finding)\b/i.test(
+          response,
+        ) &&
+        typeof result === "string" &&
+        typeof check === "string",
+      "Provide a finding response, check and observed result",
+    );
     requireThat(
       text(response).length >= 12 &&
         validCheck(check) &&
@@ -151,9 +172,11 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     answers,
     prior: rounds.map((r) => r.report),
   };
+  const remaining = deadline - now();
+  requireThat(remaining > 0, "Review paused. Deadline reached");
   const review = run({
     packet,
-    timeout: Math.min(240000, deadline - now()),
+    timeout: Math.min(240000, remaining),
     model: state.reviewer,
   });
   requireThat(
@@ -174,7 +197,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         (a, i) =>
           a.number === i + 1 &&
           observedResult(a.basis) &&
-          assessments.findIndex((other) => other.basis === a.basis) === i &&
+          assessments.findIndex((other) => distinctKey(other.basis) === distinctKey(a.basis)) ===
+            i &&
           typeof a.verified === "boolean",
       ),
     "Missing criterion assessment",
@@ -293,11 +317,12 @@ export function ready(state, { issue, base, head, criteria }) {
 }
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-export async function deliver(state, post, save) {
+export async function deliver(state, post, save, beforeWrite = () => {}) {
   const round = state.rounds.at(-1);
   for (const [i, body] of messages(round).entries()) {
     if (round.comments[i]) continue;
     const retry = !!state.pending;
+    if (!retry) beforeWrite();
     state.pending ??= { id: randomUUID(), body, parentId: state.thread };
     requireThat(state.pending.body === body, "Comment changed");
     save();
@@ -440,6 +465,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       state.stopped = true;
       state.rounds.push({
         ...state.attempt,
+        attempt: state.attempt.id,
         number: state.rounds.length + 1,
         decision: "hold",
         comments: [],
@@ -457,7 +483,14 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           (!last || last.comments.length === messages(last).length),
         "Reconcile previous round first",
       );
-      state.attempt = { head, base, id: randomUUID() };
+      state.attempt = {
+        head,
+        base,
+        id: randomUUID(),
+        session: null,
+        tokens: null,
+        model: state.reviewer,
+      };
       save();
       let round;
       let reason = "Refresh the clean workspace and exact base and head.";
@@ -538,13 +571,21 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           state.attempt.evidence = input.evidence;
           save();
           reason = "Inspect malformed or incomplete reviewer output before retry.";
-          return reviewer(options);
+          const record = (info) => {
+            Object.assign(state.attempt, info);
+            save();
+          };
+          const response = reviewer({ ...options, record });
+          record({ session: response.session, tokens: response.tokens });
+          return response;
         });
         round.inputHash = digest(input);
       } catch (error) {
         state.stopped = true;
         if (
           [
+            "Specify distinct reproduction steps for each criterion",
+            "Malformed reviewer event",
             "Repeated disagreement. Operator decision required",
             "Provide distinct observed results for each criterion",
             "Provide one result per acceptance criterion",
@@ -567,6 +608,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           head,
           base,
           decision: "hold",
+          ...state.attempt,
           builder: state.attempt.builder,
           builderModel: state.attempt.builderModel,
           answers: state.attempt.answers,
@@ -588,12 +630,8 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           approval === approvalFor(last),
         "Review exact comment text first",
       );
-      if (
-        !last.intervention &&
-        !state.pending &&
-        !state.stopped &&
-        last.comments.length < messages(last).length
-      ) {
+      const beforeWrite = () => {
+        if (last.intervention || state.stopped) return;
         try {
           checkDraft(meta, base);
         } catch {
@@ -603,9 +641,9 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           save();
           throw Error("Draft changed. Preview the hold before posting");
         }
-      }
+      };
       post ??= (await import("./review-comments.mjs")).reviewComment;
-      await deliver(state, (comment, retry) => post(state, comment, retry), save);
+      await deliver(state, (comment, retry) => post(state, comment, retry), save, beforeWrite);
     } else requireThat(mode === "show", "Use run, show or post");
     const result = state.rounds.at(-1);
     if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
