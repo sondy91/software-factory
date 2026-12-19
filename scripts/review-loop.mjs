@@ -67,7 +67,11 @@ function hasObservation(entry) {
   try {
     const target = text(entry.target);
     return (
-      target.trim().length >= 4 &&
+      /^(?=.{4,120}$)(?=.*[._/#:-])[A-Za-z0-9][A-Za-z0-9._/#:-]*$/.test(target) &&
+      [entry.expected, entry.result, entry.workflow ?? entry.response].every(
+        (value) => text(value).replace(target, "").trim().length >= 12,
+      ) &&
+      distinctKey(entry.expected) !== distinctKey(entry.result) &&
       text(entry.workflow ?? entry.response).includes(target) &&
       text(entry.result).includes(target) &&
       text(entry.expected).includes(target)
@@ -267,16 +271,18 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
 export function messages(r) {
   const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
 
-  if (r.draftViolation)
+  if (r.deliveryHold)
     return [
       ...r.postedBodies,
       "**Controller" +
         prefix +
-        " · hold**\n\nRestore the PR to draft and reconcile outstanding findings — " +
+        " · hold**\n\n" +
+        r.deliveryHold +
+        " Reconcile outstanding findings — " +
         openIds(r),
     ];
   const items = [];
-  if (r.number > 1 && r.answers)
+  if (r.number > 1 && r.answers && !r.interrupted)
     items.push(
       "**Builder" +
         prefix +
@@ -352,7 +358,7 @@ export function ready(state, { issue, base, head, criteria }) {
 }
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-export async function deliver(state, post, save, beforeWrite = () => {}) {
+export async function deliver(state, post, save, beforeWrite = () => {}, afterReceipt = () => {}) {
   const round = state.rounds.at(-1);
   for (const [i, body] of messages(round).entries()) {
     if (round.comments[i]) continue;
@@ -366,6 +372,7 @@ export async function deliver(state, post, save, beforeWrite = () => {}) {
     state.thread ??= id;
     round.comments.push(id);
     delete state.pending;
+    if (retry) afterReceipt(body);
     save();
   }
 }
@@ -501,6 +508,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       state.rounds.push({
         ...state.attempt,
         attempt: state.attempt.id,
+        interrupted: true,
         number: state.rounds.length + 1,
         decision: "hold",
         comments: [],
@@ -661,10 +669,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       save();
     } else if (mode === "post") {
       requireThat(
-        !state.attempt &&
-          last &&
-          (last.intervention || (last.head === git("rev-parse", "HEAD") && last.base === base)) &&
-          approval === approvalFor(last),
+        !state.attempt && last && approval === approvalFor(last),
         "Review exact comment text first",
       );
       let send;
@@ -672,26 +677,38 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         post
           ? (item, retry) => post(state, item, retry)
           : (await import("./review-comments.mjs")).prepareComment(state);
-      const beforeWrite = async (body) => {
-        // A failed read is safe to retry. Record intent only after authorization checks.
-        send = await prepare();
+      function verifySnapshot(body) {
         if (body.startsWith("**Controller")) return;
+        let message =
+          "Checkout changed or unavailable. Restore the reviewed revision and reconcile the receipt.";
         try {
+          requireThat(
+            last.head === git("rev-parse", "HEAD") &&
+              last.base === base &&
+              git("branch", "--show-current") === "factory-eval/" + meta.issue_id,
+            "Snapshot changed",
+          );
+          message = "Restore the PR to draft.";
           checkDraft(meta, base);
         } catch {
           last.postedBodies = messages(last).slice(0, last.comments.length);
-          last.draftViolation = true;
+          last.deliveryHold = message;
           last.decision = "hold";
           state.stopped = true;
           save();
-          throw Error("Draft changed. Preview the hold before posting");
+          throw Error(message + " Preview the hold before posting");
         }
+      }
+      const beforeWrite = async (body) => {
+        send = await prepare();
+        verifySnapshot(body);
       };
       await deliver(
         state,
         async (item, retry) => (retry ? (await prepare())(item, true) : send(item, false)),
         save,
         beforeWrite,
+        verifySnapshot,
       );
     } else requireThat(mode === "show", "Use run, show or post");
     const result = state.rounds.at(-1);

@@ -22,21 +22,21 @@ const input = {
   evidence: [
     {
       criterion: "Test behavior",
-      target: "fixture",
-      expected: "The fixture exits successfully",
+      target: "receipt.json",
+      expected: "The receipt.json file should contain one entry",
       check: "node --test",
-      workflow: "Run the behavior fixture and observe its exit",
-      result: "Three behavior fixtures completed without errors",
+      workflow: "Post twice and count entries in receipt.json",
+      result: "Two deliveries produced one entry in receipt.json",
     },
   ],
 };
 const answer = (response, dispute = false) => ({
-  response: response + " in fixture",
-  target: "fixture",
-  expected: "The fixture should retain the result",
+  response: response + " in receipt.json",
+  target: "receipt.json",
+  expected: "The receipt.json file must preserve the original ID",
   dispute,
   check: "node --test",
-  result: "Retry fixture returned the expected state",
+  result: "Retry kept the original ID in receipt.json",
 });
 const finding = (severity, id = "F1") => ({
   severity,
@@ -50,7 +50,11 @@ const report = (findings = [], resolved = []) => ({
   verdict: "pass",
   summary: "Inspected diff",
   assessments: [
-    { number: 1, verified: true, basis: "Behavior fixture output matches required result" },
+    {
+      number: 1,
+      verified: true,
+      basis: "The single entry in receipt.json matches the one expected delivery",
+    },
   ],
   findings,
   resolved,
@@ -199,7 +203,7 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
   const feedback = report([finding("moderate"), finding("low", "F2")]);
   turn(s, feedback);
   const answers = {
-    F1: answer("Reproduced behavior in fixture", true),
+    F1: answer("Reproduced behavior in receipt.json", true),
     F2: answer("Optional follow-up — no impact on check"),
   };
   assert.throws(() => turn(s, feedback, { answers }), /new evidence/);
@@ -208,11 +212,11 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
     evidence: [
       {
         criterion: "Test behavior",
-        target: "fixture",
-        expected: "The fixture exits successfully",
+        target: "receipt.json",
+        expected: "The receipt.json file should contain one entry",
         check: "fixture repeat behavior",
-        workflow: "Repeat fixture with recorded inputs",
-        result: "Three fixture retries returned the expected state",
+        workflow: "Replay receipt.json with a fresh request",
+        result: "Three retries preserved the ID in receipt.json",
       },
     ],
   });
@@ -221,8 +225,16 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
 });
 
 import { main, requirePass } from "./review-loop.mjs";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  existsSync,
+  rmdirSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -392,7 +404,7 @@ case "$*" in
 esac
 `,
   );
-  const invoke = () =>
+  const invoke = (candidate = first) =>
     execFileSync(
       "elixir",
       [
@@ -400,7 +412,7 @@ esac
         "scripts/factory_run.exs",
         "-e",
         `
-  FactoryRun.sync_review!(hd(System.argv()),%{repo: "sondy91/software-factory",base: "main",branch: "factory-eval/${id}",commit: "${first}",base_sha: "${base}",body: "fixture",title: "fixture"})
+  FactoryRun.sync_review!(hd(System.argv()),%{repo: "sondy91/software-factory",base: "main",branch: "factory-eval/${id}",commit: "${candidate}",base_sha: "${base}",body: "fixture",title: "fixture"})
   `,
         "--",
         coordinator,
@@ -413,7 +425,11 @@ esac
     );
   write("view", { ...pr, isDraft: true });
   assert.match(invoke(), /Draft remains/);
-  write("view", { ...pr, isDraft: false, statusCheckRollup: [] });
+  write("view", {
+    ...pr,
+    isDraft: false,
+    statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "FAILURE" }],
+  });
   assert.match(invoke(), /pending passing CI/);
   for (const patch of [{ baseRefOid: first }, { headRefOid: base }]) {
     write("view", { ...pr, isDraft: false, ...patch });
@@ -435,6 +451,24 @@ esac
   write("coordinator/independent-review.json", approved);
   assert.match(invoke(), /Linear In Review/);
   assert.match(invoke(), /Linear In Review/);
+  const coordinatorScript = readFileSync(join(root, "gh"), "utf8");
+  function denyActual(dir) {
+    const candidate = JSON.parse(readFileSync(join(dir, "review-input.json")));
+    const sha = candidate.head;
+    write(
+      "coordinator/independent-review.json",
+      JSON.parse(readFileSync(join(dir, "independent-review.json"))),
+    );
+    write("coordinator/review-input.json", candidate);
+    const remote = { ...pr, headRefOid: sha, body: pr.body.replace(first, sha), isDraft: false };
+    write("prs", [remote]);
+    write("view", remote);
+    writeFileSync(join(root, "gh"), coordinatorScript.replace(first, sha));
+    assert.throws(() => invoke(sha), /Independent review required/);
+    assert.ok(!existsSync(join(root, "writes")));
+    writeFileSync(join(root, "gh"), ghScript);
+    write("prs", []);
+  }
   writeFileSync(join(root, "gh"), ghScript);
 
   assert.equal(readFileSync(join(root, "writes"), "utf8"), "x");
@@ -462,36 +496,101 @@ esac
       answers: i ? { ["F" + i]: answer("Guarded update — regression case passed") } : {},
     });
     write("response", review);
+    if (i === 1) {
+      // Interrupt an actual repair process after its reviewer ID reaches disk.
+      const crash = join(root, "crash");
+      mkdirSync(crash);
+      for (const file of ["run.json", "independent-review.json", "review-input.json"])
+        write("crash/" + file, JSON.parse(readFileSync(join(root, file))));
+      const executable = join(root, "codex");
+      const normal = readFileSync(executable);
+      writeFileSync(
+        executable,
+        `#!/usr/bin/env node
+const fs=require("node:fs");
+fs.readFileSync(0);
+console.log(JSON.stringify({type:"thread.started",thread_id:"live-reviewer"}));
+setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500);
+`,
+      );
+      const controller = spawn(process.execPath, ["scripts/review-loop.mjs", "run", crash], {
+        env: { ...process.env, TMPDIR: crash },
+        stdio: "ignore",
+      });
+      const closed = new Promise((resolve) => controller.once("close", resolve));
+      const readCrash = () => JSON.parse(readFileSync(join(crash, "independent-review.json")));
+      for (let tries = 0; tries < 150 && !readCrash().attempt?.session; tries++)
+        await new Promise((r) => setTimeout(r, 20));
+      const attempt = readCrash().attempt;
+      controller.kill("SIGTERM");
+      await closed;
+      writeFileSync(executable, normal);
+      assert.equal(attempt.session, "live-reviewer");
+      for (let tries = 0; tries < 200 && !existsSync(join(root, "finished")); tries++)
+        await new Promise((r) => setTimeout(r, 20));
+      assert.ok(existsSync(join(root, "finished")));
+      rmdirSync(join(crash, "independent-review.json.lock"));
+      const meta = JSON.parse(readFileSync(join(crash, "run.json")));
+      write("crash/run.json", { ...meta, workspace: join(root, "missing") });
+      const recovered = JSON.parse(cli("scripts/review-loop.mjs", "interrupt", crash, attempt.id));
+      for (let count = 0; count < 2; count++)
+        cli("scripts/review-loop.mjs", "post", crash, recovered.approval);
+      const saved = readCrash().rounds.at(-1);
+      assert.equal(saved.session, "live-reviewer");
+      assert.equal(saved.builder, input.builder);
+      assert.equal(saved.builderModel, input.model);
+      assert.equal(saved.attempt, attempt.id);
+      assert.equal(saved.comments.length, 1);
+      assert.equal(
+        JSON.parse(readFileSync(join(root, saved.comments[0]))).parent.id,
+        readCrash().thread,
+      );
+    }
     const preview = JSON.parse(
       execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", root], {
         encoding: "utf8",
       }),
     );
     assert.equal(preview.decision, i === 2 ? "pass" : "repair");
-    if (i === 1) {
-      const recovery = join(root, "recovery");
-      mkdirSync(recovery);
-      for (const file of ["run.json", "independent-review.json", "review-input.json"])
-        write("recovery/" + file, JSON.parse(readFileSync(join(root, file))));
-      const postCLI = (approval) => cli("scripts/review-loop.mjs", "post", recovery, approval);
-      write("interrupt", true);
-      assert.throws(() => postCLI(preview.approval), /Linear request failed/);
-      const loadRecovery = () =>
-        JSON.parse(readFileSync(join(recovery, "independent-review.json")));
-      const sent = loadRecovery().pending;
-      assert.equal(sent.parentId, loadRecovery().thread);
-      write("prs", [{ ...pr, isDraft: false }]);
-      assert.throws(() => postCLI(preview.approval), /Draft changed/);
-      const paused = JSON.parse(cli("scripts/review-loop.mjs", "show", recovery));
-      assert.equal(paused.decision, "hold");
-      assert.match(paused.comments[1], /Restore the PR to draft/);
-      postCLI(paused.approval);
-      const comments = loadRecovery().rounds.at(-1).comments;
-      assert.equal(comments.length, 2);
-      assert.equal(comments[0], sent.id);
-      assert.equal(JSON.parse(readFileSync(join(root, comments[1]))).parent.id, sent.parentId);
-      write("prs", []);
-    }
+    if (i === 1)
+      for (const fault of ["promotion", "missing", "changed"]) {
+        const recovery = join(root, "recovery-" + fault);
+        mkdirSync(recovery);
+        for (const file of ["run.json", "independent-review.json", "review-input.json"])
+          write("recovery-" + fault + "/" + file, JSON.parse(readFileSync(join(root, file))));
+        const postCLI = (approval) => cli("scripts/review-loop.mjs", "post", recovery, approval);
+        write("interrupt", true);
+        assert.throws(() => postCLI(preview.approval), /Linear request failed/);
+        const loadRecovery = () =>
+          JSON.parse(readFileSync(join(recovery, "independent-review.json")));
+        if (fault === "promotion") denyActual(recovery);
+        const sent = loadRecovery().pending;
+        assert.equal(sent.parentId, loadRecovery().thread);
+        if (fault === "promotion") write("prs", [{ ...pr, isDraft: false }]);
+        else if (fault === "missing") {
+          const meta = JSON.parse(readFileSync(join(recovery, "run.json")));
+          write("recovery-" + fault + "/run.json", { ...meta, workspace: join(root, "absent") });
+        } else {
+          const alternate = join(root, "alternate");
+          git("clone", "-q", "--no-local", workspace, alternate);
+          git("-C", alternate, "commit", "-qm", "concurrent", "--allow-empty");
+          const meta = JSON.parse(readFileSync(join(recovery, "run.json")));
+          write("recovery-" + fault + "/run.json", { ...meta, workspace: alternate });
+        }
+        assert.throws(() => postCLI(preview.approval), /Preview the hold/);
+        const paused = JSON.parse(cli("scripts/review-loop.mjs", "show", recovery));
+        assert.equal(paused.decision, "hold");
+        assert.match(
+          paused.comments[1],
+          fault === "promotion" ? /Restore the PR to draft/ : /Checkout changed/,
+        );
+        postCLI(paused.approval);
+        const comments = loadRecovery().rounds.at(-1).comments;
+        assert.equal(comments.length, 2);
+        assert.equal(comments[0], sent.id);
+        assert.equal(JSON.parse(readFileSync(join(root, comments[1]))).parent.id, sent.parentId);
+        write("prs", []);
+      }
     const send = () => main(["post", root, preview.approval], post);
     if (!i) await assert.rejects(send, /interrupted/);
     assert.throws(() => requirePass(root, id, issue, base, head));
@@ -516,7 +615,7 @@ esac
       F4: {
         ...answer("Checked the current branch"),
         check: "fixture stale branch guard",
-        result: "Mismatched fixture revision triggered a hold",
+        result: "Mismatched receipt.json revision triggered a hold",
       },
     },
   });
@@ -532,17 +631,21 @@ esac
     }),
   );
   assert.match(hold.comments[0], /Validated the review receipt/);
-  assert.match(hold.comments[0], /Mismatched fixture revision triggered a hold/);
+  assert.match(hold.comments[0], /Mismatched receipt.json revision triggered a hold/);
   assert.match(hold.comments[1], /timed out/);
   assert.match(hold.comments[1], /F3, F4/);
   assert.equal(hold.decision, "hold");
   cli("scripts/review-loop.mjs", "post", root, hold.approval);
   cli("scripts/review-loop.mjs", "post", root, hold.approval);
+  denyActual(root);
   const finished = JSON.parse(readFileSync(ledger));
   const ids = finished.rounds.at(-1).comments;
   assert.equal(ids.length, 2);
-  for (const id of ids)
-    assert.equal(JSON.parse(readFileSync(join(root, id))).parent.id, finished.thread);
+  for (const [index, id] of ids.entries()) {
+    const receipt = JSON.parse(readFileSync(join(root, id)));
+    assert.equal(receipt.parent.id, finished.thread);
+    assert.equal(receipt.body, hold.comments[index]);
+  }
   assert.ok(JSON.parse(readFileSync(join(root, "independent-review.json"))).stopped);
   assert.throws(() => requirePass(root, id, issue, base, head));
   async function unsupported(name) {
@@ -612,8 +715,8 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   const second = {
     ...first,
     criterion: "Second",
-    workflow: "Restart the fixture and inspect the second result",
-    result: "Restart restored the previously saved fixture receipt",
+    workflow: "Restart and read the saved receipt.json from disk",
+    result: "Restart restored the original ID from receipt.json",
   };
   const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
   const assessment = report().assessments[0];
@@ -623,6 +726,18 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   };
   assert.equal(turn(state(), complete, patch).decision, "pass");
   for (const bad of [
+    {
+      target: "fixture",
+      workflow: "Run the fixture and inspect its result",
+      expected: "The fixture should work",
+      result: "All fixture checks succeeded",
+    },
+    {
+      target: "suite",
+      workflow: "Start the suite from scratch",
+      expected: "The suite checks must pass",
+      result: "The suite checks all passed",
+    },
     { workflow: "Run all tests" },
     { workflow: first.workflow + " 2" },
     { result: "Everything passed for case 2" },
