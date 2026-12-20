@@ -423,6 +423,14 @@ defmodule FactoryCleanupTest do
 
       if c.step == :deleted,
         do:
+          save(c.r <> "/cleanup.ref-intent", %{
+            inode: File.lstat!(admin).inode,
+            tip: c.evidence.approved_head,
+            ref: "refs/heads/" <> @branch
+          })
+
+      if c.step == :deleted,
+        do:
           git(c.r, [
             "--git-dir=" <> admin,
             "update-ref",
@@ -451,7 +459,7 @@ defmodule FactoryCleanupTest do
   end
 
   @tag linked: true
-  test "recover between worktree and local ref removal", c do
+  test "external worktree removal cannot authorize branch deletion", c do
     save(c.r <> "/cleanup.pending", %{
       inode: File.lstat!(c.s <> "/.git").inode,
       tip: c.evidence.approved_head,
@@ -460,9 +468,19 @@ defmodule FactoryCleanupTest do
 
     git(c.s, ["worktree", "remove", c.p])
     plan = sweep(c)
-    assert plan.kind == :branch
-    assert sweep(c, [plan.token]).decision == :removed
-    assert git(c.s, ["branch", "--list", @branch]) == ""
+    assert plan.decision == :hold
+    assert git(c.s, ["rev-parse", @branch]) == c.evidence.approved_head
+  end
+
+  test "clone retirement refuses a recreated branch at the original tip", c do
+    assert sweep(c, [sweep(c).token]).decision == :removed
+    File.rm!(c.r <> "/cleanup.done")
+    plan = sweep(c)
+    assert plan.kind == :retired
+    admin = "--git-dir=" <> c.r <> "/cleanup-retired/administration"
+    git(c.r, [admin, "update-ref", "refs/heads/" <> @branch, c.evidence.approved_head])
+    assert sweep(c, [plan.token]).decision == :hold
+    assert git(c.r, [admin, "rev-parse", @branch]) == c.evidence.approved_head
   end
 
   test "reject a filter before invoking it", c do
