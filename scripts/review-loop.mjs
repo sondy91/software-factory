@@ -322,10 +322,14 @@ function associatedValue(statement, entry) {
   const names = ["entry", "entries"].includes(property)
     ? "entr(?:y|ies)"
     : property.replace(/s$/, "") + "s?";
-  const numeral = "([0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
-  const before = new RegExp("\\b" + numeral + "\\s+(?:" + names + ")\\b", "gi");
+  // Consume the entire numeric expression before comparing it to the integer
+  // annotation. A numerator, denominator or range endpoint alone is not evidence.
+  const atom = "(?:[0-9]+|" + numberWords.join("|") + ")";
+  const expression = atom + "(?:\\s*[-+*/.,:–—]\\s*" + atom + ")*";
+  const numeral = "([+.-]?" + expression + "%?)";
+  const before = new RegExp("(?<![\\w./+-])" + numeral + "\\s+(?:" + names + ")\\b", "gi");
   const after = new RegExp(
-    "\\b(?:" + names + ")\\s*(?:is|was|\\bof\\b|=|:)\\s*" + numeral + "\\b",
+    "\\b(?:" + names + ")\\s*(?:\\b(?:is|was|of)\\b|=|:)\\s*" + numeral + "(?=$|[\\s.,;:!?)])",
     "gi",
   );
   const prose = comparisonText(statement, entry).toLowerCase();

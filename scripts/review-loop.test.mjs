@@ -1895,6 +1895,9 @@ test("an open ID cannot migrate to an unrelated defect", () => {
 test("counter observations cannot contradict their annotations", () => {
   for (const count of [
     "0.1 entries",
+    "2/1 entries",
+    "2 / 1 entries",
+    "-1 entry",
     "two entry records",
     "two entries",
     "2 entries",
@@ -2112,6 +2115,20 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
     const run = () => turn(state(), candidate, { evidence });
     if (["0", "0.", "zero"].includes(value)) assert.equal(run().decision, "pass");
     else assert.throws(run, /assessment/);
+  }
+});
+
+test("fractions and ranges cannot supply either endpoint as an observed count", () => {
+  for (const amount of ["1/2", "1 / 2", "1-2", "1.2", "1%", "-1"]) {
+    for (const prose of ["entry count of " + amount, "entry count is 1 and count of " + amount]) {
+      const entry = {
+        ...input.evidence[0],
+        workflow: "Check receipt.json entry count after two attempts [post.attempts=2]",
+        expected: "The receipt.json entry count is 1 [receipt.count=1]",
+        result: "The receipt.json recorded " + prose + " [receipt.count=1]",
+      };
+      assert.throws(() => turn(state(), report(), { evidence: [entry] }), /criterion-specific/);
+    }
   }
 });
 
