@@ -39,6 +39,7 @@ function sensitiveDiff(diff) {
     sensitiveRecord(diff) ||
     embeddedCredentials.test(diff) ||
     httpCredentials.test(diff) ||
+    httpCredentials.test(diff.replace(/\r?\n[+ -]/g, "\n").replace(/\\[ \t]*\r?\n/g, "")) ||
     privateArgument.test(diff) ||
     /\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|user|assistant)\|>/i.test(
       diff,
@@ -77,6 +78,9 @@ function text(value, field = "reviewer text") {
   return value;
 }
 
+function sameFinding(a, b) {
+  return a.problem === b.problem && a.location === b.location;
+}
 export function decide(report, previous = []) {
   requireThat(
     exactFields(report, "verdict summary assessments findings resolved") &&
@@ -112,6 +116,7 @@ export function decide(report, previous = []) {
   for (const f of old) {
     requireThat(seen.has(f.id), "Prior finding omitted");
     const current = report.findings.find((x) => x.id === f.id);
+    requireThat(!current || sameFinding(f, current), "Changed finding identity");
     requireThat(!(current?.severity === "low" && f.severity !== "low"), "Unverified downgrade");
   }
   for (const f of report.findings)
@@ -248,25 +253,46 @@ function comparisonText(basis, entry) {
     .replace(/\[[^\]]*\]/g, " ")
     .trim();
 }
+const numberWords = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+];
+
+function associatedCount(statement, entry) {
+  const [, key, value] = measurement(entry.result);
+  const property = key.split(".").at(-1).toLowerCase();
+  if (
+    !["entry", "entries", "count", "exit", "bytes", "rows", "writes", "attempts", "files"].includes(
+      property,
+    )
+  )
+    return true;
+  const names = ["entry", "entries"].includes(property)
+    ? "entr(?:y|ies)"
+    : property.replace(/s$/, "") + "s?";
+  const numeral = "(\\d+|" + numberWords.join("|") + ")";
+  const before = new RegExp("\\b" + numeral + "\\s+(?:" + names + ")\\b", "gi");
+  const after = new RegExp("\\b(?:" + names + ")\\s*(?:is|was|=|:)\\s*" + numeral + "\\b", "gi");
+  const prose = comparisonText(statement, entry).toLowerCase();
+  const claims = [...prose.matchAll(before), ...prose.matchAll(after)];
+  return claims.length > 0 && claims.every(([, n]) => n === value || n === numberWords[value]);
+}
 function explains(basis, entry, conditions) {
   const comparison = comparisonText(basis, entry);
   const [, key, value] = measurement(entry.result);
   const words = new Set(comparison.toLowerCase().split(/[^a-z0-9_-]+/));
-  const numberWords = [
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-  ];
   return (
     affirmative(comparison) &&
+    associatedCount(basis, entry) &&
     covers(conditions, comparison) &&
     words.has(key.split(".").at(-1).toLowerCase()) &&
     (words.has(value.toLowerCase()) ||
@@ -429,6 +455,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     requireThat(
       covers(conditions[i], entry.result) &&
+        associatedCount(entry.result, entry) &&
         (!preservesIdentity(items[i]) ||
           (measurement(entry.result)[1].endsWith(".id") &&
             measurement(entry.workflow)[1].endsWith(".id") &&
@@ -605,6 +632,11 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         ids.add(id);
       }
       for (const f of incoming) {
+        const original = open.get(f?.id);
+        if (original && !sameFinding(original, f)) {
+          state.manualReconciliation = true;
+          continue;
+        }
         try {
           decide({ ...safe, findings: [f] });
           if (prior.some((r) => r.resolved.includes(f.id))) {
@@ -638,7 +670,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       }
       if (state.manualReconciliation)
         safe.summary +=
-          " Invalid collection, untrusted or duplicate finding ID. Manual reconciliation required.";
+          " Invalid collection, changed identity, untrusted or duplicate finding ID. Manual reconciliation required.";
       if (!open.size && !state.manualReconciliation) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);

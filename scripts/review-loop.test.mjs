@@ -55,7 +55,7 @@ const report = (findings = [], resolved = []) => ({
       number: 1,
       verified: true,
       basis:
-        "After two attempts [post.attempts=2] one receipt entry in receipt.json matches the one expected delivery [receipt.entry=1]",
+        "After two attempts [post.attempts=2] one entry in the receipt from receipt.json matches the one expected delivery [receipt.entry=1]",
     },
   ],
   findings,
@@ -219,7 +219,7 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
         check: "fixture repeat behavior",
         workflow:
           "Replay receipt.json with a fresh request and count each entry after two attempts [post.attempts=2]",
-        result: "Three retries preserved the single entry in receipt.json [receipt.entry=1]",
+        result: "Three retries preserved one entry in receipt.json [receipt.entry=1]",
       },
     ],
   });
@@ -303,6 +303,10 @@ if(!failure?.missingStart)console.log(JSON.stringify({type:"turn.started"}));
 if(failure?.before)console.log(JSON.stringify({type:failure.type}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
 if(failure&&!failure.before&&failure.type)console.log(JSON.stringify({type:failure.type}));
+if(failure?.second){
+ console.log(JSON.stringify({type:"turn.started"}));
+ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:19,output_tokens:13}}));
+}
 `,
     { mode: 0o700 },
   );
@@ -602,7 +606,7 @@ esac
         ...input.evidence[0],
         workflow:
           "Crash and retry the write then inspect each entry in receipt.json after two attempts [post.attempts=2]",
-        result: "The interrupted write retained a single entry in receipt.json [receipt.entry=1]",
+        result: "The interrupted write retained one entry in receipt.json [receipt.entry=1]",
       },
     ],
   });
@@ -727,6 +731,22 @@ esac
     assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
     assert.throws(() => requirePass(dir, id, issue, base, first));
   }
+  const multiple = join(root, "two-turns");
+  mkdirSync(multiple);
+  write("two-turns/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("two-turns/review-input.json", original);
+  write("response", report());
+  write("injected", { second: true });
+  const multiStep = (mode, key) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, multiple, ...(key ? [key] : [])));
+  const multi = multiStep("run");
+  rmSync(join(root, "injected"));
+  assert.equal(multi.decision, "hold");
+  multiStep("post", multi.approval);
+  multiStep("continue", multiStep("show").continuation);
+  const multiLedger = JSON.parse(readFileSync(join(multiple, "independent-review.json")));
+  assert.equal(multiLedger.spent, 30);
+  assert.deepEqual(multiLedger.continuations[0].unknownUsage, [multiLedger.rounds[0].attempt]);
   const broken = join(root, "broken-collection");
   mkdirSync(broken);
   write("broken-collection/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -1173,7 +1193,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     criterion: "Restored entry",
     workflow:
       "Restart and read the saved entry in receipt.json from disk after one restart [process.restart=1]",
-    result: "Restart restored the original entry from receipt.json [receipt.entry=1]",
+    result: "Restart restored one entry from receipt.json [receipt.entry=1]",
   };
   const patch = { criteria: input.criteria + "\n* Restored entry", evidence: [first, second] };
   const assessment = report().assessments[0];
@@ -1185,7 +1205,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
         number: 2,
         verified: true,
         basis:
-          "After [process.restart=1] one restored entry matches the saved count after restart. " +
+          "After [process.restart=1] the restored entry matches one entry from the saved count after restart. " +
           second.result,
       },
     ],
@@ -1790,4 +1810,66 @@ test("measurement annotations and the target cannot supply the comparison", () =
   assert.throws(() => turn(ledger, candidate), /assessment/);
   assert.ok(!ready(ledger, input));
   assert.equal(turn(state(), report()).decision, "pass");
+});
+
+test("an open ID cannot migrate to an unrelated defect", () => {
+  const ledger = state();
+  const original = { ...finding("high"), problem: "Duplicate write", location: "receipt.json" };
+  turn(ledger, report([original]));
+  const changed = { ...original, problem: "Timeout", location: "worker.sh" };
+  const held = turn(ledger, report([changed]), {
+    head: "c".repeat(40),
+    answers: { F1: answer("Deduplicated the writer") },
+  });
+  assert.equal(held.decision, "hold");
+  assert.deepEqual(held.report.findings, [original]);
+  assert.equal(ledger.manualReconciliation, true);
+  assert.throws(() => turn(ledger, report([], ["F1"])), /paused/);
+});
+
+test("counter observations cannot contradict their annotations", () => {
+  for (const count of [
+    "two entry records",
+    "two entries",
+    "2 entries",
+    "one entry and two entries",
+  ]) {
+    const evidence = [
+      {
+        ...input.evidence[0],
+        result: "Two deliveries produced " + count + " in receipt.json [receipt.entry=1]",
+      },
+    ];
+    const ledger = state();
+    assert.throws(
+      () => turn(ledger, report(), { evidence }),
+      /acceptance condition|criterion-specific/,
+    );
+    assert.ok(!ready(ledger, input));
+  }
+  assert.equal(turn(state(), report()).decision, "pass");
+});
+
+test("logical shell lines are screened before raw patch delivery", () => {
+  let calls = 0;
+  for (const prefix of ["+", "-", " "])
+    for (const flag of ["-b ", "-b", "-sSb"]) {
+      const diff =
+        prefix +
+        "curl --silent " +
+        String.fromCharCode(92) +
+        "\n" +
+        prefix +
+        "  " +
+        flag +
+        "session=private-sentinel";
+      assert.throws(
+        () =>
+          reviewRound(state(), { ...input, diff }, () => {
+            calls++;
+          }),
+        /sensitive candidate/,
+      );
+    }
+  assert.equal(calls, 0);
 });
