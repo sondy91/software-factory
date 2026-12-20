@@ -120,7 +120,10 @@ defmodule WorkerContinuationTest do
       notes = Map.new(~w(task changes tests remaining next), &{&1, "fixture step"})
 
       assert_raise RuntimeError, ~r/plain summaries/, fn ->
-        LocalHandoff.save(c.root, Map.put(notes, "tests", "bearer example"))
+        synthetic =
+          Enum.join(["bearer", Integer.to_string(System.unique_integer([:positive]))], " ")
+
+        LocalHandoff.save(c.root, Map.put(notes, "tests", synthetic))
       end
 
       LocalHandoff.save(c.root, notes)
@@ -145,7 +148,11 @@ defmodule WorkerContinuationTest do
       end
 
       stub.("curl", ~s(echo '{"data":[{"id":"coding","owned_by":"mtplx"}]}'))
-      assert :ok = LocalHandoff.preflight!("mtplx/coding")
+
+      assert_raise RuntimeError, ~r/load the selected model/, fn ->
+        LocalHandoff.preflight!("mtplx/coding")
+      end
+
       assert_raise RuntimeError, ~r/Select one MTPLX/, fn -> LocalHandoff.select_model!([]) end
 
       stub.(
@@ -156,6 +163,45 @@ defmodule WorkerContinuationTest do
       assert "mtplx/Publisher/Inkling" = LocalHandoff.select_model!([])
       assert :ok = LocalHandoff.preflight!("mtplx/Publisher/Inkling")
       refute approved == LocalHandoff.approval(c.root, "mtplx/Publisher/Inkling")
+
+      assert_raise RuntimeError, ~r/load the selected model/, fn ->
+        LocalHandoff.preflight!("mtplx/other")
+      end
+
+      if c.launch == :success do
+        model = "mtplx/Publisher/Inkling"
+        plan = LocalHandoff.approval(c.root, model)
+        # Start from different valid notes. Preflight restores the approved bytes.
+        File.write!(
+          path,
+          JSON.encode!(Map.put(JSON.decode!(saved), "tests", "other valid notes"))
+        )
+
+        File.write!(path <> ".saved", saved)
+
+        stub.("curl", ~S"""
+        cp "$HOME/local-handoff.json.saved" "$HOME/local-handoff.json"
+        echo '{"data":[{"id":"Publisher/Inkling","loaded":true,"owned_by":"mtplx"}]}'
+        """)
+
+        assert_raise RuntimeError, ~r/Approval missing or changed/, fn ->
+          LocalHandoff.start(c.root, model, plan)
+        end
+
+        assert File.read!(path) == saved
+
+        stub.("curl", ~S"""
+        echo '{"data":[{"id":"Publisher/Inkling","loaded":false,"owned_by":"mtplx"}]}'
+        """)
+
+        assert_raise RuntimeError, ~r/load the selected model/, fn ->
+          LocalHandoff.start(c.root, model, plan)
+        end
+
+        assert File.read!(path) == saved
+        refute File.exists?(c.root <> "/continuation.json")
+        refute File.exists?(c.root <> "/args")
+      end
 
       assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
         LocalHandoff.start(c.root, "mtplx/missing", approved)

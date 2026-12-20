@@ -25,7 +25,7 @@ elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST
 elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST
 ```
 
-With no model argument the controller requires exactly one loaded MTPLX model at `http://127.0.0.1:8000/v1/models`. The plan prints the selected model on stderr. To pin a model, append the same `mtplx/<model-id>` to plan, decide and start. Namespaced IDs such as `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed` are supported. A changed selection invalidates the digest. The controller never falls back to another provider or starts a server.
+With no model argument the controller requires exactly one loaded MTPLX model at `http://127.0.0.1:8000/v1/models`. The plan prints the selected model on stderr. To pin a model, append the same `mtplx/<model-id>` to plan, decide and start. Namespaced IDs such as `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed` are supported. A changed selection invalidates the digest. The explicit model must also report loaded at launch. The controller checks readiness again under the workspace lock and binds approval to the exact checkpoint bytes used for the prompt. The controller never falls back to another provider or starts a server.
 
 Ollama is opt-in only. Supply an installed `name:tag` in place of the MTPLX selection. Use a trusted Ollama daemon with [cloud features disabled](https://docs.ollama.com/faq). Configure `OLLAMA_NO_CLOUD=1` on the server before startup. The controller checks [model metadata](https://github.com/ollama/ollama/blob/main/api/types.go) for cloud tags, remote host or model indicators and a positive local size with a recognized format. This check cannot enforce daemon network isolation or prevent an operator from changing a tag during execution.
 

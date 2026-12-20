@@ -149,8 +149,11 @@ defmodule LocalHandoff do
       do: raise("Specify mtplx/ followed by a local model ID")
 
     case Enum.filter(mtplx_models!(), &(&1["id"] == model)) do
-      [_] -> :ok
-      _ -> raise "Check MTPLX on loopback port 8000 and the served model ID. Checkpoint retained."
+      [%{"loaded" => true}] ->
+        :ok
+
+      _ ->
+        raise "Check MTPLX on loopback port 8000 and load the selected model. Checkpoint retained."
     end
   end
 
@@ -218,6 +221,10 @@ defmodule LocalHandoff do
     if b, do: dispatch!(b)
     checkpoint = File.read!(Path.join(root, "local-handoff.json"))
 
+    approval_for(model, dir, b, checkpoint)
+  end
+
+  defp approval_for(model, dir, b, checkpoint) do
     :crypto.hash(:sha256, :erlang.term_to_binary({model, identity(dir, b), checkpoint, b}))
     |> Base.encode16(case: :lower)
   end
@@ -273,7 +280,8 @@ defmodule LocalHandoff do
 
   def start(target, model, approved, timeout \\ 300_000) when timeout in 1..300_000 do
     {root, dir, b} = context(target)
-    data = JSON.decode!(File.read!(Path.join(root, "local-handoff.json")))
+    checkpoint = File.read!(Path.join(root, "local-handoff.json"))
+    data = JSON.decode!(checkpoint)
     notes = Map.new(@fields, fn key -> {key, checked!(data[key])} end)
 
     unless is_binary(data["attempt"]) and Regex.match?(~r/\A[A-F0-9]{32}\z/, data["attempt"]) and
@@ -284,7 +292,10 @@ defmodule LocalHandoff do
     System.find_executable("codex") || raise "Install Codex first"
     home = Path.join(root, "local-home-" <> data["attempt"])
     if b, do: dispatch!(b)
-    if approved != approval(target, model), do: raise("Approval missing or changed")
+
+    if approved != approval_for(model, dir, b, checkpoint),
+      do: raise("Approval missing or changed")
+
     workspace_lock = Path.join(git(dir, ~w(rev-parse --absolute-git-dir)), "local-writer.lock")
     File.mkdir!(workspace_lock)
     intent = Path.join(root, if(b, do: "continuation.json", else: "local-session.json"))
@@ -302,8 +313,11 @@ defmodule LocalHandoff do
           manual!(dir)
         end
 
+        if String.starts_with?(model, "mtplx/"), do: preflight!(model)
+
         unless Map.delete(data, "attempt") == Map.merge(identity(dir, b), notes) and
-                 data == JSON.decode!(File.read!(Path.join(root, "local-handoff.json"))),
+                 approved == approval_for(model, dir, b, checkpoint) and
+                 checkpoint == File.read!(Path.join(root, "local-handoff.json")),
                do: raise("Checkpoint changed while acquiring claim")
 
         if b do
