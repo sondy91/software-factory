@@ -66,8 +66,8 @@ defmodule LocalHandoff do
 
   defp identity(dir, b) do
     %{
-      "workspace" => dir,
-      "branch" => git(dir, ~w(symbolic-ref --short HEAD)),
+      "workspace" => checked!(dir),
+      "branch" => checked!(git(dir, ~w(symbolic-ref --short HEAD))),
       "head" => git(dir, ~w(rev-parse HEAD)),
       "issue" => b["issue"],
       "run" => b["run"],
@@ -79,7 +79,7 @@ defmodule LocalHandoff do
   defp checked!(value) do
     unless is_binary(value) and byte_size(value) in 1..500 and String.trim(value) != "" and
              not Regex.match?(
-               ~r/[\x00-\x1f\x7f]|bearer |password|secret|token\s*[:=]|api[_-]?key|gh[pousr]_|github_pat_|lin_api_|\bsk-|-----BEGIN|:\/\/|[\w-]{40,}/i,
+               ~r/[\x00-\x1f\x7f]|(?:basic|bearer)\s+|(?:authorization|user|assistant|developer|system|transcript)\s*:|password|secret|token\s*[:=]|api[_-]?key|gh[pousr]_|github_pat_|lin_api_|\bsk-|-----BEGIN|:\/\/|[\w-]{40,}/i,
                value
              ),
            do: raise("Use short plain summaries without credentials or logs")
@@ -157,29 +157,7 @@ defmodule LocalHandoff do
     end
   end
 
-  def preflight!(model) do
-    unless Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9._-]*:[a-zA-Z0-9._-]+\z/, model),
-      do: raise("Specify an installed name:tag")
-
-    case System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:11434/api/tags)) do
-      {body, 0} ->
-        with {:ok, %{"models" => models}} when is_list(models) <- JSON.decode(body),
-             [entry] <- Enum.filter(models, &(is_map(&1) and &1["name"] == model)),
-             false <- Regex.match?(~r/(?:^|[-:.])cloud(?:$|[-:.])/i, model),
-             false <- Map.has_key?(entry, "remote_host") or Map.has_key?(entry, "remote_model"),
-             %{"size" => size, "details" => %{"format" => format}}
-             when is_integer(size) and size > 0 and format in ["gguf", "safetensors", "mlx"] <-
-               entry do
-          :ok
-        else
-          _ ->
-            raise "Check ollama list and select a downloaded local model. Cloud or ambiguous model rejected for #{model}. Checkpoint retained."
-        end
-
-      _ ->
-        raise "Check Ollama at 127.0.0.1:11434 with codex-local status. Checkpoint retained."
-    end
-  end
+  def preflight!(_model), do: raise("Only MTPLX models are supported. Checkpoint retained.")
 
   defp dispatch!(b) do
     id = b["issue_id"]
@@ -313,7 +291,7 @@ defmodule LocalHandoff do
           manual!(dir)
         end
 
-        if String.starts_with?(model, "mtplx/"), do: preflight!(model)
+        preflight!(model)
 
         unless Map.delete(data, "attempt") == Map.merge(identity(dir, b), notes) and
                  approved == approval_for(model, dir, b, checkpoint) and

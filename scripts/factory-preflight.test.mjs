@@ -63,10 +63,7 @@ test("the configured key can write and an optional Keychain item overrides it", 
 });
 
 test("transition verifies project UUID and permits the same key for reads and writes", async () => {
-  for (const [action, from, to, stateId] of [
-    ["claim", "Todo", "In Progress", progressId],
-    ["review", "In Progress", "In Review", reviewId],
-  ]) {
+  for (const [action, from, to, stateId] of [["claim", "Todo", "In Progress", progressId]]) {
     const selected = transitionIssue({ state: { name: from } });
     const calls = [];
     const acknowledge = (project) => async (_url, options) => {
@@ -129,12 +126,12 @@ test("denies stale claims and unsafe reviews before making a mutation", async ()
   }
   const reviewed = transitionIssue({ state: { name: "In Review" } });
   let reads = 0;
-  assert.equal(
-    await transition(issueId, "AS-999", "review", token, "writer", async () => {
+  await assert.rejects(
+    transition(issueId, "AS-999", "review", token, "writer", async () => {
       reads++;
       return reply([reviewed])();
     }),
-    "In Review",
+    /Independent review required/,
   );
   assert.equal(reads, 1);
 });
@@ -254,5 +251,58 @@ test("selected queue preflight rejects a label removal, status change and unreso
     [issue({ labels, inverseRelations: blocked }), false],
   ]) {
     assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
+  }
+});
+
+test("a callback cannot substitute for independent review", async () => {
+  const selected = transitionIssue({ state: { name: "In Progress" } });
+  await assert.rejects(
+    transition(
+      issueId,
+      "AS-999",
+      "review",
+      token,
+      "writer",
+      reply([selected]),
+      selected.description,
+      () => true,
+    ),
+    /Independent review required/,
+  );
+});
+
+import { confirmPR } from "./factory-preflight.mjs";
+
+test("live GitHub verification rejects stale or incomplete review evidence", async () => {
+  const selected = transitionIssue({ state: { name: "In Progress" } });
+  const base = "a".repeat(40),
+    head = "b".repeat(40);
+  const pr = {
+    isDraft: false,
+    isCrossRepository: false,
+    headRefName: "factory-eval/" + issueId,
+    headRefOid: head,
+    baseRefName: "main",
+    baseRefOid: base,
+    body:
+      "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `" +
+      head +
+      "`",
+    statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
+  };
+  for (const patch of [
+    { isDraft: true },
+    { headRefOid: base },
+    { baseRefOid: head },
+    { body: "" },
+    { statusCheckRollup: [] },
+    { isCrossRepository: true },
+    { statusCheckRollup: [...pr.statusCheckRollup, { state: "PENDING" }] },
+    {},
+  ]) {
+    const verify = () =>
+      confirmPR(issueId, "AS-999", base, head, () => JSON.stringify([{ ...pr, ...patch }]));
+    if (Object.keys(patch).length) assert.throws(verify, /matching ready PR/);
+    else assert.doesNotThrow(verify);
   }
 });

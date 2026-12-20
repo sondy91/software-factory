@@ -126,17 +126,23 @@ defmodule WorkerContinuationTest do
         LocalHandoff.save(c.root, Map.put(notes, "tests", synthetic))
       end
 
+      for sample <- ["Basic" <> " " <> Base.encode64("a:b"), "assistant" <> ": private"] do
+        assert_raise RuntimeError, ~r/plain summaries/, fn ->
+          LocalHandoff.save(c.root, Map.put(notes, "task", sample))
+        end
+      end
+
       LocalHandoff.save(c.root, notes)
       path = Path.join(c.root, "local-handoff.json")
       saved = File.read!(path)
       assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
 
-      approved = LocalHandoff.approval(c.root, "fixture:1")
+      approved = LocalHandoff.approval(c.root, "mtplx/fixture-local")
       tampered = saved |> JSON.decode!() |> Map.put("head", String.duplicate("b", 40))
       File.write!(path, JSON.encode!(tampered))
 
       assert_raise RuntimeError, ~r/Checkpoint mismatch/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", approved)
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
       end
 
       File.write!(path, saved)
@@ -213,21 +219,20 @@ defmodule WorkerContinuationTest do
 
       stub.("curl", "exit 7")
 
-      assert_raise RuntimeError, ~r/codex-local status/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", approved)
+      assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
       end
 
       stub.(
         "curl",
-        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
+        ~s(echo '{"data":[{"id":"fixture-local","loaded":true,"owned_by":"mtplx"}]}')
       )
 
-      assert_raise RuntimeError, ~r/ollama list/, fn ->
+      assert_raise RuntimeError, ~r/Only MTPLX/, fn ->
         LocalHandoff.start(c.root, "absent:1", approved)
       end
 
       assert File.read!(path) == saved
-      stub.("codex-local", "exit 1")
       File.mkdir!(Path.join(c.root, "home"))
       File.touch!(Path.join(c.root, "home/config.toml"))
 
@@ -243,31 +248,35 @@ defmodule WorkerContinuationTest do
       File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "ready_for_review"}))
 
       assert_raise RuntimeError, ~r/Reconcile dispatch/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", approved)
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
       end
 
       File.write!(dispatch <> "/outcome.json", JSON.encode!(%{status: "blocked"}))
       claim = Path.join([c.root, "Library/Application Support/SoftwareFactory/claims", @issue])
 
       assert_raise RuntimeError, ~r/Approval missing/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", nil)
+        LocalHandoff.start(c.root, "mtplx/fixture-local", nil)
       end
 
       File.touch!(c.root <> "/access-session.jsonl")
 
       assert_raise RuntimeError, ~r/Reconcile dispatch/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", approved)
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
       end
 
       File.rm!(c.root <> "/access-session.jsonl")
 
       File.write!(c.workspace <> "/.factory-worker-access.json", JSON.encode!(c.r))
-      assert_raise RuntimeError, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+
+      assert_raise RuntimeError, fn ->
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
+      end
+
       File.rm!(c.workspace <> "/.factory-worker-access.json")
       refute File.exists?(c.root <> "/args")
 
       assert_raise RuntimeError, ~r/local-decision/, fn ->
-        LocalHandoff.start(c.root, "fixture:1", approved)
+        LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
       end
 
       refute File.exists?(c.root <> "/continuation.json")
@@ -275,27 +284,19 @@ defmodule WorkerContinuationTest do
 
       LocalHandoff.decide(
         c.root,
-        "fixture:1",
+        "mtplx/fixture-local",
         approved,
         if(c.launch == :denied, do: "deny", else: "approve")
       )
 
-      for extra <- [
-            %{"remote_host" => "remote"},
-            %{"remote_model" => "other"},
-            %{"size" => 0},
-            %{"details" => %{}}
-          ] do
+      for extra <- [%{"loaded" => false}, %{"owned_by" => "other"}] do
         metadata =
-          Map.merge(
-            %{"name" => "fixture:1", "size" => 1024, "details" => %{"format" => "gguf"}},
-            extra
-          )
+          Map.merge(%{"id" => "fixture-local", "loaded" => true, "owned_by" => "mtplx"}, extra)
 
-        stub.("curl", "echo '" <> JSON.encode!(%{models: [metadata]}) <> "'")
+        stub.("curl", "echo '" <> JSON.encode!(%{data: [metadata]}) <> "'")
 
-        assert_raise RuntimeError, ~r/Cloud or ambiguous/, fn ->
-          LocalHandoff.start(c.root, "fixture:1", approved)
+        assert_raise RuntimeError, ~r/Check MTPLX/, fn ->
+          LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
         end
 
         refute File.exists?(c.root <> "/local-consumed.json")
@@ -306,7 +307,7 @@ defmodule WorkerContinuationTest do
 
       stub.(
         "curl",
-        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
+        ~s(echo '{"data":[{"id":"fixture-local","loaded":true,"owned_by":"mtplx"}]}')
       )
 
       case c.launch do
@@ -316,7 +317,7 @@ defmodule WorkerContinuationTest do
           File.write!(record, JSON.encode!(%{decision | "expires" => 0}))
 
           assert_raise RuntimeError, ~r/expired/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
 
           refute File.exists?(c.root <> "/continuation.json")
@@ -324,14 +325,18 @@ defmodule WorkerContinuationTest do
 
         :consumed ->
           File.cp!(c.root <> "/local-decision.json", c.root <> "/local-consumed.json")
-          assert_raise File.Error, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+
+          assert_raise File.Error, fn ->
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
+          end
+
           refute File.exists?(c.root <> "/continuation.json")
           refute File.exists?(c.root <> "/args")
           refute File.exists?(claim)
 
         :denied ->
           assert_raise RuntimeError, ~r/denied/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
 
           refute File.exists?(c.root <> "/args")
@@ -343,7 +348,7 @@ defmodule WorkerContinuationTest do
           File.mkdir_p!(claim)
 
           assert_raise RuntimeError, ~r/issue claim/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
 
           refute File.exists?(c.root <> "/args")
@@ -361,13 +366,13 @@ defmodule WorkerContinuationTest do
           """)
 
           assert_raise RuntimeError, ~r/deadline/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved, 700)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved, 700)
           end
 
           refute File.exists?(c.root <> "/finished")
 
           assert_raise RuntimeError, ~r/Controller lock/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
 
           File.touch!(c.root <> "/release")
@@ -383,7 +388,7 @@ defmodule WorkerContinuationTest do
           stub.("codex", "exit 7")
 
           assert_raise RuntimeError, ~r/retained intent/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
 
           assert File.dir?(claim)
@@ -391,11 +396,11 @@ defmodule WorkerContinuationTest do
           assert File.regular?(c.root <> "/continuation.json")
 
         :success ->
-          LocalHandoff.start(c.root, "fixture:1", approved)
+          LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           args = File.read!(Path.join(c.root, "args"))
 
           for item <- [
-                "fixture:1",
+                "fixture-local",
                 "workspace-write",
                 c.workspace,
                 "fixture step",
@@ -408,7 +413,7 @@ defmodule WorkerContinuationTest do
           assert File.dir?(c.workspace <> "/.git/local-writer.lock")
 
           assert_raise RuntimeError, ~r/Controller lock/, fn ->
-            LocalHandoff.start(c.root, "fixture:1", approved)
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
           end
       end
 
@@ -432,7 +437,10 @@ defmodule WorkerContinuationTest do
           for name <- ~w(local-handoff.json local-decision.json),
               do: File.cp!(Path.join(archive, name), Path.join(c.root, name))
 
-          assert_raise File.Error, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+          assert_raise File.Error, fn ->
+            LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
+          end
+
           refute File.exists?(c.root <> "/continuation.json")
 
           for name <- ~w(local-handoff.json local-decision.json),
@@ -441,20 +449,24 @@ defmodule WorkerContinuationTest do
 
         stub.("codex", ~S(touch "$HOME/restarted"))
         LocalHandoff.save(c.root, notes)
-        fresh = LocalHandoff.approval(c.root, "fixture:1")
+        fresh = LocalHandoff.approval(c.root, "mtplx/fixture-local")
         refute fresh == approved
-        assert_raise RuntimeError, fn -> LocalHandoff.start(c.root, "fixture:1", approved) end
+
+        assert_raise RuntimeError, fn ->
+          LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
+        end
+
         File.cp!(archive <> "/local-decision.json", c.root <> "/local-decision.json")
 
         assert_raise RuntimeError, ~r/denied/, fn ->
-          LocalHandoff.start(c.root, "fixture:1", fresh)
+          LocalHandoff.start(c.root, "mtplx/fixture-local", fresh)
         end
 
         refute File.exists?(c.root <> "/restarted")
         refute File.exists?(c.root <> "/continuation.json")
         File.rm!(c.root <> "/local-decision.json")
-        LocalHandoff.decide(c.root, "fixture:1", fresh, "approve")
-        LocalHandoff.start(c.root, "fixture:1", fresh)
+        LocalHandoff.decide(c.root, "mtplx/fixture-local", fresh, "approve")
+        LocalHandoff.start(c.root, "mtplx/fixture-local", fresh)
         assert File.regular?(c.root <> "/restarted")
         assert File.regular?(archive <> "/local-decision.json")
       end
@@ -497,10 +509,8 @@ defmodule WorkerContinuationTest do
 
       stub.(
         "curl",
-        ~s(echo '{"models":[{"name":"fixture:1","size":1024,"details":{"format":"gguf"}}]}')
+        ~s(echo '{"data":[{"id":"fixture-local","loaded":true,"owned_by":"mtplx"}]}')
       )
-
-      stub.("codex-local", "exit 1")
 
       pause = ~S"""
       echo launched >> "$HOME/started"
@@ -543,8 +553,8 @@ defmodule WorkerContinuationTest do
       File.cd!(dir, fn ->
         notes = Map.new(~w(task changes tests remaining next), &{&1, "manual test"})
         LocalHandoff.save("manual", notes)
-        digest = LocalHandoff.approval("manual", "fixture:1")
-        local = fn -> LocalHandoff.start("manual", "fixture:1", digest) end
+        digest = LocalHandoff.approval("manual", "mtplx/fixture-local")
+        local = fn -> LocalHandoff.start("manual", "mtplx/fixture-local", digest) end
         first = c.first
         task = Task.async(if(first == :local, do: local, else: hosted))
 

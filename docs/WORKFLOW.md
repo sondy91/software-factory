@@ -10,15 +10,15 @@ The existing Linear status names are `Backlog`, `Todo`, `In Progress`, `In Revie
 
 ## Transition gates
 
-| From                         | To                  | Gate and actor                                                                                                                                      |
-| ---------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                             |
-| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim.  |
-| In Progress                  | In Review           | A linked PR exists with test evidence and passing required CI; work is ready for Austin's inspection. A draft PR may be the initial review handoff. |
-| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.               |
-| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.            |
-| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Initial workers do not merge.                            |
-| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                                |
+| From                         | To                  | Gate and actor                                                                                                                                     |
+| ---------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                            |
+| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim. |
+| In Progress                  | In Review           | A linked non-draft PR has a current independent pass, evidence and passing required CI.                                                            |
+| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.              |
+| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.           |
+| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Initial workers do not merge.                           |
+| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                               |
 
 All other transitions are denied by this policy until explicitly decided. Terminal states are not automatically reopened. A temporary outage does not justify changing the issue to Backlog or Done; pause/reconcile the attempt and report the condition.
 
@@ -64,6 +64,6 @@ This reduces repeated discovery and tool output without a measured token-saving 
 
 The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller can use one Linear credential for its reads and updates. The worker's Codex process starts with Linear credentials removed. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
-A worker's `ready` report hands the candidate to the operator. Use it to locate the saved changes and test evidence, then review the exact snapshot and publication plan. Once the operator approves publication, the run coordinator verifies the linked PR and passing CI before recording In Review.
+A worker's `ready` report hands the candidate to the operator. Use it to locate the saved changes and test evidence, then review the exact snapshot and publication plan. Follow the [independent review procedure](INDEPENDENT-REVIEW.md). Keep drafts In Progress until review passes, checks pass and the operator promotes the PR.
 
 Before enabling evaluation, prove a selected eligible Todo issue can dispatch, an unassigned/reassigned/blocked/backlog issue cannot dispatch, a premature Done transition is rejected, and a rework request resumes the existing PR. Configure one selected scratch repository/issue first; no broad backlog polling is authorized by this document.

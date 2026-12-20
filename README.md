@@ -4,6 +4,8 @@ A personal software factory that turns opted-in Linear issues into reviewable Gi
 
 **Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). A local Phoenix/LiveView foundation serves a placeholder for the synthetic operator console. The project name is provisional.
 
+Follow the [independent review procedure](docs/INDEPENDENT-REVIEW.md) before handing a candidate to Austin.
+
 ## Direction
 
 - Evaluate upstream OpenAI Symphony before deciding whether to adapt it or build a custom Elixir service.
@@ -78,4 +80,4 @@ References point to moving upstream documents. The evaluation pins the code actu
 
 ## Local Codex handoff
 
-Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and continue on the same branch with the loaded MTPLX model. Ollama requires an explicit model tag.
+Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and continue on the same branch with the loaded MTPLX model. Other providers are disabled for this handoff.

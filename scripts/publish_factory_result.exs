@@ -135,17 +135,38 @@ defmodule FactoryPublish do
         json =
           run.(
             "gh",
-            ["pr", "view", url, "--repo", plan.repo, "--json", "headRefOid,statusCheckRollup"],
+            [
+              "pr",
+              "view",
+              url,
+              "--repo",
+              plan.repo,
+              "--json",
+              "headRefOid,statusCheckRollup,isDraft,baseRefOid"
+            ],
             []
           )
 
-        %{"headRefOid" => commit, "statusCheckRollup" => checks} = JSON.decode!(json)
+        %{
+          "headRefOid" => commit,
+          "statusCheckRollup" => checks,
+          "isDraft" => draft,
+          "baseRefOid" => base
+        } = JSON.decode!(json)
+
         unless commit == plan.commit, do: raise("PR head changed before review synchronization")
 
-        if is_list(checks) and Enum.any?(checks, &quality_passed?/1) and
-             Enum.all?(checks, &passed_check?/1),
-           do: {:ok, url},
-           else: :pending
+        unless base == plan.base_sha and is_boolean(draft),
+          do: raise("PR base changed or draft state missing")
+
+        if draft do
+          :draft
+        else
+          if is_list(checks) and Enum.any?(checks, &quality_passed?/1) and
+               Enum.all?(checks, &passed_check?/1),
+             do: {:ok, url},
+             else: :pending
+        end
 
       _ ->
         raise "Publish the reviewed draft before synchronizing Linear"

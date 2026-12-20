@@ -82,16 +82,41 @@ defmodule FactoryPublishTest do
       "conclusion" => "SUCCESS"
     }
 
-    runner = fn sha, checks ->
+    view = fn sha, checks, draft, base ->
       fn
         "gh",
-        ["pr", "view", ^url, "--repo", @repo, "--json", "headRefOid,statusCheckRollup"],
+        [
+          "pr",
+          "view",
+          ^url,
+          "--repo",
+          @repo,
+          "--json",
+          "headRefOid,statusCheckRollup,isDraft,baseRefOid"
+        ],
         [] ->
-          JSON.encode!(%{"headRefOid" => sha, "statusCheckRollup" => checks})
+          JSON.encode!(%{
+            "headRefOid" => sha,
+            "statusCheckRollup" => checks,
+            "isDraft" => draft,
+            "baseRefOid" => base
+          })
 
         command, args, options ->
           c.runner.(command, args, options)
       end
+    end
+
+    runner = fn sha, checks -> view.(sha, checks, false, plan.base_sha) end
+
+    assert FactoryPublish.reviewable_pr!(plan, view.(plan.commit, [success], true, plan.base_sha)) ==
+             :draft
+
+    assert_raise RuntimeError, ~r/PR base changed/, fn ->
+      FactoryPublish.reviewable_pr!(
+        plan,
+        view.(plan.commit, [success], false, String.duplicate("f", 40))
+      )
     end
 
     assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [])) == :pending
