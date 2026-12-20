@@ -20,15 +20,6 @@ const privateContent =
   /(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
 // Apply the same boundary to raw patches, criteria and every free-text field.
 function sensitiveRecord(value) {
-  for (const source of [value, value.replace(/\r?\n[+ -]/g, "\n")]) {
-    const logical = source.replace(/\\[ \t]*\r?\n/g, "");
-    if (
-      httpCredentials.test(logical) ||
-      privateArgument.test(logical) ||
-      embeddedCredentials.test(logical)
-    )
-      return true;
-  }
   const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
   if (/\b(?:set[-_ ]?)?cookie[s]?["']?\s*[:=]|(?:^|\s)--cookie(?:-jar)?(?:=|\s)/im.test(normalized))
     return true;
@@ -42,7 +33,17 @@ function sensitiveRecord(value) {
     normalized,
   );
 }
+function screenedForms(value, unsafe) {
+  // Check physical lines and logical shell lines without modifying the transmitted payload.
+  const stripped = value.replace(/\r?\n[+ -]/g, "\n");
+  return [value, stripped].some(
+    (source) => unsafe(source) || unsafe(source.replace(/\\[ \t]*\r?\n/g, "")),
+  );
+}
 function sensitiveDiff(diff) {
+  return screenedForms(diff, unsafePatch);
+}
+function unsafePatch(diff) {
   // Inspect the actual diff including context and removals. Never redact a reviewed patch.
   return (
     sensitiveRecord(diff) ||
@@ -278,9 +279,22 @@ const numberWords = [
   "ten",
 ];
 
+function exactIdentity(statement, entry, value) {
+  const prose = comparisonText(statement, entry);
+  const ids = Array.from(
+    prose.matchAll(
+      /\b(?:id|identifier|uuid|guid)\b(?:\s+(?:is|was|equals|to))?\s*[:=]?\s+([a-z0-9_-]*\d[a-z0-9_-]*)\b/gi,
+    ),
+    (m) => m[1],
+  );
+  // A second distinct literal is ambiguous even if only the first is labelled.
+  const literals = prose.match(/\b(?=[a-z0-9_-]*[a-z])(?=[a-z0-9_-]*\d)[a-z0-9_-]+\b/gi) ?? [];
+  return ids.length > 0 && [...ids, ...literals].every((id) => id === value);
+}
 function associatedValue(statement, entry) {
   const [, key, value] = measurement(statement === entry.expected ? entry.expected : entry.result);
   const property = key.split(".").at(-1).toLowerCase();
+  if (property === "id") return exactIdentity(statement, entry, value);
   if (property === "state") {
     const prose = comparisonText(statement, entry).toLowerCase();
     const states = prose.split(/[^a-z]+/).filter((word) => lifecycleStates.includes(word));
@@ -378,12 +392,16 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     "Missing snapshot or criteria",
   );
   requireThat(
-    !sensitiveRecord(criteria) &&
-      !privateContent.test(criteria) &&
-      !embeddedCredentials.test(criteria) &&
-      !httpCredentials.test(criteria) &&
-      !privateArgument.test(criteria) &&
-      !credential.test(criteria),
+    !screenedForms(
+      criteria,
+      (value) =>
+        sensitiveRecord(value) ||
+        privateContent.test(value) ||
+        embeddedCredentials.test(value) ||
+        httpCredentials.test(value) ||
+        privateArgument.test(value) ||
+        credential.test(value),
+    ),
     "Unsafe criterion text",
   );
   requireThat(!sensitiveDiff(diff), "Inspect sensitive candidate diff before review");
@@ -476,7 +494,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             measurement(entry.workflow)[1].endsWith(".id") &&
             measurement(entry.workflow)[2] === measurement(entry.result)[2] &&
             /^(?=.*[0-9])[a-z0-9_-]{3,}$/i.test(measurement(entry.result)[2]) &&
-            entry.workflow.split("[")[0].includes(measurement(entry.result)[2]))),
+            exactIdentity(entry.workflow, entry, measurement(entry.result)[2]))),
       "Verify every acceptance condition in the observation and assessment",
     );
     observed.add(distinctKey(entry.result));
@@ -828,7 +846,9 @@ export function ready(state, { issue, base, head, criteria }) {
     state.issue === issue &&
     r?.decision === "pass" &&
     r.report.assessments.length === r.evidence.length &&
-    r.report.assessments.every((a) => a.verified === true && affirmative(a.basis)) &&
+    r.report.assessments.every(
+      (a, i) => a.verified === true && explains(a.basis, r.evidence[i], []),
+    ) &&
     decide(
       r.report,
       state.rounds

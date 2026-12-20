@@ -783,6 +783,22 @@ esac
     () => turn(JSON.parse(readFileSync(join(broken, "independent-review.json"))), report()),
     /paused/,
   );
+  const negativeName = join(root, "negative-name");
+  mkdirSync(negativeName);
+  write("negative-name/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  const rename = (value) =>
+    JSON.parse(
+      JSON.stringify(value)
+        .replaceAll("receipt.json", "failed.test")
+        .replaceAll("receipt.entry", "failed.entry")
+        .replaceAll("in failed.test", "in the receipt failed.test"),
+    );
+  write("negative-name/review-input.json", rename(original));
+  write("response", rename(report()));
+  const named = JSON.parse(cli("scripts/review-loop.mjs", "run", negativeName));
+  assert.equal(named.decision, "pass");
+  cli("scripts/review-loop.mjs", "post", negativeName, named.approval);
+  assert.equal(requirePass(negativeName, id, issue, base, first), input.criteria);
   const malformedDir = join(root, "malformed");
   mkdirSync(malformedDir);
   write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -1273,6 +1289,19 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   assert.throws(() => turn(state(), report(), standalone), /acceptance condition/);
   for (const specimen of [standalone, multiline]) {
     const positive = { ...multiline.evidence[0], criterion: specimen.evidence[0].criterion };
+    for (const key of ["expected", "workflow", "result"]) {
+      for (const spelling of ["abc1234", "ABC123", "abc123 changed to final ID def456"]) {
+        const invalid = { ...positive, [key]: positive[key].replace("abc123", spelling) };
+        assert.throws(
+          () =>
+            turn(state(), verified, {
+              ...specimen,
+              evidence: [invalid, ...specimen.evidence.slice(1)],
+            }),
+          /acceptance condition|criterion-specific/,
+        );
+      }
+    }
     for (const invalid of [
       JSON.parse(JSON.stringify(positive).replaceAll("abc123", "original")),
       { ...positive, workflow: positive.workflow.replaceAll("abc123", "def456") },
@@ -1283,7 +1312,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
             ...specimen,
             evidence: [invalid, ...specimen.evidence.slice(1)],
           }),
-        /acceptance condition/,
+        /acceptance condition|criterion-specific/,
       );
   }
   standalone.evidence = [{ ...multiline.evidence[0], criterion: "Preserve the original ID" }];
@@ -1960,4 +1989,30 @@ test("state and count measurements must agree with the evidence and repair prose
       /affected location/,
     );
   assert.equal(turn(ledger, report([], ["F1"]), next).decision, "pass");
+});
+
+test("logical assignments in descriptions and raw patches stop before transport", () => {
+  let calls = 0;
+  const spy = () => {
+    calls++;
+    throw Error("unexpected launch");
+  };
+  const continuation = String.fromCharCode(92) + "\n";
+  const unsafe = "DB_PASS" + continuation + "WORD=private-sentinel";
+  assert.throws(
+    () => reviewRound(state(), { ...input, criteria: unsafe + "\n" + input.criteria }, spy),
+    /Unsafe criterion/,
+  );
+  for (const prefix of ["+", "-", " "]) {
+    const diff = prefix + unsafe.replace("\n", "\n" + prefix);
+    assert.throws(() => reviewRound(state(), { ...input, diff }, spy), /sensitive candidate/);
+  }
+  assert.equal(calls, 0);
+  assert.equal(
+    turn(state(), report(), {
+      diff: "+echo " + continuation + "+ example",
+      criteria: "echo " + continuation + "example\n" + input.criteria,
+    }).decision,
+    "pass",
+  );
 });
