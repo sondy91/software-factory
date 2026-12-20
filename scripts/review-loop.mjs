@@ -655,7 +655,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         for (const f of review.report.findings) {
           if (typeof f?.problem === "string" && blocks(f)) {
             f.problem = f.problem.replace(
-              /\bsynthetic +bearer[ ]+fixture(?= |$)/gi,
+              /\bsynthetic +bearer[ ]+fixture(?=[.,;:!?]?(?: |$))/gi,
               "synthetic authentication fixture",
             );
           }

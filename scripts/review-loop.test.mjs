@@ -2118,7 +2118,18 @@ test("synthetic authentication fixture descriptions retain blockers without rela
     "The sole synthetic authentication fixture does not cover these paths.",
   );
   assert.ok(!JSON.stringify(ledger).includes(phrase));
+  for (const suffix of [".", ", then retry.", "!", "?"]) {
+    const punctuated = { ...issue, problem: "Verify the " + phrase + suffix };
+    const checked = turn(state(), report([punctuated]));
+    assert.equal(checked.decision, "repair");
+    assert.equal(
+      checked.report.findings[0].problem,
+      "Verify the synthetic authentication fixture" + suffix,
+    );
+  }
   for (const unsafe of [
+    phrase + ".private",
+    phrase + ",private",
     problem + " Bearer " + "private",
     phrase + "-private",
     "Bearer " + "private",
