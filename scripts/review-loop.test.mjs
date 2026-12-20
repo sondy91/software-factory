@@ -55,7 +55,7 @@ const report = (findings = [], resolved = []) => ({
       number: 1,
       verified: true,
       basis:
-        "After two attempts [post.attempts=2] the single entry in receipt.json matches the one expected delivery [receipt.entry=1]",
+        "After two attempts [post.attempts=2] one receipt entry in receipt.json matches the one expected delivery [receipt.entry=1]",
     },
   ],
   findings,
@@ -335,7 +335,7 @@ const exec=cp.execFileSync;
 cp.execFileSync=(file,...args)=>file==="/usr/bin/security"?"fixture":exec(file,...args);
 syncBuiltinESMExports();
 const root=process.env.CODEX_HOME;
-const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:fs.existsSync(root+"/changed-description")?"changed":${JSON.stringify(input.criteria)},project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
+const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:fs.existsSync(root+"/changed-description")?"changed":${JSON.stringify(input.criteria)}+(fs.existsSync(root+"/revised-description")?" and entry":""),project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
 globalThis.fetch=async(_,opts)=>{
  const {query,variables}=JSON.parse(opts.body);
  if(query.includes("ReviewReceipt"))return Response.json({data:{comment:JSON.parse(fs.readFileSync(root+"/"+variables.id))}});
@@ -531,6 +531,27 @@ esac
   assert.equal(readFileSync(join(root, "writes"), "utf8"), "x");
   rmSync(join(root, "writes"));
   write("prs", []);
+  const revised = join(root, "revised-criteria");
+  mkdirSync(revised);
+  const revisedCriteria = input.criteria + " and entry";
+  write("revised-criteria/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("revised-criteria/independent-review.json", approved);
+  write("revised-criteria/review-input.json", {
+    ...input,
+    base,
+    head: first,
+    criteria: revisedCriteria,
+    evidence: [{ ...input.evidence[0], criterion: "Receipt and entry" }],
+  });
+  assert.throws(() => requirePass(revised, id, issue, base, first));
+  write("response", report());
+  const rechecked = JSON.parse(cli("scripts/review-loop.mjs", "run", revised));
+  assert.equal(rechecked.decision, "pass");
+  assert.throws(() => requirePass(revised, id, issue, base, first));
+  write("revised-description", true);
+  cli("scripts/review-loop.mjs", "post", revised, rechecked.approval);
+  rmSync(join(root, "revised-description"));
+  assert.equal(requirePass(revised, id, issue, base, first), revisedCriteria);
   const sensitive = "password=" + "private-sentinel";
   for (const [source, patch, summary] of [
     ["builder identity", { builder: sensitive }],
@@ -706,6 +727,23 @@ esac
     assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
     assert.throws(() => requirePass(dir, id, issue, base, first));
   }
+  const broken = join(root, "broken-collection");
+  mkdirSync(broken);
+  write("broken-collection/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("broken-collection/review-input.json", original);
+  write("response", { ...report(), findings: finding("high") });
+  const brokenStep = (mode, key) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, broken, ...(key ? [key] : [])));
+  const rejected = brokenStep("run");
+  assert.equal(rejected.decision, "hold");
+  assert.match(rejected.comments[0], /Manual reconciliation.*HIGH F1/s);
+  brokenStep("post", rejected.approval);
+  assert.equal(brokenStep("show").continuation, null);
+  assert.throws(() => brokenStep("continue", rejected.approval));
+  assert.throws(
+    () => turn(JSON.parse(readFileSync(join(broken, "independent-review.json"))), report()),
+    /paused/,
+  );
   const malformedDir = join(root, "malformed");
   mkdirSync(malformedDir);
   write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -1147,7 +1185,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
         number: 2,
         verified: true,
         basis:
-          "After [process.restart=1] the restored entry matches the saved count after restart. " +
+          "After [process.restart=1] one restored entry matches the saved count after restart. " +
           second.result,
       },
     ],
@@ -1174,7 +1212,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
       {
         ...assessment,
         basis:
-          "After [initial.id=abc123] both writes retain the original ID abc123 in receipt.json which matches the first write [receipt.id=abc123]",
+          "After [initial.id=abc123] both writes retain the original receipt ID abc123 in receipt.json which matches the first write [receipt.id=abc123]",
       },
       complete.assessments[1],
     ],
@@ -1222,7 +1260,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
             verified: true,
             basis:
               criterion +
-              " in receipt.json matches the recorded initial value [initial.id=abc123] after the retry [receipt.id=abc123]",
+              " in receipt.json matches the recorded initial ID abc123 [initial.id=abc123] after the retry [receipt.id=abc123]",
           },
         ],
       };
@@ -1690,6 +1728,7 @@ test("access keys and serialized conversations cannot enter review or public fee
   });
   for (const value of [
     ...encoded,
+    ...[" -b ", " -b", " -sSb"].map((flag) => "curl" + flag + "session=private-sentinel"),
     ...["Cookie", "Set-Cookie"].map((name) => name + ": session=private-sentinel"),
     ["AWS", "SECRET", "ACCESS", "KEY"].join("_") + "=private-sentinel",
     record,
@@ -1740,5 +1779,15 @@ test("a contradictory verified comparison cannot authorize a pass", () => {
     assert.throws(() => turn(ledger, candidate), /assessment/);
     assert.ok(!ready(ledger, input));
   }
+  assert.equal(turn(state(), report()).decision, "pass");
+});
+
+test("measurement annotations and the target cannot supply the comparison", () => {
+  const candidate = report();
+  candidate.assessments[0].basis =
+    "receipt.json matches what we expected in this case [post.attempts=2] [receipt.entry=1]";
+  const ledger = state();
+  assert.throws(() => turn(ledger, candidate), /assessment/);
+  assert.ok(!ready(ledger, input));
   assert.equal(turn(state(), report()).decision, "pass");
 });

@@ -13,7 +13,7 @@ function requireThat(ok, msg) {
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
 const embeddedCredentials = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i;
 const httpCredentials =
-  /\b(?:curl|wget)\b[^\r\n]*?(?:[\s"']-(?:[a-z]*[uUp]|-user(?:name)?|-proxy-user|-oauth2-bearer)|:\/\/[^\s/]+@)/i;
+  /\b(?:curl|wget)\b[^\r\n]*?(?:[\s"']-(?:[a-zA-Z]*[buUHpxK]|-user(?:name)?|-proxy-user|-oauth2-bearer|-cookie|-header|-config|-netrc)|:\/\/[^\s/]+@)/i;
 const privateArgument =
   /(?:^[+-]?|[\s"'=])(?:--?[\w-]*(?:password|passwd|token|secret|key|authorization|auth|credentials?)|(?:curl|wget)\s+-[pu])(?:\s|=|["'])/im;
 const privateContent =
@@ -242,6 +242,38 @@ function preservesIdentity(criterion) {
     )
   );
 }
+function comparisonText(basis, entry) {
+  return basis
+    .replaceAll(entry.target, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .trim();
+}
+function explains(basis, entry, conditions) {
+  const comparison = comparisonText(basis, entry);
+  const [, key, value] = measurement(entry.result);
+  const words = new Set(comparison.toLowerCase().split(/[^a-z0-9_-]+/));
+  const numberWords = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+  ];
+  return (
+    affirmative(comparison) &&
+    covers(conditions, comparison) &&
+    words.has(key.split(".").at(-1).toLowerCase()) &&
+    (words.has(value.toLowerCase()) ||
+      words.has(numberWords[value]) ||
+      (value.length > 2 && comparison.includes(value)))
+  );
+}
 function affirmative(basis) {
   return (
     /\bmatches\b/i.test(basis) &&
@@ -457,18 +489,22 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   );
   if (repeated.length)
     throw Object.assign(Error("Repeated disagreement. Operator decision required"), { repeated });
+  const criteriaChanged = prev && prev.criteriaHash !== digest(criteria);
   if (rounds.some((r) => r.report && r.head === head && r.base === base)) {
     requireThat(
       prev.head === head &&
         prev.base === base &&
         (blocking.length
           ? blocking.every((f) => disputes.includes(f.id))
-          : prev.decision === "hold" && state.continuations?.some((c) => c.after >= prev.number)) &&
+          : (criteriaChanged && prev.decision === "pass") ||
+            (prev.decision === "hold" &&
+              state.continuations?.some((c) => c.after >= prev.number))) &&
         !rounds.some(
           (r) =>
             r.report &&
             r.head === head &&
             r.base === base &&
+            (blocking.length || r.criteriaHash === digest(criteria)) &&
             evidenceKey(r.evidence) === evidenceKey(evidence),
         ),
       "Already reviewed. Supply new evidence for disputes",
@@ -528,16 +564,12 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
               a.number === i + 1 &&
               observedResult(a.basis) &&
               a.basis.includes(evidence[i].target) &&
-              (!a.verified || (affirmative(a.basis) && covers(conditions[i], a.basis))) &&
+              (!a.verified || explains(a.basis, evidence[i], conditions[i])) &&
               a.basis.includes(measurement(evidence[i].workflow)[0]) &&
               /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
                 a.basis,
               ) &&
-              a.basis
-                .replace(evidence[i].target, "")
-                .replace(measurement(evidence[i].result)[0], "")
-                .trim()
-                .split(/\s+/).length >= 6 &&
+              comparisonText(a.basis, evidence[i]).split(/\s+/).length >= 6 &&
               a.basis.includes(measurement(evidence[i].result)[0]) &&
               (!a.verified ||
                 measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
@@ -559,7 +591,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         assessments: [],
         resolved: [],
       };
-      const incoming = Array.isArray(review.report?.findings) ? review.report.findings : [];
+      const collection = review.report?.findings;
+      if (!Array.isArray(collection) || !Array.isArray(review.report?.resolved))
+        state.manualReconciliation = true;
+      const incoming = Array.isArray(collection) ? collection : collection?.id ? [collection] : [];
       const ids = new Set();
       for (const id of [
         ...incoming.map((f) => f?.id),
@@ -602,7 +637,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         }
       }
       if (state.manualReconciliation)
-        safe.summary += " Untrusted or duplicate finding ID. Manual reconciliation required.";
+        safe.summary +=
+          " Invalid collection, untrusted or duplicate finding ID. Manual reconciliation required.";
       if (!open.size && !state.manualReconciliation) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
