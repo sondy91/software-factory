@@ -20,6 +20,15 @@ const privateContent =
   /(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
 // Apply the same boundary to raw patches, criteria and every free-text field.
 function sensitiveRecord(value) {
+  for (const source of [value, value.replace(/\r?\n[+ -]/g, "\n")]) {
+    const logical = source.replace(/\\[ \t]*\r?\n/g, "");
+    if (
+      httpCredentials.test(logical) ||
+      privateArgument.test(logical) ||
+      embeddedCredentials.test(logical)
+    )
+      return true;
+  }
   const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
   if (/\b(?:set[-_ ]?)?cookie[s]?["']?\s*[:=]|(?:^|\s)--cookie(?:-jar)?(?:=|\s)/im.test(normalized))
     return true;
@@ -39,7 +48,6 @@ function sensitiveDiff(diff) {
     sensitiveRecord(diff) ||
     embeddedCredentials.test(diff) ||
     httpCredentials.test(diff) ||
-    httpCredentials.test(diff.replace(/\r?\n[+ -]/g, "\n").replace(/\\[ \t]*\r?\n/g, "")) ||
     privateArgument.test(diff) ||
     /\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|user|assistant)\|>/i.test(
       diff,
@@ -135,6 +143,26 @@ function measurement(value) {
     return null;
   return match;
 }
+const lifecycleStates = [
+  "hold",
+  "repair",
+  "pass",
+  "pending",
+  "stopped",
+  "running",
+  "ready",
+  "absent",
+  "present",
+  "retained",
+  "removed",
+  "blocked",
+  "denied",
+  "allowed",
+  "draft",
+  "merged",
+  "closed",
+  "open",
+];
 function hasObservation(entry) {
   try {
     const target = text(entry.target);
@@ -159,26 +187,7 @@ function hasObservation(entry) {
         ].includes(property)
           ? /^\d+$/.test(value)
           : property === "state"
-            ? [
-                "hold",
-                "repair",
-                "pass",
-                "pending",
-                "stopped",
-                "running",
-                "ready",
-                "absent",
-                "present",
-                "retained",
-                "removed",
-                "blocked",
-                "denied",
-                "allowed",
-                "draft",
-                "merged",
-                "closed",
-                "open",
-              ].includes(value)
+            ? lifecycleStates.includes(value)
             : ["id", "content", "path", "revision"].includes(property) &&
               /^[a-z0-9][a-z0-9_./:-]+$/i.test(value) &&
               [entry.expected, entry.result].every((v) =>
@@ -194,6 +203,8 @@ function hasObservation(entry) {
           .includes(property),
       )
     )
+      return false;
+    if (![entry.expected, entry.result].every((statement) => associatedValue(statement, entry)))
       return false;
     if (entry.workflow !== undefined) {
       const stimulus = measurement(entry.workflow);
@@ -267,9 +278,14 @@ const numberWords = [
   "ten",
 ];
 
-function associatedCount(statement, entry) {
-  const [, key, value] = measurement(entry.result);
+function associatedValue(statement, entry) {
+  const [, key, value] = measurement(statement === entry.expected ? entry.expected : entry.result);
   const property = key.split(".").at(-1).toLowerCase();
+  if (property === "state") {
+    const prose = comparisonText(statement, entry).toLowerCase();
+    const states = prose.split(/[^a-z]+/).filter((word) => lifecycleStates.includes(word));
+    return states.length > 0 && states.every((word) => word === value);
+  }
   if (
     !["entry", "entries", "count", "exit", "bytes", "rows", "writes", "attempts", "files"].includes(
       property,
@@ -292,7 +308,7 @@ function explains(basis, entry, conditions) {
   const words = new Set(comparison.toLowerCase().split(/[^a-z0-9_-]+/));
   return (
     affirmative(comparison) &&
-    associatedCount(basis, entry) &&
+    associatedValue(basis, entry) &&
     covers(conditions, comparison) &&
     words.has(key.split(".").at(-1).toLowerCase()) &&
     (words.has(value.toLowerCase()) ||
@@ -455,7 +471,6 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     requireThat(
       covers(conditions[i], entry.result) &&
-        associatedCount(entry.result, entry) &&
         (!preservesIdentity(items[i]) ||
           (measurement(entry.result)[1].endsWith(".id") &&
             measurement(entry.workflow)[1].endsWith(".id") &&
@@ -661,8 +676,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             open.set(f.id, {
               id: f.id,
               severity,
-              location: "Reviewer report",
-              problem: "Unsafe or malformed details withheld.",
+              location: old?.location ?? "Reviewer report",
+              problem: old?.problem ?? "Unsafe or malformed details withheld.",
               fix: "Obtain a sanitized independent assessment of this finding.",
               verify: "Explicitly recheck this ID before any approval.",
             });

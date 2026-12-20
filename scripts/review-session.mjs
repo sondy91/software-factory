@@ -114,6 +114,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       const activeItems = new Set();
       function consume(line) {
         const event = JSON.parse(line);
+        if (phase === "closed") record({ usageUnknown: true });
         if (
           ![
             "thread.started",

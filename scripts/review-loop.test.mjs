@@ -303,6 +303,7 @@ if(!failure?.missingStart)console.log(JSON.stringify({type:"turn.started"}));
 if(failure?.before)console.log(JSON.stringify({type:failure.type}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
 if(failure&&!failure.before&&failure.type)console.log(JSON.stringify({type:failure.type}));
+if(failure?.stall)setTimeout(()=>{},12000);
 if(failure?.second){
  console.log(JSON.stringify({type:"turn.started"}));
  console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:19,output_tokens:13}}));
@@ -716,6 +717,7 @@ esac
     { missingStart: true },
     { missingStart: true, type: "turn.started" },
     { type: "turn.started" },
+    { type: "turn.started", stall: true },
     { type: "item.completed" },
   ].entries()) {
     const scenario = "order" + n;
@@ -724,12 +726,29 @@ esac
     write(scenario + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
     write(scenario + "/review-input.json", original);
     write("response", report());
+    if (failure.stall)
+      write(scenario + "/independent-review.json", {
+        ...state(),
+        issue,
+        id,
+        run: "stall",
+        reviewer: "gpt-6.3-astra",
+        deadline: Date.now() + 1700,
+      });
     write("injected", failure);
     const uncertain = JSON.parse(cli("scripts/review-loop.mjs", "run", dir));
     rmSync(join(root, "injected"));
     assert.equal(uncertain.decision, "hold");
     assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
     assert.throws(() => requirePass(dir, id, issue, base, first));
+    if (failure.type === "turn.started" && !failure.missingStart) {
+      cli("scripts/review-loop.mjs", "post", dir, uncertain.approval);
+      const show = JSON.parse(cli("scripts/review-loop.mjs", "show", dir));
+      cli("scripts/review-loop.mjs", "continue", dir, show.continuation);
+      const recovered = JSON.parse(readFileSync(join(dir, "independent-review.json")));
+      assert.deepEqual(recovered.continuations[0].unknownUsage, [recovered.rounds[0].attempt]);
+      assert.equal(recovered.spent, 30);
+    }
   }
   const multiple = join(root, "two-turns");
   mkdirSync(multiple);
@@ -800,7 +819,7 @@ esac
     reviewer: "gpt-6.3-astra",
   };
   write("stopped/independent-review.json", initialState);
-  write("response", report([finding("high")]));
+  write("response", report([finding("moderate")]));
   const step = (mode, approval) =>
     JSON.parse(cli("scripts/review-loop.mjs", mode, stopped, ...(approval ? [approval] : [])));
   const initialRepair = step("run");
@@ -812,10 +831,18 @@ esac
     head: commit("partial"),
     answers: { F1: answer("Prevented duplicate writes") },
   });
-  write("response", { ...report([finding("high", "F2")]), assessments: [] });
+  write("response", {
+    ...report([
+      { ...finding("high"), verify: "assistant" + ": private-sentinel" },
+      finding("high", "F2"),
+    ]),
+    assessments: [],
+  });
   const stop = step("run");
   assert.equal(stop.decision, "hold");
   assert.match(stop.comments[1], /Incomplete or unsafe assessment.*HIGH F1/s);
+  assert.match(stop.comments[1], /HIGH F1.*file.*problem.*HIGH F2/s);
+  assert.doesNotMatch(stop.comments[1], /private-sentinel/);
   assert.equal(stop.continuation, null);
   step("post", stop.approval);
   const renewal = step("show").continuation;
@@ -825,6 +852,7 @@ esac
   assert.throws(() => step("continue", renewal));
   const resumed = JSON.parse(readFileSync(join(stopped, "independent-review.json")));
   assert.equal(resumed.thread, restored.thread);
+  assert.equal(resumed.rounds.at(-1).report.findings[0].severity, "high");
   assert.equal(resumed.continuations[0].limit, 2);
   const next = {
     ...input,
@@ -1064,7 +1092,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   prior.deadline = Date.now() + 1500;
   write("independent-review.json", prior);
   // The parent exits successfully while its descendant retains the output pipe.
-  writeFileSync(join(root, "codex"), "#!/bin/sh\nsleep 12 &\nexit 0\n");
+  writeFileSync(join(root, "codex"), "#!/bin/sh\ncat >/dev/null || exit 1\nsleep 12 &\nexit 0\n");
   const started = performance.now();
   const hold = JSON.parse(
     execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", root], {
@@ -1463,7 +1491,7 @@ test("a named target alone cannot substantiate a criterion, reply or assessment"
   assert.throws(() => turn(state(), r), /assessment/);
   const mismatch = {
     ...input.evidence[0],
-    expected: "The receipt.json file should contain a second entry [receipt.entry=2]",
+    expected: "The receipt.json file should contain two entry records [receipt.entry=2]",
   };
   assert.throws(() => turn(state(), report(), { evidence: [mismatch] }), /assessment/);
 });
@@ -1872,4 +1900,64 @@ test("logical shell lines are screened before raw patch delivery", () => {
       );
     }
   assert.equal(calls, 0);
+});
+
+test("continued cookie arguments in the description stop before reviewer transport", () => {
+  let calls = 0;
+  for (const flag of ["-b ", "-b", "-sSb"]) {
+    const command =
+      "curl --silent " + String.fromCharCode(92) + "\n   " + flag + "session=private-sentinel";
+    assert.throws(
+      () =>
+        reviewRound(
+          state(),
+          { ...input, criteria: command + "\n" + input.criteria },
+          () => calls++,
+        ),
+      /Unsafe criterion text/,
+    );
+  }
+  assert.equal(calls, 0);
+});
+
+test("state and count measurements must agree with the evidence and repair prose", () => {
+  const lifecycle = {
+    ...input.evidence[0],
+    workflow: "Read the receipt.json state after two attempts [post.attempts=2]",
+    expected: "The receipt.json state should be hold [branch.state=hold]",
+    result: "The receipt.json entered the hold state [branch.state=hold]",
+  };
+  const reviewed = report();
+  reviewed.assessments[0].basis =
+    "After two attempts [post.attempts=2] the receipt state in receipt.json matches the expected hold state [branch.state=hold]";
+  assert.equal(turn(state(), reviewed, { evidence: [lifecycle] }).decision, "pass");
+  for (const key of ["expected", "result"])
+    assert.throws(
+      () =>
+        turn(state(), reviewed, {
+          evidence: [{ ...lifecycle, [key]: lifecycle[key].replace("hold", "ready") }],
+        }),
+      /criterion-specific/,
+    );
+  const ledger = state();
+  turn(ledger, report([finding("high")]));
+  const reply = {
+    ...answer("Guarded duplicate deliveries"),
+    response: "Guarded the receipt.entry count in receipt.json",
+    expected: input.evidence[0].expected,
+    result: input.evidence[0].result,
+  };
+  const next = { head: "e".repeat(40), answers: { F1: reply } };
+  for (const key of ["expected", "result"])
+    assert.throws(
+      () =>
+        turn(ledger, report([], ["F1"]), {
+          ...next,
+          answers: {
+            F1: { ...reply, [key]: reply[key].replace("one entry", "two entry records") },
+          },
+        }),
+      /affected location/,
+    );
+  assert.equal(turn(ledger, report([], ["F1"]), next).decision, "pass");
 });
