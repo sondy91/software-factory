@@ -324,7 +324,10 @@ function associatedValue(statement, entry) {
     : property.replace(/s$/, "") + "s?";
   const numeral = "(\\d+|" + numberWords.join("|") + ")";
   const before = new RegExp("\\b" + numeral + "\\s+(?:" + names + ")\\b", "gi");
-  const after = new RegExp("\\b(?:" + names + ")\\s*(?:is|was|=|:)\\s*" + numeral + "\\b", "gi");
+  const after = new RegExp(
+    "\\b(?:" + names + ")\\s*(?:is|was|\\bof\\b|=|:)\\s*" + numeral + "\\b",
+    "gi",
+  );
   const prose = comparisonText(statement, entry).toLowerCase();
   const claims = [...prose.matchAll(before), ...prose.matchAll(after)];
   return claims.length > 0 && claims.every(([, n]) => n === value || n === numberWords[value]);
@@ -645,6 +648,19 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     if (!state.attempt?.accounted) state.spent += review.tokens;
     let decision;
     try {
+      // Normalize test terminology only in blocking problem statements. Screen the
+      // entire result as usual before retaining it or comparing finding identities.
+      if (Array.isArray(review.report?.findings)) {
+        review = structuredClone(review);
+        for (const f of review.report.findings) {
+          if (typeof f?.problem === "string" && blocks(f)) {
+            f.problem = f.problem.replace(
+              /\bsynthetic +bearer[ ]+fixture(?= |$)/gi,
+              "synthetic authentication fixture",
+            );
+          }
+        }
+      }
       decision = decide(review.report, packet.prior);
       const assessments = review.report.assessments;
       requireThat(

@@ -2084,3 +2084,48 @@ test("mixed review needs a reply only for the defect and preserves the advisory"
   });
   assert.equal(second.decision, "pass");
 });
+
+test("a count of zero supports review but contradictory counts cannot pass", () => {
+  const evidence = [
+    {
+      ...input.evidence[0],
+      workflow: "Check removal count in receipt.json after two attempts [post.attempts=2]",
+      expected: "The receipt.json removal count is zero [receipt.count=0]",
+      result: "The receipt.json removal count was 0 [receipt.count=0]",
+    },
+  ];
+  for (const value of ["0", "zero", "1", "0 and a second count of 1"]) {
+    const candidate = report();
+    candidate.assessments[0].basis =
+      "After two attempts [post.attempts=2] receipt.json matches the expected receipt removal count of " +
+      value +
+      " [receipt.count=0]";
+    const run = () => turn(state(), candidate, { evidence });
+    if (["0", "zero"].includes(value)) assert.equal(run().decision, "pass");
+    else assert.throws(run, /assessment/);
+  }
+});
+
+test("synthetic authentication fixture descriptions retain blockers without relaxing secret screening", () => {
+  const phrase = ["synthetic", "bearer", "fixture"].join(" ");
+  const problem = "The sole " + phrase + " does not cover these paths.";
+  const issue = { ...finding("high"), problem };
+  const ledger = state();
+  const result = turn(ledger, report([issue]));
+  assert.equal(result.decision, "repair");
+  assert.equal(
+    result.report.findings[0].problem,
+    "The sole synthetic authentication fixture does not cover these paths.",
+  );
+  assert.ok(!JSON.stringify(ledger).includes(phrase));
+  for (const unsafe of [
+    problem + " Bearer " + "private",
+    phrase + "-private",
+    "Bearer " + "private",
+  ]) {
+    const held = state();
+    assert.equal(turn(held, report([{ ...issue, problem: unsafe }])).decision, "hold");
+    assert.ok(!JSON.stringify(held).includes("private"));
+  }
+  assert.equal(turn(state(), report([{ ...issue, severity: "low" }])).decision, "hold");
+});
