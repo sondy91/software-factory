@@ -100,11 +100,17 @@ defmodule FactoryCleanup do
     if absent(root) or absent(Path.join(dir(root), "dispatches")) do
       []
     else
-      next_dispatch(root, ops)
+      next_dispatch(root, ops, :apply)
     end
   end
 
-  defp next_dispatch(root, ops) do
+  def preview_next(root, ops \\ {&idle?/1, &live_evidence/3}) do
+    if absent(root) or absent(Path.join(dir(root), "dispatches")),
+      do: [],
+      else: next_dispatch(root, ops, :preview)
+  end
+
+  defp next_dispatch(root, ops, mode) do
     ids =
       Path.join(dir(root), "dispatches")
       |> dir()
@@ -112,7 +118,9 @@ defmodule FactoryCleanup do
       |> Enum.filter(&Regex.match?(@uuid, &1))
       |> Enum.sort()
 
-    cursor = Path.join(root, "cleanup.cursor")
+    cursor =
+      Path.join(root, if(mode == :preview, do: "cleanup-preview.cursor", else: "cleanup.cursor"))
+
     previous = if absent(cursor), do: "", else: File.read!(cursor)
 
     case Enum.find(ids, List.first(ids), &(&1 > previous)) do
@@ -126,8 +134,11 @@ defmodule FactoryCleanup do
         File.rename!(tmp, cursor)
 
         case selected(root, [], ops, id) do
-          [%{decision: :remove, token: token}] -> selected(root, [token], ops, id)
-          rows -> rows
+          [%{decision: :remove, token: token}] when mode == :apply ->
+            selected(root, [token], ops, id)
+
+          rows ->
+            rows
         end
     end
   end
@@ -270,6 +281,7 @@ defmodule FactoryCleanup do
     repo = if kind == :clone, do: path, else: dir(scratch)
     meta = dir(Path.join(repo, ".git"))
     check(absent(Path.join(meta, "commondir")), "redirected primary Git storage")
+    verify_ref_storage!(meta, ref)
     config = Path.join(meta, "config")
 
     check(
@@ -320,6 +332,9 @@ defmodule FactoryCleanup do
 
     trees = git(repo, ["worktree", "list", "--porcelain"]) |> String.split("\n\n")
 
+    holders = Enum.filter(trees, fn tree -> ("branch " <> ref) in String.split(tree, "\n") end)
+    check(length(holders) <= 1, "branch has multiple worktrees")
+
     kind =
       if path == staged or not absent(pending) do
         %{"inode" => ^inode, "tip" => ^tip, "kind" => original} = read(pending)
@@ -330,6 +345,18 @@ defmodule FactoryCleanup do
                 not String.contains?(t, ["worktree " <> p, "branch " <> ref])
               end) ->
             :branch
+
+          kind == :stale and original == "linked" ->
+            retired = dir(Path.join(r, "cleanup-retired"))
+            files = dir(Path.join(retired, "files"))
+
+            check(
+              read(pending)["work_inode"] == File.lstat!(files).inode and
+                File.ls!(retired) == ["files"],
+              "unverified retired worktree"
+            )
+
+            :stale
 
           original == Atom.to_string(kind) ->
             kind
@@ -537,9 +564,32 @@ defmodule FactoryCleanup do
     action.()
   end
 
+  defp verify_ref_storage!(meta, ref) do
+    for parent <-
+          ~w(refs refs/heads refs/heads/factory-eval logs logs/refs logs/refs/heads logs/refs/heads/factory-eval) do
+      path = Path.join(meta, parent)
+      unless absent(path), do: dir(path)
+    end
+
+    for name <- [ref, "logs/" <> ref, "packed-refs"] do
+      path = Path.join(meta, name)
+      check(absent(path) or File.lstat!(path).type == :regular, "redirected ref storage")
+    end
+  end
+
   defp retire!(r, work, registration) do
     archive = Path.join(r, "cleanup-retired")
-    File.mkdir!(archive)
+    if absent(archive), do: File.mkdir!(archive)
+    existing = File.ls!(dir(archive))
+
+    check(
+      existing == [] or
+        (is_nil(work) and existing == ["files"] and
+           read(Path.join(r, "cleanup.pending"))["work_inode"] ==
+             File.lstat!(dir(Path.join(archive, "files"))).inode),
+      "unexpected retirement archive"
+    )
+
     File.chmod!(archive, 0o700)
     # Rename the original inodes so even an open writer's final bytes are retained.
     if work, do: File.rename!(work, Path.join(archive, "files"))
@@ -556,10 +606,19 @@ defmodule FactoryCleanup do
 
     if absent(pending),
       do:
-        File.write!(pending, JSON.encode!(%{inode: inode, tip: item.tip, kind: kind}), [
-          :exclusive,
-          :sync
-        ])
+        File.write!(
+          pending,
+          JSON.encode!(%{
+            inode: inode,
+            tip: item.tip,
+            kind: kind,
+            work_inode: if(kind == :linked, do: File.lstat!(path).inode)
+          }),
+          [
+            :exclusive,
+            :sync
+          ]
+        )
 
     if kind == :clone do
       staged = Path.join(r, "cleanup.clone")
@@ -572,6 +631,11 @@ defmodule FactoryCleanup do
       exclusive!(root, fn ->
         compare.()
         retire!(r, staged, nil)
+        admin = dir(Path.join([r, "cleanup-retired", "administration"]))
+        check(File.lstat!(admin).inode == inode, "retired repository changed")
+        ref = "refs/heads/" <> item.branch
+        verify_ref_storage!(admin, ref)
+        git(r, ["--git-dir=" <> admin, "update-ref", "--no-deref", "-d", ref, item.tip])
       end)
     else
       if kind != :branch do
@@ -592,6 +656,7 @@ defmodule FactoryCleanup do
       check(verify.() == {:branch, path, repo, inode, evidence}, "branch no longer safe")
 
       exclusive!(root, fn ->
+        verify_ref_storage!(dir(Path.join(repo, ".git")), "refs/heads/" <> item.branch)
         git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
       end)
     end
@@ -608,12 +673,15 @@ unless System.get_env("FACTORY_CLEANUP_TEST") == "1" do
       [] -> []
       ["--apply", token] -> [token]
       ["--reconcile"] -> :reconcile
+      ["--preview-next"] -> :preview
     end
 
   rows =
-    if approvals == :reconcile,
-      do: FactoryCleanup.reconcile(root),
-      else: FactoryCleanup.sweep(root, approvals)
+    case approvals do
+      :reconcile -> FactoryCleanup.reconcile(root)
+      :preview -> FactoryCleanup.preview_next(root)
+      tokens -> FactoryCleanup.sweep(root, tokens)
+    end
 
   for row <- rows, do: IO.puts(JSON.encode!(row))
 

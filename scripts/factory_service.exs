@@ -241,7 +241,7 @@ defmodule FactoryService do
         apply? = read(root, "service.json")["cleanup_after_merge"] == true
         # A crash, storage failure or unconfirmed termination cannot authorize another dispatch.
         if apply?, do: File.mkdir!(fence)
-        rows = cleanup.(if(apply?, do: ["--reconcile"], else: []))
+        rows = cleanup.(if(apply?, do: ["--reconcile"], else: ["--preview-next"]))
         write!(root, if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"), rows)
 
         if apply? and

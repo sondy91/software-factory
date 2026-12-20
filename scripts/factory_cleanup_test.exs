@@ -126,6 +126,17 @@ defmodule FactoryCleanupTest do
     File.mkdir_p!(release)
     File.write!(release <> "/fixture", "keep")
 
+    protected = [
+      c.r <> "/local-handoff.json",
+      Path.dirname(c.root) <> "/service/revisions/rollback/keep",
+      home <> "/shared-tools/keep"
+    ]
+
+    for file <- protected do
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, "keep")
+    end
+
     save(home <> "/pr", [
       %{
         number: 1,
@@ -203,6 +214,9 @@ defmodule FactoryCleanupTest do
     refute File.exists?(c.p)
     assert File.regular?(c.r <> "/commit.json")
     assert File.read!(release <> "/fixture") == "keep"
+    for file <- protected, do: assert(File.read!(file) == "keep")
+    admin = c.r <> "/cleanup-retired/administration"
+    assert git(c.r, ["--git-dir=" <> admin, "branch", "--list", @branch]) == ""
   end
 
   for linked <- [false, true] do
@@ -241,6 +255,47 @@ defmodule FactoryCleanupTest do
     for path <- ["files/file", "administration/info/exclude"] do
       assert String.ends_with?(File.read!(c.r <> "/cleanup-retired/" <> path), "late")
     end
+  end
+
+  @tag linked: true
+  test "a second checkout of the same branch blocks retirement", c do
+    git(c.s, ["worktree", "add", "--force", c.r <> "/duplicate", @branch])
+    assert sweep(c).decision == :hold
+    assert File.dir?(c.p)
+  end
+
+  @tag linked: true
+  test "redirected parent of the local ref blocks retirement", c do
+    refs = c.s <> "/.git/refs/heads/factory-eval"
+    File.rename!(refs, c.r <> "/outside")
+    File.ln_s!(c.r <> "/outside", refs)
+    assert sweep(c).decision == :hold
+    assert File.dir?(c.p)
+  end
+
+  @tag linked: true
+  test "resume after moving files before retiring the registration", c do
+    save(c.r <> "/cleanup.pending", %{
+      inode: File.lstat!(c.s <> "/.git").inode,
+      tip: c.evidence.approved_head,
+      kind: "linked",
+      work_inode: File.lstat!(c.p).inode
+    })
+
+    File.mkdir!(c.r <> "/cleanup-retired")
+    File.rename!(c.p, c.r <> "/cleanup-retired/files")
+    plan = sweep(c)
+    assert plan.kind == :stale
+    assert sweep(c, [plan.token]).decision == :removed
+    assert git(c.s, ["branch", "--list", @branch]) == ""
+  end
+
+  test "preview advances one dispatch per tick without applying", c do
+    File.mkdir!(c.root <> "/dispatches/00000000-0000-0000-0000-000000000000")
+    ops = {fn _ -> true end, &evidence/3}
+    assert [%{decision: :hold}] = FactoryCleanup.preview_next(c.root, ops)
+    assert [%{decision: :remove}] = FactoryCleanup.preview_next(c.root, ops)
+    assert File.dir?(c.p)
   end
 
   test "service advances past a stalled dispatch", c do

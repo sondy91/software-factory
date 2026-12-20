@@ -78,7 +78,7 @@ defmodule FactoryServiceTest do
 
     config.(false)
     File.mkdir!(root <> "/cleanup-preview.json")
-    assert :dispatched = dispatch.(fn [] -> [] end)
+    assert :dispatched = dispatch.(fn ["--preview-next"] -> [] end)
     config.(true)
 
     for {exe, key} <- [{"/bin/sh", nil}, {root <> "/missing", "fixture"}] do
