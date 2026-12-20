@@ -620,6 +620,26 @@ defmodule FactoryCleanupTest do
     end
 
     @tag linked: true
+    test "recover after ref deletion without deleting a replacement stale=#{stale}", c do
+      if unquote(stale), do: File.rm_rf!(c.p)
+      assert sweep(c, [sweep(c).token]).decision == :removed
+      done = c.r <> "/cleanup.done"
+      File.rm!(done)
+      plan = sweep(c)
+      assert plan.kind == :completed
+      git(c.s, ["branch", @branch, c.evidence.approved_head])
+      assert sweep(c, [plan.token]).decision == :hold
+      assert git(c.s, ["rev-parse", @branch]) == c.evidence.approved_head
+      git(c.s, ["branch", "-D", @branch])
+      File.mkdir!(c.p)
+      assert sweep(c, [plan.token]).decision == :hold
+      File.rmdir!(c.p)
+      assert sweep(c, [plan.token]).decision == :removed
+      assert File.read!(done) == c.evidence.approved_head
+      assert git(c.s, ["branch", "--list", @branch]) == ""
+    end
+
+    @tag linked: true
     test "linked removal stale=#{stale}", c do
       if unquote(stale), do: File.rm_rf!(c.p)
       plan = sweep(c)

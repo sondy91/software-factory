@@ -472,13 +472,51 @@ defmodule FactoryCleanup do
 
     check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
 
-    check(
-      git(repo, ["rev-parse", "--verify", ref]) == tip and
-        git(repo, ["rev-list", "--parents", "-1", tip]) == "#{tip} #{base}",
-      "changed or unpublished tip"
-    )
+    ref_intent = Path.join(r, "cleanup.ref-intent")
+    finalized = kind == :branch and not absent(ref_intent)
 
-    check(git(repo, ["fsck", "--no-reflogs", "--unreachable"]) == "", "unreachable objects")
+    if finalized do
+      # A conditional deletion may have succeeded before cleanup.done was durable.
+      # Never delete again after this boundary, even for a recreated identical tip.
+      %{"ref" => ^ref, "tip" => ^tip, "inode" => ^inode} = read(ref_intent)
+
+      check(
+        absent(Path.join(meta, ref)) and
+          git(repo, ["for-each-ref", "--format=%(refname)", ref]) == "",
+        "uncertain deletion or replacement branch"
+      )
+
+      archived = dir(Path.join(r, "cleanup-retired"))
+      retired = dir(Path.join(archived, "registration"))
+      pending_record = read(pending)
+
+      check(
+        File.lstat!(retired).inode == pending_record["registration"] and
+          File.read!(Path.join(retired, "gitdir")) == p <> "/.git\n",
+        "retired registration changed"
+      )
+
+      files = Path.join(archived, "files")
+
+      if pending_record["kind"] == "linked" do
+        check(
+          File.lstat!(dir(files)).inode == pending_record["work_inode"],
+          "retired workspace changed"
+        )
+      else
+        check(absent(files), "unexpected retired files")
+      end
+    else
+      check(absent(ref_intent), "replacement worktree after branch retirement")
+
+      check(
+        git(repo, ["rev-parse", "--verify", ref]) == tip and
+          git(repo, ["rev-list", "--parents", "-1", tip]) == "#{tip} #{base}",
+        "changed or unpublished tip"
+      )
+
+      check(git(repo, ["fsck", "--no-reflogs", "--unreachable"]) == "", "unreachable objects")
+    end
 
     if kind == :clone do
       check(
@@ -569,7 +607,8 @@ defmodule FactoryCleanup do
       end
     end
 
-    {kind, path, repo, {inode, work_inode, reg_inode}, evidence}
+    {if(finalized, do: :completed, else: kind), path, repo, {inode, work_inode, reg_inode},
+     evidence}
   end
 
   defp preserved?("!! .factory-worker-report.json", path, r, key) do
@@ -658,6 +697,14 @@ defmodule FactoryCleanup do
     else
       File.rename!(Path.join(archive, "files/.git"), Path.join(archive, "administration"))
     end
+  end
+
+  defp remove!({:completed, _, _, _, _} = plan, item, r, verify, root) do
+    check(verify.() == plan, "retirement evidence changed")
+
+    exclusive!(root, fn ->
+      File.write!(Path.join(r, "cleanup.done"), item.tip, [:exclusive, :sync])
+    end)
   end
 
   defp remove!({:retired, files, meta, record, _} = plan, item, r, verify, root) do
@@ -756,6 +803,13 @@ defmodule FactoryCleanup do
 
       exclusive!(root, fn ->
         verify_ref_storage!(dir(Path.join(repo, ".git")), "refs/heads/" <> item.branch)
+
+        File.write!(
+          Path.join(r, "cleanup.ref-intent"),
+          JSON.encode!(%{ref: "refs/heads/" <> item.branch, tip: item.tip, inode: inode}),
+          [:exclusive, :sync]
+        )
+
         git(repo, ["update-ref", "--no-deref", "-d", "refs/heads/" <> item.branch, item.tip])
       end)
     end
