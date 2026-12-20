@@ -18,9 +18,17 @@ const privateArgument =
   /(?:^[+-]?|[\s"'=])(?:--?[\w-]*(?:password|passwd|token|secret|key|authorization|auth|credentials?)|(?:curl|wget)\s+-[pu])(?:\s|=|["'])/im;
 const privateContent =
   /(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+// Apply the same boundary to raw patches, criteria and every free-text field.
+function sensitiveRecord(value) {
+  const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
+  return /(?:access|secret|private|signing|client)[_ -]?(?:access[_ -]?)?key(?:[_ -]?id)?["']?\s*[:=]|["']role["']\s*:\s*["'](?:user|system|assistant|developer|tool|function)["']|["'](?:messages|conversation|transcript)["']\s*:\s*\[/i.test(
+    normalized,
+  );
+}
 function sensitiveDiff(diff) {
   // Inspect the actual diff including context and removals. Never redact a reviewed patch.
   return (
+    sensitiveRecord(diff) ||
     embeddedCredentials.test(diff) ||
     httpCredentials.test(diff) ||
     privateArgument.test(diff) ||
@@ -49,6 +57,7 @@ function text(value, field = "reviewer text") {
     typeof value === "string" &&
       value.trim() &&
       value.length <= 1200 &&
+      !sensitiveRecord(value) &&
       !privateContent.test(value) &&
       !embeddedCredentials.test(value) &&
       !httpCredentials.test(value) &&
@@ -216,6 +225,15 @@ function evidenceKey(entries) {
     ),
   );
 }
+function preservesIdentity(criterion) {
+  const words = criterion.toLowerCase().replace(/[_-]/g, " ");
+  return (
+    /\b(?:ids?|identifiers?|identity|identities|uuid|guid)\b/.test(words) &&
+    /\b(?:original|same|unchanged|consistent|stable|preserv\w*|retain\w*|keep\w*|kept|reuse\w*|persist\w*|maintain\w*|never change|not change|without changing)\b/.test(
+      words,
+    )
+  );
+}
 function covers(conditions, statement) {
   const words = new Set(statement.toLowerCase().split(/[^a-z0-9_-]+/));
   return conditions.every(
@@ -261,7 +279,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
   const { rounds, deadline, limit, budget } = state;
   const prev = rounds.findLast((r) => r.report);
-  requireThat(!state.stopped, "Review paused");
+  requireThat(!state.stopped && !state.manualReconciliation, "Review paused");
   requireThat(rounds.length < limit, "Review paused. Round limit reached");
   requireThat(now() < deadline, "Review paused. Deadline reached");
   requireThat(state.spent < budget, "Review paused. Token budget exhausted");
@@ -270,7 +288,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     "Missing snapshot or criteria",
   );
   requireThat(
-    !privateContent.test(criteria) &&
+    !sensitiveRecord(criteria) &&
+      !privateContent.test(criteria) &&
       !embeddedCredentials.test(criteria) &&
       !httpCredentials.test(criteria) &&
       !privateArgument.test(criteria) &&
@@ -362,7 +381,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     requireThat(
       covers(conditions[i], entry.result) &&
-        (!/\b(?:original (?:id|identifier)|preserve (?:the )?(?:id|identity))\b/i.test(items[i]) ||
+        (!preservesIdentity(items[i]) ||
           (measurement(entry.result)[1].endsWith(".id") &&
             measurement(entry.workflow)[1].endsWith(".id") &&
             measurement(entry.workflow)[2] === measurement(entry.result)[2] &&
@@ -518,7 +537,17 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         assessments: [],
         resolved: [],
       };
-      for (const f of Array.isArray(review.report?.findings) ? review.report.findings : []) {
+      const incoming = Array.isArray(review.report?.findings) ? review.report.findings : [];
+      const ids = new Set();
+      for (const id of [
+        ...incoming.map((f) => f?.id),
+        ...(Array.isArray(review.report?.resolved) ? review.report.resolved : []),
+      ]) {
+        if (typeof id !== "string" || !/^F[1-9]\d{0,8}$/.test(id) || ids.has(id))
+          state.manualReconciliation = true;
+        ids.add(id);
+      }
+      for (const f of incoming) {
         try {
           decide({ ...safe, findings: [f] });
           if (prior.some((r) => r.resolved.includes(f.id))) {
@@ -551,7 +580,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         }
       }
       if (state.manualReconciliation)
-        safe.summary += " Untrusted finding ID. Manual reconciliation required.";
+        safe.summary += " Untrusted or duplicate finding ID. Manual reconciliation required.";
       if (!open.size && !state.manualReconciliation) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
@@ -747,7 +776,8 @@ export function requirePass(root, id, issue, base, head) {
 function openIds(last) {
   return last?.outstanding ?? (last?.report?.findings.map((f) => f.id).join(", ") || "none");
 }
-function checkDraft(meta, base) {
+const draftMismatch = "Remote draft head changed. Reconcile the published and local revisions.";
+function checkDraft(meta, base, head) {
   const rows = JSON.parse(
     execFileSync(
       "gh",
@@ -761,7 +791,7 @@ function checkDraft(meta, base) {
         "--head",
         "factory-eval/" + meta.issue_id,
         "--json",
-        "isDraft,isCrossRepository,baseRefName,baseRefOid",
+        "isDraft,isCrossRepository,baseRefName,baseRefOid,headRefOid",
       ],
       {
         encoding: "utf8",
@@ -788,6 +818,7 @@ function checkDraft(meta, base) {
       ),
     "Reconcile PR",
   );
+  requireThat(!rows.length || rows[0].headRefOid === head, draftMismatch);
 }
 
 export async function main([mode, root, approval], post, reviewer = reviewSession) {
@@ -997,7 +1028,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           "Unsupported snapshot",
         );
         reason = "Restore draft status or reconcile the GitHub branch before review.";
-        checkDraft(meta, base);
+        checkDraft(meta, base, head);
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
         round = await reviewRound(state, { ...input, diff }, async (options) => {
           state.attempt.usageUnknown = true;
@@ -1034,6 +1065,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Include a criterion-specific action, expected behavior and observed result",
             "Identify the affected location and record verification for each reply",
             "Specify distinct reproduction steps for each criterion",
+            draftMismatch,
             "Malformed reviewer event",
             "Repeated disagreement. Operator decision required",
             "Provide distinct observed results for each criterion",
@@ -1107,8 +1139,9 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Snapshot changed",
           );
           message = "Restore the PR to draft.";
-          checkDraft(meta, base);
-        } catch {
+          checkDraft(meta, base, last.head);
+        } catch (error) {
+          if (error.message === draftMismatch) message = draftMismatch;
           last.postedBodies = messages(last).slice(0, last.comments.length);
           last.deliveryHold = message;
           last.decision = "hold";

@@ -37,6 +37,7 @@ const schema = object({
 export async function reviewSession({ packet, timeout, model, record = () => {} }) {
   if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 240000)
     throw Error("Invalid reviewer timeout");
+  const deadline = performance.now() + timeout;
   const temp = mkdtempSync(join(tmpdir(), "factory-review-"));
   try {
     const format = join(temp, "schema.json"),
@@ -78,8 +79,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       {
         cwd: temp,
         stdio: ["pipe", "pipe", "ignore"],
-        timeout,
-        killSignal: "SIGKILL",
+        detached: process.platform !== "win32",
 
         env: { PATH: process.env.PATH, HOME: temp, CODEX_HOME: process.env.CODEX_HOME },
       },
@@ -89,9 +89,24 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       let buffer = "",
         bytes = 0,
         failure;
+      // A descendant may still own the pipe after the direct child exits.
+      // Do not wait for close to report a failed or uncertain attempt.
+      const expired = () => fail(Error("Review failed or timed out. Reconcile before retry."));
+      const timer = setTimeout(expired, Math.max(1, deadline - performance.now()));
       function fail(error) {
-        failure ??= error;
-        run.kill("SIGKILL");
+        if (failure) return;
+        failure = error;
+        clearTimeout(timer);
+        try {
+          if (run.pid && process.platform !== "win32") process.kill(-run.pid, "SIGKILL");
+          else run.kill("SIGKILL");
+        } catch {
+          /* The process group may already have exited. */
+        }
+        run.stdin.destroy();
+        run.stdout.destroy();
+        run.unref();
+        reject(error);
       }
       function consume(line) {
         const event = JSON.parse(line);
@@ -118,7 +133,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
           record({ tokens });
         }
       }
-      run.on("error", reject);
+      run.on("error", fail);
       run.stdin.on("error", fail);
       run.stdout.on("error", fail);
       run.stdout.setEncoding("utf8");
@@ -135,8 +150,10 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         }
       });
       run.on("close", (status) => {
+        if (failure) return;
+        if (performance.now() >= deadline) return expired();
+        clearTimeout(timer);
         try {
-          if (failure) throw failure;
           if (status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
           if (buffer.trim()) consume(buffer);
           if (!session || !Number.isSafeInteger(tokens) || tokens <= 0)

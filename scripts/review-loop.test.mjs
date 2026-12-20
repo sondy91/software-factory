@@ -606,6 +606,34 @@ esac
   mkdirSync(stopped);
   write("stopped/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
   write("stopped/review-input.json", { ...input, base, head: first });
+  for (const scenario of ["duplicate", "remote-head"]) {
+    const dir = join(root, scenario);
+    mkdirSync(dir);
+    write(scenario + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+    write(scenario + "/review-input.json", original);
+    write("prs", [{ ...pr, isDraft: true, headRefOid: scenario === "remote-head" ? base : first }]);
+    write(
+      "response",
+      report([finding("high"), { ...finding("high"), problem: "Different blocker" }]),
+    );
+    const cmd = (mode, key) =>
+      JSON.parse(cli("scripts/review-loop.mjs", mode, dir, ...(key ? [key] : [])));
+    const failed = cmd("run");
+    assert.equal(failed.decision, "hold");
+    assert.match(
+      failed.comments[0],
+      scenario === "remote-head" ? /Remote draft head changed/ : /duplicate finding ID/,
+    );
+    cmd("post", failed.approval);
+    const recorded = JSON.parse(readFileSync(join(dir, "independent-review.json")));
+    if (scenario === "duplicate") {
+      assert.equal(cmd("show").continuation, null);
+      assert.throws(() => cmd("continue", failed.approval));
+      assert.throws(() => turn(recorded, report([], ["F1"])), /paused/);
+    } else assert.equal(recorded.rounds[0].session, null);
+    assert.throws(() => requirePass(dir, id, issue, base, first));
+    write("prs", []);
+  }
   const malformedDir = join(root, "malformed");
   mkdirSync(malformedDir);
   write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -816,7 +844,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       assert.equal(execute("continue", execute("show").continuation).outstanding, "F2");
     }
     if (i === 1)
-      for (const fault of ["promotion", "missing", "changed"]) {
+      for (const fault of ["promotion", "missing", "changed", "remote"]) {
         const recovery = join(root, "recovery-" + fault);
         mkdirSync(recovery);
         for (const file of ["run.json", "independent-review.json", "review-input.json"])
@@ -831,6 +859,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         const sent = loadRecovery().pending;
         assert.equal(sent.parentId, loadRecovery().thread);
         if (fault === "promotion") write("prs", [{ ...pr, isDraft: false }]);
+        else if (fault === "remote") write("prs", [{ ...pr, isDraft: true, headRefOid: base }]);
         else if (fault === "missing") {
           const meta = JSON.parse(readFileSync(join(recovery, "run.json")));
           write("recovery-" + fault + "/run.json", { ...meta, workspace: join(root, "absent") });
@@ -846,7 +875,11 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         assert.equal(paused.decision, "hold");
         assert.match(
           paused.comments[1],
-          fault === "promotion" ? /Restore the PR to draft/ : /Checkout changed/,
+          fault === "promotion"
+            ? /Restore the PR to draft/
+            : fault === "remote"
+              ? /Remote draft head changed/
+              : /Checkout changed/,
         );
         assert.match(paused.comments[1], /prior snapshot.*F2.*file.*problem.*fix.*Verify — test/s);
         postCLI(paused.approval);
@@ -891,13 +924,16 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   const prior = JSON.parse(readFileSync(ledger));
   prior.deadline = Date.now() + 1500;
   write("independent-review.json", prior);
-  writeFileSync(join(root, "codex"), "#!/bin/sh\nexec sleep 10\n");
+  // The parent exits successfully while its descendant retains the output pipe.
+  writeFileSync(join(root, "codex"), "#!/bin/sh\nsleep 12 &\nexit 0\n");
+  const started = performance.now();
   const hold = JSON.parse(
     execFileSync(process.execPath, ["scripts/review-loop.mjs", "run", root], {
       encoding: "utf8",
       timeout: 5000,
     }),
   );
+  assert.ok(performance.now() - started < 4500);
   assert.match(hold.comments[0], /Validated the review receipt/);
   assert.match(hold.comments[0], /Mismatched receipt.json revision triggered a hold/);
   assert.match(hold.comments[1], /timed out/);
@@ -1088,6 +1124,42 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     turn(state(), { ...report(), assessments: [verified.assessments[0]] }, standalone).decision,
     "pass",
   );
+  for (const wording of ["Preserve the original receipt ID", "Retain the same identifier"]) {
+    for (const prefix of ["", "Receipt\n  and "]) {
+      const criteria = "## Acceptance criteria\n* " + prefix + wording;
+      const criterion = (prefix + wording).replace(/\s+/g, " ");
+      const entry = {
+        ...standalone.evidence[0],
+        criterion,
+        result: criterion + " in receipt.json with ID abc123 [receipt.id=abc123]",
+      };
+      const proof = {
+        ...report(),
+        assessments: [
+          {
+            number: 1,
+            verified: true,
+            basis:
+              criterion +
+              " in receipt.json matches the recorded initial value [initial.id=abc123] after the retry [receipt.id=abc123]",
+          },
+        ],
+      };
+      assert.equal(turn(state(), proof, { criteria, evidence: [entry] }).decision, "pass");
+      for (const bad of [
+        {
+          ...first,
+          criterion,
+          result: criterion + " with one entry in receipt.json [receipt.entry=1]",
+        },
+        { ...entry, workflow: entry.workflow.replaceAll("abc123", "abc456") },
+      ])
+        assert.throws(
+          () => turn(state(), proof, { criteria, evidence: [bad] }),
+          /acceptance condition/,
+        );
+    }
+  }
   const nested = {
     ...patch,
     criteria: input.criteria + "\n### Recovery\n+ Restored entry\n## Notes\nNot part of acceptance",
@@ -1520,4 +1592,48 @@ test("an untrusted finding identifier holds for manual reconciliation without pu
   assert.equal(ledger.manualReconciliation, true);
   assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
   assert.match(held.report.summary, /Manual reconciliation/);
+});
+
+test("access keys and serialized conversations cannot enter review or public feedback", () => {
+  let calls = 0;
+  const spy = () => {
+    calls++;
+    throw Error("unexpected transport");
+  };
+  const s = state();
+  turn(s, report([finding("high")]));
+  const record = JSON.stringify({ role: "assistant", content: "private-sentinel" });
+  for (const value of [
+    ["AWS", "SECRET", "ACCESS", "KEY"].join("_") + "=private-sentinel",
+    record,
+    JSON.stringify(record),
+  ]) {
+    for (const prefix of ["+", "-", " "])
+      assert.throws(
+        () => reviewRound(state(), { ...input, diff: prefix + value }, spy),
+        /sensitive candidate/,
+      );
+    assert.throws(
+      () =>
+        reviewRound(
+          state(),
+          { ...input, evidence: [{ ...input.evidence[0], check: "node --test " + value }] },
+          spy,
+        ),
+      /criterion check/,
+    );
+    assert.throws(
+      () => reviewRound(state(), { ...input, criteria: value + "\n" + input.criteria }, spy),
+      /Unsafe criterion/,
+    );
+    assert.throws(
+      () => reviewRound(s, { ...input, answers: { F1: answer(value) } }, spy),
+      /affected location/,
+    );
+    assert.throws(() => turn(state(), { ...report(), summary: value }), /reviewer text/);
+    const held = turn(state(), report([{ ...finding("high"), problem: value }]));
+    assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
+    assert.equal(held.decision, "hold");
+  }
+  assert.equal(calls, 0);
 });
