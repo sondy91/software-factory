@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { reviewSession, severities } from "./review-session.mjs";
+import { impacts, reviewSession, severities } from "./review-session.mjs";
 
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sha = /^[a-f0-9]{40}$/;
@@ -90,6 +90,17 @@ function text(value, field = "reviewer text") {
 function sameFinding(a, b) {
   return a.problem === b.problem && a.location === b.location;
 }
+// Old reports lack impact. Keep their original policy, especially for moderate findings.
+function blocks(f) {
+  if (f.severity === "low") return f.impact === "defect";
+  return (
+    f.severity !== "moderate" ||
+    !["maintainability", "defensive", "unlikely-edge"].includes(f.impact)
+  );
+}
+function priority(f) {
+  return severities.indexOf(f.severity) + (blocks(f) ? 0 : severities.length);
+}
 export function decide(report, previous = []) {
   requireThat(
     exactFields(report, "verdict summary assessments findings resolved") &&
@@ -102,7 +113,9 @@ export function decide(report, previous = []) {
   const seen = new Set();
   for (const f of report.findings) {
     requireThat(
-      exactFields(f, "id severity location problem fix verify") &&
+      (exactFields(f, "id severity location problem fix verify") ||
+        (exactFields(f, "id severity impact location problem fix verify") &&
+          impacts.includes(f.impact))) &&
         typeof f.id === "string" &&
         /^F[1-9]\d*$/.test(f.id) &&
         !seen.has(f.id) &&
@@ -126,13 +139,13 @@ export function decide(report, previous = []) {
     requireThat(seen.has(f.id), "Prior finding omitted");
     const current = report.findings.find((x) => x.id === f.id);
     requireThat(!current || sameFinding(f, current), "Changed finding identity");
-    requireThat(!(current?.severity === "low" && f.severity !== "low"), "Unverified downgrade");
+    requireThat(!(current && blocks(f) && !blocks(current)), "Unverified downgrade");
   }
   for (const f of report.findings)
     requireThat(!previous.some((r) => r.resolved.includes(f.id)), "Reused resolved ID");
-  report.findings.sort((a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity));
+  report.findings.sort((a, b) => priority(a) - priority(b));
   if (report.verdict === "hold") return "hold";
-  if (report.findings.some((f) => f.severity !== "low")) return "repair";
+  if (report.findings.some(blocks)) return "repair";
   return report.verdict === "pass" ? "pass" : "hold";
 }
 
@@ -385,8 +398,7 @@ function stalledRepairs(rounds, report) {
   if (pair.length !== 2 || pair.some((r) => r.decision !== "repair")) return false;
   function improved(before, after) {
     for (const severity of severities) {
-      if (severity === "low") break;
-      const count = (r) => r.findings.filter((f) => f.severity === severity).length;
+      const count = (r) => r.findings.filter((f) => blocks(f) && f.severity === severity).length;
       const delta = count(after) - count(before);
       if (delta !== 0) return delta < 0;
     }
@@ -548,7 +560,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     if (dispute) disputes.push(id);
   }
-  const blocking = findings.filter((f) => f.severity !== "low");
+  const blocking = findings.filter(blocks);
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
   if (state.attempt)
     Object.assign(state.attempt, {
@@ -696,8 +708,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             continue;
           }
           const old = open.get(f.id);
-          if (!old || severities.indexOf(f.severity) < severities.indexOf(old.severity))
-            open.set(f.id, f);
+          if (!old || priority(f) < priority(old)) open.set(f.id, f);
         } catch {
           if (
             typeof f?.id !== "string" ||
@@ -709,7 +720,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           }
           const severity = severities.includes(f.severity) ? f.severity : "critical";
           const old = open.get(f.id);
-          if (!old || severities.indexOf(severity) < severities.indexOf(old.severity))
+          if (!old || priority({ severity }) < priority(old))
             open.set(f.id, {
               id: f.id,
               severity,
@@ -769,10 +780,11 @@ function findingDetails(report) {
   return report.findings.map(
     (f) =>
       "**" +
-      (f.severity === "low" ? "Suggestion · " : "Blocking · ") +
+      (blocks(f) ? "Blocking · " : f.severity === "low" ? "Suggestion · " : "Advisory · ") +
       f.severity.toUpperCase() +
       " " +
       f.id +
+      (f.impact ? " (" + f.impact + ")" : "") +
       "** · " +
       f.location +
       " — " +

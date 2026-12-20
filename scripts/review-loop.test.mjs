@@ -795,9 +795,10 @@ esac
         .replaceAll("in failed.test", "in the receipt failed.test"),
     );
   write("negative-name/review-input.json", rename(original));
-  write("response", rename(report()));
+  write("response", rename(report([{ ...finding("moderate"), impact: "maintainability" }])));
   const named = JSON.parse(cli("scripts/review-loop.mjs", "run", negativeName));
   assert.equal(named.decision, "pass");
+  assert.match(named.comments[0], /Advisory · MODERATE F1 .maintainability/);
   cli("scripts/review-loop.mjs", "post", negativeName, named.approval);
   assert.equal(requirePass(negativeName, id, issue, base, first), input.criteria);
   const malformedDir = join(root, "malformed");
@@ -2043,4 +2044,43 @@ test("three stalled reviews pause even when findings rotate, severity improvemen
       assert.equal(third.report.findings[0].id, "F3");
     } else assert.equal(third.decision, "repair");
   }
+});
+
+test("only optional moderate impacts can pass with verified evidence and explicit approval", () => {
+  for (const impact of ["maintainability", "defensive", "unlikely-edge"]) {
+    const suggestion = { ...finding("moderate"), impact };
+    const optional = report([suggestion, finding("low", "F2")]);
+    assert.equal(turn(state(), optional).decision, "pass");
+    assert.equal(decide({ ...optional, verdict: "repair" }), "hold");
+    assert.equal(
+      turn(state(), {
+        ...optional,
+        assessments: optional.assessments.map((a) => ({ ...a, verified: false })),
+      }).decision,
+      "hold",
+    );
+    for (const severity of ["critical", "high"])
+      assert.equal(decide(report([{ ...suggestion, severity }])), "repair");
+    assert.throws(() => decide(optional, [report([finding("moderate")])]), /downgrade/);
+  }
+  for (const severity of ["moderate", "low"])
+    assert.equal(decide(report([{ ...finding(severity), impact: "defect" }])), "repair");
+  assert.throws(
+    () => decide(report([{ ...finding("moderate"), impact: "unknown" }])),
+    /Invalid finding/,
+  );
+});
+
+test("mixed review needs a reply only for the defect and preserves the advisory", () => {
+  const s = state();
+  const suggestion = { ...finding("moderate", "F2"), impact: "defensive" };
+  const defect = { ...finding("moderate"), impact: "defect" };
+  const first = turn(s, report([suggestion, defect]));
+  assert.equal(first.decision, "repair");
+  assert.equal(first.report.findings[0].id, "F1");
+  const second = turn(s, report([suggestion], ["F1"]), {
+    head: "c".repeat(40),
+    answers: { F1: answer("Guarded retry") },
+  });
+  assert.equal(second.decision, "pass");
 });
