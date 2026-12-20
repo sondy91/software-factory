@@ -84,7 +84,9 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         env: { PATH: process.env.PATH, HOME: temp, CODEX_HOME: process.env.CODEX_HOME },
       },
     );
-    let session, tokens;
+    let session,
+      tokens,
+      uncertain = false;
     await new Promise((resolve, reject) => {
       let buffer = "",
         bytes = 0,
@@ -110,6 +112,23 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       }
       function consume(line) {
         const event = JSON.parse(line);
+        if (
+          ![
+            "thread.started",
+            "turn.started",
+            "item.started",
+            "item.updated",
+            "item.completed",
+            "turn.completed",
+          ].includes(event?.type) ||
+          event.error ||
+          event.item?.error ||
+          event.item?.status === "failed"
+        ) {
+          // Drain the stream for usage but never trust this attempt's result.
+          uncertain = true;
+          return;
+        }
         if (
           !event?.type ||
           (event.item && !["reasoning", "agent_message"].includes(event.item.type))
@@ -156,6 +175,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         try {
           if (status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
           if (buffer.trim()) consume(buffer);
+          if (uncertain) throw Error("Review failed or timed out. Reconcile before retry.");
           if (!session || !Number.isSafeInteger(tokens) || tokens <= 0)
             throw Error("Malformed reviewer event");
           resolve();

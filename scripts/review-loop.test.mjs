@@ -297,7 +297,11 @@ const packet=JSON.parse(fs.readFileSync(0,"utf8").split("\\n").slice(1).join("\\
 fs.writeFileSync(process.env.CODEX_HOME+"/snapshot",packet.diff);
 fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(result));
 console.log(JSON.stringify({type:"thread.started",thread_id:require("node:crypto").randomUUID()}));
+const injected=process.env.CODEX_HOME+"/injected";
+const failure=fs.existsSync(injected)&&JSON.parse(fs.readFileSync(injected));
+if(failure?.before)console.log(JSON.stringify({type:failure.type}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
+if(failure&&!failure.before)console.log(JSON.stringify({type:failure.type}));
 `,
     { mode: 0o700 },
   );
@@ -352,6 +356,20 @@ globalThis.fetch=async(_,opts)=>{
       stdio: "pipe",
     });
   const creates = () => readFileSync(join(root, "creates"), "utf8").trim().split("\n");
+  const changedDir = join(root, "changed-before-post");
+  mkdirSync(changedDir);
+  for (const file of ["run.json", "independent-review.json", "review-input.json"])
+    write("changed-before-post/" + file, JSON.parse(readFileSync(join(clean, file))));
+  write("changed-description", true);
+  assert.throws(
+    () => cli("scripts/review-loop.mjs", "post", changedDir, cleanPreview.approval),
+    /Preview the hold/,
+  );
+  const changedPreview = JSON.parse(cli("scripts/review-loop.mjs", "show", changedDir));
+  assert.equal(changedPreview.decision, "hold");
+  assert.match(changedPreview.comments[0], /Linear acceptance criteria changed/);
+  assert.ok(!existsSync(join(root, "creates")));
+  rmSync(join(root, "changed-description"));
   write("offline", true);
   assert.throws(
     () => cli("scripts/review-loop.mjs", "post", clean, cleanPreview.approval),
@@ -634,6 +652,22 @@ esac
     assert.throws(() => requirePass(dir, id, issue, base, first));
     write("prs", []);
   }
+  for (const type of ["error", "turn.failed"])
+    for (const before of [false, true]) {
+      const scenario = type + before;
+      const dir = join(root, scenario);
+      mkdirSync(dir);
+      write(scenario + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+      write(scenario + "/review-input.json", original);
+      write("response", report());
+      write("injected", { type, before });
+      const uncertain = JSON.parse(cli("scripts/review-loop.mjs", "run", dir));
+      rmSync(join(root, "injected"));
+      assert.equal(uncertain.decision, "hold");
+      assert.match(uncertain.comments[0], /Review failed/);
+      assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
+      assert.throws(() => requirePass(dir, id, issue, base, first));
+    }
   const malformedDir = join(root, "malformed");
   mkdirSync(malformedDir);
   write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -844,7 +878,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       assert.equal(execute("continue", execute("show").continuation).outstanding, "F2");
     }
     if (i === 1)
-      for (const fault of ["promotion", "missing", "changed", "remote"]) {
+      for (const fault of ["promotion", "missing", "changed", "remote", "criteria"]) {
         const recovery = join(root, "recovery-" + fault);
         mkdirSync(recovery);
         for (const file of ["run.json", "independent-review.json", "review-input.json"])
@@ -859,6 +893,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         const sent = loadRecovery().pending;
         assert.equal(sent.parentId, loadRecovery().thread);
         if (fault === "promotion") write("prs", [{ ...pr, isDraft: false }]);
+        else if (fault === "criteria") write("changed-description", true);
         else if (fault === "remote") write("prs", [{ ...pr, isDraft: true, headRefOid: base }]);
         else if (fault === "missing") {
           const meta = JSON.parse(readFileSync(join(recovery, "run.json")));
@@ -877,12 +912,15 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
           paused.comments[1],
           fault === "promotion"
             ? /Restore the PR to draft/
-            : fault === "remote"
-              ? /Remote draft head changed/
-              : /Checkout changed/,
+            : fault === "criteria"
+              ? /Linear acceptance criteria changed/
+              : fault === "remote"
+                ? /Remote draft head changed/
+                : /Checkout changed/,
         );
         assert.match(paused.comments[1], /prior snapshot.*F2.*file.*problem.*fix.*Verify — test/s);
         postCLI(paused.approval);
+        if (fault === "criteria") rmSync(join(root, "changed-description"));
         const comments = loadRecovery().rounds.at(-1).comments;
         assert.equal(comments.length, 2);
         assert.deepEqual(creates().slice(before), comments);
@@ -1603,7 +1641,12 @@ test("access keys and serialized conversations cannot enter review or public fee
   const s = state();
   turn(s, report([finding("high")]));
   const record = JSON.stringify({ role: "assistant", content: "private-sentinel" });
+  const encoded = ["password", "token", "authorization"].flatMap((k) => {
+    const raw = JSON.stringify({ [k]: "private-sentinel" });
+    return [raw, JSON.stringify(raw), JSON.stringify(JSON.stringify(raw))];
+  });
   for (const value of [
+    ...encoded,
     ["AWS", "SECRET", "ACCESS", "KEY"].join("_") + "=private-sentinel",
     record,
     JSON.stringify(record),
@@ -1636,4 +1679,22 @@ test("access keys and serialized conversations cannot enter review or public fee
     assert.equal(held.decision, "hold");
   }
   assert.equal(calls, 0);
+});
+
+test("a contradictory verified comparison cannot authorize a pass", () => {
+  for (const word of [
+    "differs",
+    "contradicts",
+    "cannot verify",
+    "never matches",
+    "does not match",
+    "matches but conflicts",
+  ]) {
+    const candidate = report();
+    candidate.assessments[0].basis = candidate.assessments[0].basis.replace("matches", word);
+    const ledger = state();
+    assert.throws(() => turn(ledger, candidate), /assessment/);
+    assert.ok(!ready(ledger, input));
+  }
+  assert.equal(turn(state(), report()).decision, "pass");
 });

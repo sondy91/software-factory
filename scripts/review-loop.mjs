@@ -21,6 +21,12 @@ const privateContent =
 // Apply the same boundary to raw patches, criteria and every free-text field.
 function sensitiveRecord(value) {
   const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
+  if (
+    /["'](?:[\w.-]*)(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|access[_-]?key(?:[_-]?id)?)["']\s*[:=]/i.test(
+      normalized,
+    )
+  )
+    return true;
   return /(?:access|secret|private|signing|client)[_ -]?(?:access[_ -]?)?key(?:[_ -]?id)?["']?\s*[:=]|["']role["']\s*:\s*["'](?:user|system|assistant|developer|tool|function)["']|["'](?:messages|conversation|transcript)["']\s*:\s*\[/i.test(
     normalized,
   );
@@ -234,6 +240,14 @@ function preservesIdentity(criterion) {
     )
   );
 }
+function affirmative(basis) {
+  return (
+    /\bmatches\b/i.test(basis) &&
+    !/\b(?:differ\w*|contradict\w*|conflict\w*|mismatch\w*|fail\w*|lack\w*|unverified|cannot|not|never|uncertain|inconclusive|insufficient|exceeds|falls short|doesn't|can't|couldn't)\b/i.test(
+      basis,
+    )
+  );
+}
 function covers(conditions, statement) {
   const words = new Set(statement.toLowerCase().split(/[^a-z0-9_-]+/));
   return conditions.every(
@@ -426,7 +440,13 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
   if (state.attempt)
-    Object.assign(state.attempt, { builder, builderModel: model, answers, evidence });
+    Object.assign(state.attempt, {
+      builder,
+      builderModel: model,
+      answers,
+      evidence,
+      criteriaHash: digest(criteria),
+    });
   const renewed = state.continuations?.at(-1);
   const repeated = disputes.filter(
     (id) =>
@@ -506,7 +526,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
               a.number === i + 1 &&
               observedResult(a.basis) &&
               a.basis.includes(evidence[i].target) &&
-              (!a.verified || covers(conditions[i], a.basis)) &&
+              (!a.verified || (affirmative(a.basis) && covers(conditions[i], a.basis))) &&
               a.basis.includes(measurement(evidence[i].workflow)[0]) &&
               /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
                 a.basis,
@@ -723,7 +743,7 @@ export function ready(state, { issue, base, head, criteria }) {
     state.issue === issue &&
     r?.decision === "pass" &&
     r.report.assessments.length === r.evidence.length &&
-    r.report.assessments.every((a) => a.verified === true) &&
+    r.report.assessments.every((a) => a.verified === true && affirmative(a.basis)) &&
     decide(
       r.report,
       state.rounds
@@ -1123,10 +1143,13 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         "Review exact comment text first",
       );
       let send;
-      const prepare = async () =>
-        post
-          ? (item, retry) => post(state, item, retry)
-          : (await import("./review-comments.mjs")).prepareComment(state);
+      let currentCriteria;
+      async function prepare() {
+        if (post) return (item, retry) => post(state, item, retry);
+        const transport = await (await import("./review-comments.mjs")).prepareComment(state);
+        currentCriteria = transport.description;
+        return transport;
+      }
       function verifySnapshot(body) {
         if (body.startsWith("**Controller")) return;
         let message =
@@ -1138,6 +1161,13 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
               git("branch", "--show-current") === "factory-eval/" + meta.issue_id,
             "Snapshot changed",
           );
+          message =
+            "Linear acceptance criteria changed. Reconcile the issue description and repeat review.";
+          if (!post)
+            requireThat(
+              typeof currentCriteria === "string" && last.criteriaHash === digest(currentCriteria),
+              message,
+            );
           message = "Restore the PR to draft.";
           checkDraft(meta, base, last.head);
         } catch (error) {

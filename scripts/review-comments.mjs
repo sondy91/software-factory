@@ -6,7 +6,7 @@ export async function prepareComment(
   token = controllerWriteKey(process.env.LINEAR_API_KEY),
 ) {
   const { issue } = await linear(
-    `query ReviewIssue($id:String!){issue(id:$id){id identifier inverseRelations(first:50){nodes{type issue{state{name}}} pageInfo{hasNextPage}} project{id} team{id} assignee{id} state{name}}}`,
+    `query ReviewIssue($id:String!){issue(id:$id){id identifier description inverseRelations(first:50){nodes{type issue{state{name}}} pageInfo{hasNextPage}} project{id} team{id} assignee{id} state{name}}}`,
     { id: state.id },
     token,
     request,
@@ -17,7 +17,7 @@ export async function prepareComment(
     issue.state.name !== "In Progress"
   )
     throw Error("Review issue changed");
-  return async (comment, retry) => {
+  const send = async (comment, retry) => {
     let result;
     if (retry) {
       const data = await linear(
@@ -45,6 +45,7 @@ export async function prepareComment(
       throw Error("Uncertain Linear receipt. Reconcile before continuing.");
     return result.id;
   };
+  return Object.assign(send, { description: issue.description });
 }
 
 export async function reviewComment(state, comment, retry, request, token) {
