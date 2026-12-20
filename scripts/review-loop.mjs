@@ -10,8 +10,9 @@ const sha = /^[a-f0-9]{40}$/;
 function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
+const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
 const privateContent =
-  /\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+  /(?:^|[^a-z0-9])(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
 function exactFields(value, fields) {
   return (
     value &&
@@ -27,9 +28,8 @@ function text(value, field = "reviewer text") {
       value.trim() &&
       value.length <= 1200 &&
       !privateContent.test(value) &&
-      !/[\x00-\x1f]|bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)|https?:|@|!\[|\]\(/i.test(
-        value,
-      ),
+      !credential.test(value) &&
+      !/[\x00-\x1f]|https?:|@|!\[|\]\(/i.test(value),
     "Unsafe or missing " + field,
   );
   return value;
@@ -98,6 +98,20 @@ function hasObservation(entry) {
     const expected = measurement(entry.expected);
     const observed = measurement(entry.result);
     if (!expected || !observed || expected[1] !== observed[1]) return false;
+    // The prose must describe the measured property independently of the annotation.
+    const property = observed[1].split(".").at(-1).toLowerCase();
+    if (
+      !/^[a-z][a-z0-9_-]+$/.test(property) ||
+      ![entry.expected, entry.result, entry.workflow ?? entry.response].every((value) =>
+        text(value)
+          .split("[")[0]
+          .replace(target, "")
+          .toLowerCase()
+          .split(/[^a-z0-9_-]+/)
+          .includes(property),
+      )
+    )
+      return false;
     if (entry.response !== undefined && !entry.dispute && expected[0] !== observed[0]) return false;
     if (
       entry.response !== undefined &&
@@ -117,6 +131,15 @@ function hasObservation(entry) {
   } catch {
     return false;
   }
+}
+function evidenceKey(entries) {
+  return digest(
+    entries.map(({ target, check, workflow, result }) =>
+      [target, check, workflow, result].map((value) =>
+        value.toLowerCase().replace(/[^a-z0-9]/g, ""),
+      ),
+    ),
+  );
 }
 function distinctKey(value) {
   return value.toLowerCase().replace(/[\d\s\W_]+/g, "");
@@ -147,7 +170,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
   );
-  requireThat(!privateContent.test(criteria), "Unsafe criterion text");
+  requireThat(
+    !privateContent.test(criteria) && !credential.test(criteria),
+    "Unsafe criterion text",
+  );
   const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
   const items = Array.from(section?.matchAll(/^ *(?:[-*]|\d+\.) +(.+)$/gm) ?? [], (m) =>
     m[1].trim(),
@@ -216,19 +242,27 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   }
   const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
-  if (rounds.some((r) => r.report && r.head === head && r.base === base)) {
-    requireThat(
-      prev.head === head &&
-        blocking.length &&
-        blocking.every((f) => disputes.includes(f.id)) &&
-        digest(prev.evidence) !== digest(evidence),
-      "Already reviewed. Supply new evidence for disputes",
-    );
-  }
   requireThat(
     !disputes.some((id) => prev?.answers?.[id]?.dispute),
     "Repeated disagreement. Operator decision required",
   );
+  if (rounds.some((r) => r.report && r.head === head && r.base === base)) {
+    requireThat(
+      prev.head === head &&
+        prev.base === base &&
+        (blocking.length
+          ? blocking.every((f) => disputes.includes(f.id))
+          : prev.decision === "hold" && state.continuations?.some((c) => c.after >= prev.number)) &&
+        !rounds.some(
+          (r) =>
+            r.report &&
+            r.head === head &&
+            r.base === base &&
+            evidenceKey(r.evidence) === evidenceKey(evidence),
+        ),
+      "Already reviewed. Supply new evidence for disputes",
+    );
+  }
   const prior = rounds.map((r) => r.report).filter(Boolean);
   for (const [i, report] of prior.entries()) {
     decide(report, prior.slice(0, i));
@@ -272,25 +306,49 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     state.spent += review.tokens;
     let decision = decide(review.report, packet.prior);
-    const assessments = review.report.assessments;
-    requireThat(
-      assessments?.length === count &&
-        assessments.every(
-          (a, i) =>
-            exactFields(a, "number verified basis") &&
-            a.number === i + 1 &&
-            observedResult(a.basis) &&
-            a.basis.includes(evidence[i].target) &&
-            a.basis.includes(measurement(evidence[i].result)[0]) &&
-            (!a.verified ||
-              measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
-            assessments.findIndex((other) => distinctKey(other.basis) === distinctKey(a.basis)) ===
-              i &&
-            typeof a.verified === "boolean",
-        ),
-      "Missing criterion assessment",
-    );
-    if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
+    try {
+      const assessments = review.report.assessments;
+      requireThat(
+        assessments?.length === count &&
+          assessments.every(
+            (a, i) =>
+              exactFields(a, "number verified basis") &&
+              a.number === i + 1 &&
+              observedResult(a.basis) &&
+              a.basis.includes(evidence[i].target) &&
+              /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
+                a.basis,
+              ) &&
+              a.basis
+                .replace(evidence[i].target, "")
+                .replace(measurement(evidence[i].result)[0], "")
+                .trim()
+                .split(/\s+/).length >= 6 &&
+              a.basis.includes(measurement(evidence[i].result)[0]) &&
+              (!a.verified ||
+                measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
+              assessments.findIndex(
+                (other) => distinctKey(other.basis) === distinctKey(a.basis),
+              ) === i &&
+              typeof a.verified === "boolean",
+          ),
+        "Missing criterion assessment",
+      );
+      if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
+    } catch (error) {
+      // Do not accept resolutions or persist rejected assessment text.
+      const open = new Map((prev?.report.findings ?? []).map((f) => [f.id, f]));
+      for (const f of review.report.findings) open.set(f.id, f);
+      if (!open.size) throw error;
+      review.report = {
+        verdict: "hold",
+        summary: "Incomplete or unsafe assessment. Recheck every outstanding finding.",
+        findings: [...open.values()],
+        assessments: [],
+        resolved: [],
+      };
+      decision = decide(review.report, prior);
+    }
     if (
       now() >= deadline ||
       state.spent > budget ||

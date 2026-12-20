@@ -23,10 +23,10 @@ const input = {
     {
       criterion: "Test behavior",
       target: "receipt.json",
-      expected: "The receipt.json file should contain one entry [receipt.entries=1]",
+      expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
       check: "node --test",
-      workflow: "Post twice and count entries in receipt.json",
-      result: "Two deliveries produced one entry in receipt.json [receipt.entries=1]",
+      workflow: "Post twice and count each entry in receipt.json",
+      result: "Two deliveries produced one entry in receipt.json [receipt.entry=1]",
     },
   ],
 };
@@ -53,8 +53,7 @@ const report = (findings = [], resolved = []) => ({
     {
       number: 1,
       verified: true,
-      basis:
-        "The single entry in receipt.json matches the one expected delivery [receipt.entries=1]",
+      basis: "The single entry in receipt.json matches the one expected delivery [receipt.entry=1]",
     },
   ],
   findings,
@@ -214,10 +213,10 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
       {
         criterion: "Test behavior",
         target: "receipt.json",
-        expected: "The receipt.json file should contain one entry [receipt.entries=1]",
+        expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
         check: "fixture repeat behavior",
-        workflow: "Replay receipt.json with a fresh request",
-        result: "Three retries preserved the ID in receipt.json [receipt.entries=1]",
+        workflow: "Replay receipt.json with a fresh request and count each entry",
+        result: "Three retries preserved the single entry in receipt.json [receipt.entry=1]",
       },
     ],
   });
@@ -486,7 +485,7 @@ esac
   for (const [source, patch, summary] of [
     ["builder identity", { builder: sensitive }],
     ["builder model", { model: sensitive }],
-    ["reviewer text", {}, "assistant: private-sentinel"],
+    ["reviewer text", {}, "DATABASE_PASSWORD=" + "private-sentinel"],
   ]) {
     const dir = join(root, source);
     mkdirSync(dir);
@@ -509,6 +508,37 @@ esac
     );
     assert.throws(() => requirePass(dir, id, issue, base, first));
   }
+  const evidenceOnly = join(root, "evidence-only");
+  mkdirSync(evidenceOnly);
+  write("evidence-only/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  const original = { ...input, base, head: first };
+  write("evidence-only/review-input.json", original);
+  const unverified = report();
+  unverified.assessments[0].verified = false;
+  write("response", unverified);
+  const evidenceStep = (mode, approval) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, evidenceOnly, ...(approval ? [approval] : [])));
+  const pausedEvidence = evidenceStep("run");
+  assert.equal(pausedEvidence.decision, "hold");
+  evidenceStep("post", pausedEvidence.approval);
+  evidenceStep("continue", evidenceStep("show").continuation);
+  const renewed = JSON.parse(readFileSync(join(evidenceOnly, "independent-review.json")));
+  assert.throws(() => turn(renewed, report(), original), /Already reviewed/);
+  write("evidence-only/review-input.json", {
+    ...original,
+    evidence: [
+      {
+        ...input.evidence[0],
+        workflow: "Crash and retry the write then inspect each entry in receipt.json",
+        result: "The interrupted write retained a single entry in receipt.json [receipt.entry=1]",
+      },
+    ],
+  });
+  write("response", report());
+  const accepted = evidenceStep("run");
+  assert.equal(accepted.decision, "pass");
+  evidenceStep("post", accepted.approval);
+  assert.equal(requirePass(evidenceOnly, id, issue, base, first), input.criteria);
   const stopped = join(root, "stopped");
   mkdirSync(stopped);
   write("stopped/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -522,11 +552,12 @@ esac
     reviewer: "gpt-6.3-astra",
   };
   write("stopped/independent-review.json", initialState);
-  write("response", report([finding("high"), finding("moderate", "F2")]));
+  write("response", { ...report([finding("high"), finding("moderate", "F2")]), assessments: [] });
   const step = (mode, approval) =>
     JSON.parse(cli("scripts/review-loop.mjs", mode, stopped, ...(approval ? [approval] : [])));
   const stop = step("run");
   assert.equal(stop.decision, "hold");
+  assert.match(stop.comments[0], /Incomplete or unsafe assessment.*HIGH F1/s);
   assert.equal(stop.continuation, null);
   step("post", stop.approval);
   const renewal = step("show").continuation;
@@ -707,9 +738,9 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       F4: {
         ...answer("Checked the current branch"),
         response: "Reject mismatched receipt.json revisions before changing branch.state",
-        expected: "Stale receipt.json should block publication [branch.state=hold]",
+        expected: "Stale receipt.json should put publication in a hold state [branch.state=hold]",
         check: "fixture stale branch guard",
-        result: "Mismatched receipt.json revision triggered a hold [branch.state=hold]",
+        result: "Mismatched receipt.json revision triggered a hold state [branch.state=hold]",
       },
     },
   });
@@ -732,8 +763,8 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   const expectedBody = [
     "**Builder · Round 5 · " + head.slice(0, 12) + "**",
     "F3 fixed — Validated the review receipt to prevent receipt.id changes in receipt.json Check — node --test — Retry kept the original ID in receipt.json [receipt.id=original]",
-    "F4 fixed — Reject mismatched receipt.json revisions before changing branch.state Check — fixture stale branch guard — Mismatched receipt.json revision triggered a hold [branch.state=hold]",
-    "Checks — 1. node --test — Two deliveries produced one entry in receipt.json [receipt.entries=1]",
+    "F4 fixed — Reject mismatched receipt.json revisions before changing branch.state Check — fixture stale branch guard — Mismatched receipt.json revision triggered a hold state [branch.state=hold]",
+    "Checks — 1. node --test — Two deliveries produced one entry in receipt.json [receipt.entry=1]",
   ].join("\n\n");
   assert.equal(hold.comments[0], expectedBody);
   const initial = creates().length;
@@ -841,14 +872,21 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   const second = {
     ...first,
     criterion: "Second",
-    workflow: "Restart and read the saved receipt.json from disk",
-    result: "Restart restored the original ID from receipt.json [receipt.entries=1]",
+    workflow: "Restart and read the saved entry in receipt.json from disk",
+    result: "Restart restored the original entry from receipt.json [receipt.entry=1]",
   };
   const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
   const assessment = report().assessments[0];
   const complete = {
     ...report(),
-    assessments: [assessment, { number: 2, verified: true, basis: second.result }],
+    assessments: [
+      assessment,
+      {
+        number: 2,
+        verified: true,
+        basis: "The restored entry matches the saved count after restart. " + second.result,
+      },
+    ],
   };
   assert.equal(turn(state(), complete, patch).decision, "pass");
   for (const bad of [
@@ -1001,7 +1039,7 @@ test("a named target alone cannot substantiate a criterion, reply or assessment"
   assert.throws(() => turn(state(), r), /assessment/);
   const mismatch = {
     ...input.evidence[0],
-    expected: "The receipt.json file should contain two entries [receipt.entries=2]",
+    expected: "The receipt.json file should contain a second entry [receipt.entry=2]",
   };
   assert.throws(() => turn(state(), report(), { evidence: [mismatch] }), /assessment/);
 });
@@ -1051,4 +1089,52 @@ test("private extras, generic measurements and contradictory repairs never reach
     );
   assert.equal(calls, 0);
   assert.equal(turn(s, report([], ["F1"]), next).decision, "pass");
+});
+
+test("prefixed credential assignments and generic scores fail before transport", () => {
+  let calls = 0;
+  const spy = () => {
+    calls++;
+    throw Error("transport called");
+  };
+  const s = state();
+  turn(s, report([finding("high")]));
+  for (const name of ["DATABASE_PASSWORD", "APP_TOKEN", "SERVICE_API_KEY"]) {
+    const secret = name + "=" + "private-sentinel";
+    assert.throws(
+      () => reviewRound(state(), { ...input, criteria: secret + "\n" + input.criteria }, spy),
+      /Unsafe criterion/,
+    );
+    assert.throws(
+      () =>
+        reviewRound(
+          state(),
+          { ...input, evidence: [{ ...input.evidence[0], check: "node --test " + secret }] },
+          spy,
+        ),
+      /criterion check/,
+    );
+    assert.throws(
+      () => reviewRound(s, { ...input, answers: { F1: answer(secret) } }, spy),
+      /affected location/,
+    );
+    assert.throws(() => turn(state(), { ...report(), summary: secret }), /reviewer text/);
+  }
+  const evidence = ["fixture.test", "another.test"].map((target, i) => ({
+    target,
+    criterion: i ? "Second" : "Test behavior",
+    workflow: "Run " + target + " and inspect its result",
+    expected: "The " + target + " should work [fixture.score=1]",
+    result: "The " + target + " checks succeeded [fixture.score=1]",
+    check: "node --test",
+  }));
+  assert.throws(
+    () =>
+      reviewRound(state(), { ...input, criteria: input.criteria + "\n* Second", evidence }, spy),
+    /criterion-specific/,
+  );
+  assert.equal(calls, 0);
+  const vague = report();
+  vague.assessments[0].basis = "The receipt.json behaved as expected [receipt.entry=1]";
+  assert.throws(() => turn(state(), vague), /assessment/);
 });
