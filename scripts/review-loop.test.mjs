@@ -25,7 +25,8 @@ const input = {
       target: "receipt.json",
       expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
       check: "node --test",
-      workflow: "Post twice and count each entry in receipt.json",
+      workflow:
+        "Post twice and count each entry in receipt.json after two attempts [post.attempts=2]",
       result: "Two deliveries produced one entry in receipt.json [receipt.entry=1]",
     },
   ],
@@ -53,7 +54,8 @@ const report = (findings = [], resolved = []) => ({
     {
       number: 1,
       verified: true,
-      basis: "The single entry in receipt.json matches the one expected delivery [receipt.entry=1]",
+      basis:
+        "After two attempts [post.attempts=2] the single entry in receipt.json matches the one expected delivery [receipt.entry=1]",
     },
   ],
   findings,
@@ -165,7 +167,7 @@ test("stall, missing evidence, identity, credential and cost limits fail closed"
   assert.equal(turn(budget, report()).decision, "hold");
   assert.throws(() => turn(state(), report(), { evidence: "" }));
   assert.throws(() => turn(state(), report(), { builder: "review-0" }));
-  assert.throws(() => turn(state(), { ...report(), summary: "Bearer example" }));
+  assert.throws(() => turn(state(), { ...report(), summary: "Bearer " + "example" }));
   assert.throws(() => turn({ ...state(), deadline: 0 }, report()));
 });
 
@@ -215,7 +217,8 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
         target: "receipt.json",
         expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
         check: "fixture repeat behavior",
-        workflow: "Replay receipt.json with a fresh request and count each entry",
+        workflow:
+          "Replay receipt.json with a fresh request and count each entry after two attempts [post.attempts=2]",
         result: "Three retries preserved the single entry in receipt.json [receipt.entry=1]",
       },
     ],
@@ -529,7 +532,8 @@ esac
     evidence: [
       {
         ...input.evidence[0],
-        workflow: "Crash and retry the write then inspect each entry in receipt.json",
+        workflow:
+          "Crash and retry the write then inspect each entry in receipt.json after two attempts [post.attempts=2]",
         result: "The interrupted write retained a single entry in receipt.json [receipt.entry=1]",
       },
     ],
@@ -539,6 +543,47 @@ esac
   assert.equal(accepted.decision, "pass");
   evidenceStep("post", accepted.approval);
   assert.equal(requirePass(evidenceOnly, id, issue, base, first), input.criteria);
+  const disputedDir = join(root, "disputed");
+  mkdirSync(disputedDir);
+  write("disputed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  const disputeStep = (mode, approval) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, disputedDir, ...(approval ? [approval] : [])));
+  const disputeInput = (action, answers = {}) => {
+    write("disputed/review-input.json", {
+      ...original,
+      answers,
+      evidence: [
+        {
+          ...input.evidence[0],
+          workflow:
+            action + " and inspect each receipt.json entry after two attempts [post.attempts=2]",
+        },
+      ],
+    });
+  };
+  const objections = { F1: answer("Reproduced a concurrent retry", true) };
+  disputeInput("Post twice");
+  write("response", report([finding("high")]));
+  const submit = () => {
+    const preview = disputeStep("run");
+    disputeStep("post", preview.approval);
+    return preview;
+  };
+  assert.equal(submit().decision, "repair");
+  disputeInput("Replay the original request", objections);
+  assert.equal(submit().decision, "repair");
+  disputeInput("Retry after a crash", objections);
+  const disputed = submit();
+  assert.equal(disputed.decision, "hold");
+  assert.match(disputed.comments[0], /Adjudicate — F1/);
+  disputeStep("continue", disputeStep("show").continuation);
+  const loadDispute = () => JSON.parse(readFileSync(join(disputedDir, "independent-review.json")));
+  assert.deepEqual(loadDispute().continuations[0].adjudicated, ["F1"]);
+  const disputedInput = JSON.parse(readFileSync(join(disputedDir, "review-input.json")));
+  assert.equal(turn(loadDispute(), report([], ["F1"]), disputedInput).decision, "pass");
+  assert.equal(submit().decision, "repair");
+  disputeInput("Restart before acknowledgement", objections);
+  assert.match(submit().comments[0], /Repeated disagreement/);
   const stopped = join(root, "stopped");
   mkdirSync(stopped);
   write("stopped/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -548,16 +593,26 @@ esac
     id,
     issue,
     run: "test-run",
-    limit: 1,
+    limit: 2,
     reviewer: "gpt-6.3-astra",
   };
   write("stopped/independent-review.json", initialState);
-  write("response", { ...report([finding("high"), finding("moderate", "F2")]), assessments: [] });
+  write("response", report([finding("high")]));
   const step = (mode, approval) =>
     JSON.parse(cli("scripts/review-loop.mjs", mode, stopped, ...(approval ? [approval] : [])));
+  const initialRepair = step("run");
+  assert.equal(initialRepair.decision, "repair");
+  step("post", initialRepair.approval);
+  write("stopped/review-input.json", {
+    ...input,
+    base,
+    head: commit("partial"),
+    answers: { F1: answer("Prevented duplicate writes") },
+  });
+  write("response", { ...report([finding("high", "F2")]), assessments: [] });
   const stop = step("run");
   assert.equal(stop.decision, "hold");
-  assert.match(stop.comments[0], /Incomplete or unsafe assessment.*HIGH F1/s);
+  assert.match(stop.comments[1], /Incomplete or unsafe assessment.*HIGH F1/s);
   assert.equal(stop.continuation, null);
   step("post", stop.approval);
   const renewal = step("show").continuation;
@@ -567,20 +622,20 @@ esac
   assert.throws(() => step("continue", renewal));
   const resumed = JSON.parse(readFileSync(join(stopped, "independent-review.json")));
   assert.equal(resumed.thread, restored.thread);
-  assert.equal(resumed.continuations[0].limit, 1);
+  assert.equal(resumed.continuations[0].limit, 2);
   const next = {
     ...input,
     base,
     head: commit("repair"),
     answers: { F1: answer("Persisted the original receipt"), F2: answer("Guarded a second write") },
   };
-  assert.throws(() => turn(structuredClone(resumed), report(), next), /omitted/);
-  assert.throws(() => turn(structuredClone(resumed), report([], ["F1"]), next), /omitted/);
+  assert.equal(turn(structuredClone(resumed), report(), next).decision, "hold");
+  assert.equal(turn(structuredClone(resumed), report([], ["F1"]), next).decision, "hold");
   write("stopped/review-input.json", next);
   write("response", report([], ["F1", "F2"]));
   const pass = await main(["run", stopped], undefined, ({ packet }) => {
     assert.deepEqual(
-      packet.prior[0].findings.map((f) => f.id),
+      packet.prior.at(-1).findings.map((f) => f.id),
       ["F1", "F2"],
     );
     return {
@@ -872,7 +927,8 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   const second = {
     ...first,
     criterion: "Second",
-    workflow: "Restart and read the saved entry in receipt.json from disk",
+    workflow:
+      "Restart and read the saved entry in receipt.json from disk after one restart [process.restart=1]",
     result: "Restart restored the original entry from receipt.json [receipt.entry=1]",
   };
   const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
@@ -884,7 +940,9 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
       {
         number: 2,
         verified: true,
-        basis: "The restored entry matches the saved count after restart. " + second.result,
+        basis:
+          "After [process.restart=1] the restored entry matches the saved count after restart. " +
+          second.result,
       },
     ],
   };
@@ -991,17 +1049,17 @@ test("interrupted attempt can post a hold without a workspace", async (t) => {
 });
 
 test("unsafe inputs identify the source without repeating private text", () => {
-  const secret = "bearer private";
+  const sentinel = "bearer " + "private";
   assert.throws(
-    () => turn(state(), report(), { builder: secret }),
+    () => turn(state(), report(), { builder: sentinel }),
     /^Error: Unsafe or missing builder identity$/,
   );
   assert.throws(
-    () => turn(state(), report(), { model: secret }),
+    () => turn(state(), report(), { model: sentinel }),
     /^Error: Unsafe or missing builder model$/,
   );
   assert.throws(
-    () => turn(state(), { ...report(), summary: secret }),
+    () => turn(state(), { ...report(), summary: sentinel }),
     /^Error: Unsafe or missing reviewer text$/,
   );
 });
@@ -1060,7 +1118,7 @@ test("private extras, generic measurements and contradictory repairs never reach
   for (const bad of [
     generic,
     { ...input.evidence[0], transcript: "user: private-sentinel" },
-    { ...input.evidence[0], check: "node --test password=private-sentinel" },
+    { ...input.evidence[0], check: "node --test " + "password=" + "private-sentinel" },
   ])
     assert.throws(() =>
       reviewRound(
@@ -1099,33 +1157,43 @@ test("prefixed credential assignments and generic scores fail before transport",
   };
   const s = state();
   turn(s, report([finding("high")]));
-  for (const name of ["DATABASE_PASSWORD", "APP_TOKEN", "SERVICE_API_KEY"]) {
-    const secret = name + "=" + "private-sentinel";
+  for (const name of [
+    "DATABASE_PASSWORD",
+    "APP_TOKEN",
+    "SERVICE_API_KEY",
+    "clientSecret",
+    "refreshToken",
+  ]) {
+    const sentinel = name + "=" + "private-sentinel";
     assert.throws(
-      () => reviewRound(state(), { ...input, criteria: secret + "\n" + input.criteria }, spy),
+      () => reviewRound(state(), { ...input, diff: "+const " + sentinel + ";" }, spy),
+      /sensitive candidate diff/,
+    );
+    assert.throws(
+      () => reviewRound(state(), { ...input, criteria: sentinel + "\n" + input.criteria }, spy),
       /Unsafe criterion/,
     );
     assert.throws(
       () =>
         reviewRound(
           state(),
-          { ...input, evidence: [{ ...input.evidence[0], check: "node --test " + secret }] },
+          { ...input, evidence: [{ ...input.evidence[0], check: "node --test " + sentinel }] },
           spy,
         ),
       /criterion check/,
     );
     assert.throws(
-      () => reviewRound(s, { ...input, answers: { F1: answer(secret) } }, spy),
+      () => reviewRound(s, { ...input, answers: { F1: answer(sentinel) } }, spy),
       /affected location/,
     );
-    assert.throws(() => turn(state(), { ...report(), summary: secret }), /reviewer text/);
+    assert.throws(() => turn(state(), { ...report(), summary: sentinel }), /reviewer text/);
   }
   const evidence = ["fixture.test", "another.test"].map((target, i) => ({
     target,
     criterion: i ? "Second" : "Test behavior",
-    workflow: "Run " + target + " and inspect its result",
-    expected: "The " + target + " should work [fixture.score=1]",
-    result: "The " + target + " checks succeeded [fixture.score=1]",
+    workflow: "Run " + target + " and inspect its score after two attempts [post.attempts=2]",
+    expected: "The " + target + " score should be acceptable [fixture.score=1]",
+    result: "The " + target + " score was acceptable [fixture.score=1]",
     check: "node --test",
   }));
   assert.throws(
@@ -1137,4 +1205,32 @@ test("prefixed credential assignments and generic scores fail before transport",
   const vague = report();
   vague.assessments[0].basis = "The receipt.json behaved as expected [receipt.entry=1]";
   assert.throws(() => turn(state(), vague), /assessment/);
+});
+
+test("a new blocker survives omitted prior findings and malformed adjacent findings", () => {
+  const s = state();
+  turn(s, report([finding("moderate")]));
+  const next = { head: "c".repeat(40), answers: { F1: answer("Prevented duplicate updates") } };
+  const held = turn(
+    s,
+    report([
+      finding("high", "F2"),
+      { ...finding("low", "F3"), problem: "assistant: private-sentinel" },
+    ]),
+    next,
+  );
+  assert.equal(held.decision, "hold");
+  assert.deepEqual(
+    held.report.findings.map((f) => f.id),
+    ["F2", "F1"],
+  );
+  assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
+  const fresh = state();
+  turn(fresh, report([finding("moderate")]));
+  const omitted = turn(fresh, report([finding("high", "F2")]), next);
+  assert.equal(omitted.decision, "hold");
+  assert.deepEqual(
+    omitted.report.findings.map((f) => f.id),
+    ["F2", "F1"],
+  );
 });

@@ -12,7 +12,13 @@ function requireThat(ok, msg) {
 }
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
 const privateContent =
-  /(?:^|[^a-z0-9])(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+  /(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+function sensitiveDiff(diff) {
+  // Inspect the actual diff including context and removals. Never redact a reviewed patch.
+  return /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?:["'\x60][^"'\x60\s]+|(?!token\s*[,;])[a-z0-9_-]{4,}(?=\s|$|[,;]))|(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
+    diff,
+  );
+}
 function exactFields(value, fields) {
   return (
     value &&
@@ -86,7 +92,9 @@ function measurement(value) {
   const match = /\[([a-z][a-z0-9_.-]{2,60})=([a-z0-9_.:/-]{1,100})\]$/i.exec(text(value));
   if (
     !match ||
-    /(?:^|[._-])(?:tests?|checks?|status|result|outcome|success|passed|works?)$/i.test(match[1]) ||
+    /(?:^|[._-])(?:tests?|checks?|score|status|result|outcome|success|passed|works?)$/i.test(
+      match[1],
+    ) ||
     /^(?:ok|green|passed|success|succeeded|works?|verified|expected)$/i.test(match[2])
   )
     return null;
@@ -112,6 +120,20 @@ function hasObservation(entry) {
       )
     )
       return false;
+    if (entry.workflow !== undefined) {
+      const stimulus = measurement(entry.workflow);
+      if (
+        !stimulus ||
+        stimulus[1] === expected[1] ||
+        !stimulus[1].includes(".") ||
+        !entry.workflow
+          .split("[")[0]
+          .toLowerCase()
+          .split(/[^a-z0-9_-]+/)
+          .includes(stimulus[1].split(".").at(-1).toLowerCase())
+      )
+        return false;
+    }
     if (entry.response !== undefined && !entry.dispute && expected[0] !== observed[0]) return false;
     if (
       entry.response !== undefined &&
@@ -174,6 +196,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     !privateContent.test(criteria) && !credential.test(criteria),
     "Unsafe criterion text",
   );
+  requireThat(!sensitiveDiff(diff), "Inspect sensitive candidate diff before review");
   const section = criteria.split(/^#+ +Acceptance criteria *$/im)[1]?.split(/^#+ /m)[0];
   const items = Array.from(section?.matchAll(/^ *(?:[-*]|\d+\.) +(.+)$/gm) ?? [], (m) =>
     m[1].trim(),
@@ -242,10 +265,14 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   }
   const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
-  requireThat(
-    !disputes.some((id) => prev?.answers?.[id]?.dispute),
-    "Repeated disagreement. Operator decision required",
+  const renewed = state.continuations?.at(-1);
+  const repeated = disputes.filter(
+    (id) =>
+      prev?.answers?.[id]?.dispute &&
+      !(renewed?.after === rounds.length && renewed.adjudicated?.includes(id)),
   );
+  if (repeated.length)
+    throw Object.assign(Error("Repeated disagreement. Operator decision required"), { repeated });
   if (rounds.some((r) => r.report && r.head === head && r.base === base)) {
     requireThat(
       prev.head === head &&
@@ -305,8 +332,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       "Invalid reviewer identity or usage",
     );
     state.spent += review.tokens;
-    let decision = decide(review.report, packet.prior);
+    let decision;
     try {
+      decision = decide(review.report, packet.prior);
       const assessments = review.report.assessments;
       requireThat(
         assessments?.length === count &&
@@ -316,6 +344,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
               a.number === i + 1 &&
               observedResult(a.basis) &&
               a.basis.includes(evidence[i].target) &&
+              a.basis.includes(measurement(evidence[i].workflow)[0]) &&
               /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
                 a.basis,
               ) &&
@@ -338,15 +367,26 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     } catch (error) {
       // Do not accept resolutions or persist rejected assessment text.
       const open = new Map((prev?.report.findings ?? []).map((f) => [f.id, f]));
-      for (const f of review.report.findings) open.set(f.id, f);
-      if (!open.size) throw error;
-      review.report = {
+      const safe = {
         verdict: "hold",
-        summary: "Incomplete or unsafe assessment. Recheck every outstanding finding.",
-        findings: [...open.values()],
+        summary: "Incomplete or unsafe assessment or report. Recheck every outstanding finding.",
+        findings: [],
         assessments: [],
         resolved: [],
       };
+      for (const f of Array.isArray(review.report?.findings) ? review.report.findings : []) {
+        try {
+          decide({ ...safe, findings: [f] });
+          if (prior.some((r) => r.resolved.includes(f.id))) continue;
+          const old = open.get(f.id);
+          if (!old || severities.indexOf(f.severity) < severities.indexOf(old.severity))
+            open.set(f.id, f);
+        } catch {
+          /* Never publish invalid fields. */
+        }
+      }
+      if (!open.size) throw error;
+      review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
     }
     if (
@@ -619,6 +659,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
     const renewal = () =>
       state.stopped &&
       last &&
+      last === state.rounds.at(-1) &&
       !state.pending &&
       !state.attempt &&
       state.thread &&
@@ -634,6 +675,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         approval,
         after: last.number,
         thread: state.thread,
+        adjudicated: last.repeated ?? [],
         outstanding: openIds(last),
         deadline: state.deadline,
         budget: state.budget,
@@ -794,6 +836,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Missing criterion assessment",
             "Provide a finding response, check and observed result",
             "Reply to each blocking finding",
+            "Inspect sensitive candidate diff before review",
             "Unsafe criterion text",
             "Unknown reply",
             "Unsafe or missing reviewer text",
@@ -817,7 +860,12 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           answers: state.attempt.answers,
           evidence: state.attempt.evidence,
           outstanding: openIds(last),
-          intervention: reason + " Open findings — " + openIds(last),
+          repeated: error.repeated ?? [],
+          intervention:
+            reason +
+            (error.repeated ? " Adjudicate — " + error.repeated.join(", ") + "." : "") +
+            " Open findings — " +
+            openIds(last),
           number: state.rounds.length + 1,
         };
         state.rounds.push(round);
