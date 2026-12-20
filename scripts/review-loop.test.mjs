@@ -736,6 +736,33 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       }),
     );
     assert.equal(preview.decision, i === 2 ? "pass" : "repair");
+    if (i === 1) {
+      const stale = join(root, "before-post");
+      mkdirSync(stale);
+      for (const file of ["run.json", "independent-review.json", "review-input.json"])
+        write("before-post/" + file, JSON.parse(readFileSync(join(root, file))));
+      write("before-post/run.json", {
+        ...JSON.parse(readFileSync(join(root, "run.json"))),
+        workspace: join(root, "missing"),
+      });
+      const execute = (mode, key) =>
+        JSON.parse(cli("scripts/review-loop.mjs", mode, stale, ...(key ? [key] : [])));
+      assert.throws(() => execute("post", preview.approval), /Preview the hold/);
+      const held = execute("show");
+      assert.equal(held.continuation, null);
+      assert.equal(held.comments.length, 1);
+      execute("post", held.approval);
+      const published = JSON.parse(readFileSync(join(root, creates().at(-1))));
+      assert.match(
+        published.body,
+        /prior snapshot.*Guarded update.*node --test.*original ID.*Reviewer verified fixes on the prior revision — F1.*F2/s,
+      );
+      assert.equal(
+        published.parent.id,
+        JSON.parse(readFileSync(join(root, "independent-review.json"))).thread,
+      );
+      assert.equal(execute("continue", execute("show").continuation).outstanding, "F2");
+    }
     if (i === 1)
       for (const fault of ["promotion", "missing", "changed"]) {
         const recovery = join(root, "recovery-" + fault);
@@ -966,7 +993,33 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     { ...first, criterion: "Test behavior and retain the original ID" },
     second,
   ];
-  assert.equal(turn(state(), complete, multiline).decision, "pass");
+  assert.throws(() => turn(state(), complete, multiline), /continuation condition/);
+  multiline.evidence[0] = {
+    ...multiline.evidence[0],
+    workflow:
+      "Post receipt.json twice and inspect the original ID after two attempts [post.attempts=2]",
+    expected: "The receipt.json ID must retain the original ID abc123 [receipt.id=abc123]",
+    result:
+      "The two attempts did retain the original ID abc123 in receipt.json [receipt.id=abc123]",
+  };
+  const verified = {
+    ...complete,
+    assessments: [
+      {
+        ...assessment,
+        basis:
+          "After [post.attempts=2] both writes retain the original ID abc123 in receipt.json which matches the first write [receipt.id=abc123]",
+      },
+      complete.assessments[1],
+    ],
+  };
+  assert.equal(turn(state(), verified, multiline).decision, "pass");
+  const nested = {
+    ...patch,
+    criteria: input.criteria + "\n### Recovery\n+ Second\n## Notes\nNot part of acceptance",
+  };
+  assert.throws(() => turn(state(), report(), { criteria: nested.criteria }), /one result/);
+  assert.equal(turn(state(), complete, nested).decision, "pass");
   assert.throws(
     () =>
       turn(state(), complete, {
@@ -1269,8 +1322,14 @@ test("private command arguments stop before transport and generic ratings cannot
     calls++;
     throw Error("transport called");
   };
-  for (const flag of ["token", "password", "api-key", "client-secret"]) {
-    const argument = "node --test --" + flag + " private-sentinel";
+  for (const argument of [
+    ...["token", "password", "api-key", "client-secret"].map(
+      (flag) => "node --test --" + flag + " private-sentinel",
+    ),
+    ...[" -u ", " -u", " --user="].map(
+      (flag) => ["curl", "--silent"].join(" ") + flag + "demo:private-sentinel",
+    ),
+  ]) {
     const s = state();
     turn(s, report([finding("moderate")]));
     assert.throws(
@@ -1320,6 +1379,34 @@ test("private command arguments stop before transport and generic ratings cannot
         state(),
         { ...report(), assessments },
         { criteria: input.criteria + "\n+ Remove retired branches", evidence },
+      ),
+    /criterion-specific/,
+  );
+});
+
+test("evaluative states do not count as literal lifecycle observations", () => {
+  const evidence = ["first.test", "second.test"].map((target, i) => ({
+    criterion: i ? "Remove retired branches" : "Preserve the original ID",
+    target,
+    check: "node --test",
+    workflow: "Run " + target + " and inspect state after two attempts [post.attempts=2]",
+    expected: "The " + target + " state should be acceptable [fixture.state=acceptable]",
+    result: "The " + target + " state was acceptable [fixture.state=acceptable]",
+  }));
+  const assessments = evidence.map((entry, i) => ({
+    number: i + 1,
+    verified: true,
+    basis: "After [post.attempts=2] this matches what we generally expected here. " + entry.result,
+  }));
+  assert.throws(
+    () =>
+      turn(
+        state(),
+        { ...report(), assessments },
+        {
+          criteria: "## Acceptance criteria\n* Preserve the original ID\n+ Remove retired branches",
+          evidence,
+        },
       ),
     /criterion-specific/,
   );

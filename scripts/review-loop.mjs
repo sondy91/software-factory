@@ -11,6 +11,8 @@ function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
+const httpCredentials =
+  /\b(?:curl|wget)\b[^\r\n]*?(?:[\s"']-(?:[a-z]*[uUp]|-user(?:name)?|-proxy-user|-oauth2-bearer)|:\/\/[^\s/]+@)/i;
 const privateArgument =
   /(?:^[+-]?|[\s"'=])(?:--?[\w-]*(?:password|passwd|token|secret|key|authorization|auth|credentials?)|(?:curl|wget)\s+-[pu])(?:\s|=|["'])/im;
 const privateContent =
@@ -18,6 +20,7 @@ const privateContent =
 function sensitiveDiff(diff) {
   // Inspect the actual diff including context and removals. Never redact a reviewed patch.
   return (
+    httpCredentials.test(diff) ||
     privateArgument.test(diff) ||
     /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?:["'\x60][^"'\x60\s]+|(?!token\s*[,;])[a-z0-9_-]{4,}(?=\s|$|[,;]))|(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
       diff,
@@ -39,6 +42,7 @@ function text(value, field = "reviewer text") {
       value.trim() &&
       value.length <= 1200 &&
       !privateContent.test(value) &&
+      !httpCredentials.test(value) &&
       !privateArgument.test(value) &&
       !credential.test(value) &&
       !/[\x00-\x1f]|https?:|@|!\[|\]\(/i.test(value),
@@ -123,8 +127,32 @@ function hasObservation(entry) {
           "files",
         ].includes(property)
           ? /^\d+$/.test(value)
-          : ["state", "id", "content", "path", "revision"].includes(property) &&
-            /^[a-z][a-z0-9_./:-]+$/i.test(value),
+          : property === "state"
+            ? [
+                "hold",
+                "repair",
+                "pass",
+                "pending",
+                "stopped",
+                "running",
+                "ready",
+                "absent",
+                "present",
+                "retained",
+                "removed",
+                "blocked",
+                "denied",
+                "allowed",
+                "draft",
+                "merged",
+                "closed",
+                "open",
+              ].includes(value)
+            : ["id", "content", "path", "revision"].includes(property) &&
+              /^[a-z0-9][a-z0-9_./:-]+$/i.test(value) &&
+              [entry.expected, entry.result].every((v) =>
+                v.split("[")[0].toLowerCase().includes(value.toLowerCase()),
+              ),
       ) ||
       ![entry.expected, entry.result, entry.workflow ?? entry.response].every((value) =>
         text(value)
@@ -179,6 +207,10 @@ function evidenceKey(entries) {
     ),
   );
 }
+function covers(conditions, statement) {
+  const words = new Set(statement.toLowerCase().split(/[^a-z0-9_-]+/));
+  return conditions.every((terms) => terms.length && terms.every((t) => words.has(t)));
+}
 function distinctKey(value) {
   return value.toLowerCase().replace(/[\d\s\W_]+/g, "");
 }
@@ -209,23 +241,62 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     "Missing snapshot or criteria",
   );
   requireThat(
-    !privateContent.test(criteria) && !privateArgument.test(criteria) && !credential.test(criteria),
+    !privateContent.test(criteria) &&
+      !httpCredentials.test(criteria) &&
+      !privateArgument.test(criteria) &&
+      !credential.test(criteria),
     "Unsafe criterion text",
   );
   requireThat(!sensitiveDiff(diff), "Inspect sensitive candidate diff before review");
   const sections = criteria
     .replaceAll("\r\n", "\n")
-    .split(/^#{1,6}[ \t]+Acceptance criteria[ \t]*$/im);
+    .split(/^(#{1,6})[ \t]+Acceptance criteria[ \t]*$/im);
   const ambiguous = "Use a single acceptance list with indented continuation lines";
-  requireThat(sections.length === 2, ambiguous);
+  requireThat(sections.length === 3, ambiguous);
   const items = [];
-  for (const line of sections[1].split(/^#{1,6}[ \t]/m)[0].split("\n")) {
+  const conditions = [];
+  for (const line of sections[2].split("\n")) {
+    const heading = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(line);
+    if (heading) {
+      if (heading[1].length <= sections[1].length) break;
+      continue;
+    }
     if (!line.trim()) continue;
     const bullet = /^ {0,3}(?:[-*+]|\d+[.)])\s+(\S.*)$/.exec(line);
-    if (bullet) items.push(bullet[1].trim());
-    else {
+    if (bullet) {
+      items.push(bullet[1].trim());
+      conditions.push([]);
+    } else {
       requireThat(items.length && /^\s+\S/.test(line) && !/^\s*[-*+]\s/.test(line), ambiguous);
       items[items.length - 1] += " " + line.trim();
+      const terms = line.toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
+      conditions
+        .at(-1)
+        .push(
+          terms.filter(
+            (t) =>
+              ![
+                "and",
+                "then",
+                "if",
+                "it",
+                "or",
+                "the",
+                "a",
+                "an",
+                "in",
+                "to",
+                "is",
+                "be",
+                "of",
+                "must",
+                "should",
+                "with",
+                "on",
+                "for",
+              ].includes(t),
+          ),
+        );
     }
   }
   const count = items.length;
@@ -255,6 +326,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         text(entry.workflow).length >= 12 &&
         !observed.has(distinctKey(entry.result)),
       "Provide distinct observed results for each criterion",
+    );
+    requireThat(
+      covers(conditions[i], entry.result),
+      "Verify every continuation condition in the observation and assessment",
     );
     observed.add(distinctKey(entry.result));
   }
@@ -371,6 +446,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
               a.number === i + 1 &&
               observedResult(a.basis) &&
               a.basis.includes(evidence[i].target) &&
+              (!a.verified || covers(conditions[i], a.basis)) &&
               a.basis.includes(measurement(evidence[i].workflow)[0]) &&
               /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
                 a.basis,
@@ -471,7 +547,15 @@ function findingDetails(report) {
 export function messages(r) {
   const prefix = " · Round " + r.number + " · " + r.head.slice(0, 12);
 
-  if (r.deliveryHold)
+  if (r.deliveryHold) {
+    const history = [];
+    if (!r.postedBodies.length && r.number > 1 && r.answers && !r.interrupted)
+      history.push(messages({ ...r, deliveryHold: null })[0]);
+    if (r.report?.resolved.length)
+      history.push(
+        "Reviewer verified fixes on the prior revision — " + r.report.resolved.join(", "),
+      );
+    if (r.report) history.push(...findingDetails(r.report));
     return [
       ...r.postedBodies,
       "**Controller" +
@@ -481,11 +565,12 @@ export function messages(r) {
         (r.intervention
           ? " " + r.intervention
           : " Reconcile outstanding findings — " + openIds(r)) +
-        (r.report?.findings.length
-          ? "\n\nFindings from the prior snapshot only. No current approval.\n\n" +
-            findingDetails(r.report).join("\n\n")
+        (history.length
+          ? "\n\nEvidence from the prior snapshot only. No current approval.\n\n" +
+            history.join("\n\n")
           : ""),
     ];
+  }
   const items = [];
   if (r.number > 1 && r.answers && !r.interrupted)
     items.push(
@@ -887,6 +972,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Reply to each blocking finding",
             "Inspect sensitive candidate diff before review",
             "Use a single acceptance list with indented continuation lines",
+            "Verify every continuation condition in the observation and assessment",
             "Unsafe criterion text",
             "Unknown reply",
             "Unsafe or missing reviewer text",
