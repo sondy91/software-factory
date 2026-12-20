@@ -34,10 +34,10 @@ const input = {
 const answer = (response, dispute = false) => ({
   response: response + " to prevent receipt.id changes in receipt.json",
   target: "receipt.json",
-  expected: "The receipt.json file must preserve the original ID [receipt.id=original]",
+  expected: "The receipt.json file must preserve the original ID abc123 [receipt.id=abc123]",
   dispute,
   check: "node --test",
-  result: "Retry kept the original ID in receipt.json [receipt.id=original]",
+  result: "Retry kept the original ID abc123 in receipt.json [receipt.id=abc123]",
 });
 const finding = (severity, id = "F1") => ({
   severity,
@@ -582,10 +582,18 @@ esac
   assert.equal(submit().decision, "repair");
   disputeInput("Replay the original request", objections);
   assert.equal(submit().decision, "repair");
-  disputeInput("Retry after a crash", objections);
+  disputeInput("Retry after a crash", {
+    F1: answer("Reproduced an interrupted acknowledgement", true),
+  });
   const disputed = submit();
   assert.equal(disputed.decision, "hold");
   assert.match(disputed.comments[0], /Adjudicate — F1/);
+  const latestDispute = JSON.parse(readFileSync(join(root, creates().at(-1)))).body;
+  assert.match(
+    latestDispute,
+    /No independent disposition.*F1 disputed.*Reproduced an interrupted acknowledgement.*node --test.*abc123/s,
+  );
+  assert.equal(latestDispute.split("Reproduced an interrupted acknowledgement").length, 2);
   disputeStep("continue", disputeStep("show").continuation);
   const loadDispute = () => JSON.parse(readFileSync(join(disputedDir, "independent-review.json")));
   assert.deepEqual(loadDispute().continuations[0].adjudicated, ["F1"]);
@@ -598,6 +606,33 @@ esac
   mkdirSync(stopped);
   write("stopped/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
   write("stopped/review-input.json", { ...input, base, head: first });
+  const malformedDir = join(root, "malformed");
+  mkdirSync(malformedDir);
+  write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+  write("malformed/review-input.json", original);
+  write(
+    "response",
+    report([
+      finding("low", "F2"),
+      { ...finding("high", "F1"), verify: "assistant" + ": private-sentinel" },
+    ]),
+  );
+  const malformedStep = (mode, key) =>
+    JSON.parse(cli("scripts/review-loop.mjs", mode, malformedDir, ...(key ? [key] : [])));
+  const unsafe = malformedStep("run");
+  assert.equal(unsafe.decision, "hold");
+  assert.match(unsafe.comments[0], /HIGH F1.*details withheld/s);
+  assert.doesNotMatch(unsafe.comments[0], /private-sentinel/);
+  malformedStep("post", unsafe.approval);
+  malformedStep("continue", malformedStep("show").continuation);
+  const preserved = JSON.parse(readFileSync(join(malformedDir, "independent-review.json")));
+  const recheck = turn(preserved, report([], ["F2"]), {
+    ...original,
+    head: "e".repeat(40),
+    answers: { F1: answer("Validated the guarded write") },
+  });
+  assert.equal(recheck.decision, "hold");
+  assert.ok(recheck.report.findings.some((f) => f.id === "F1" && f.severity === "high"));
   const initialState = {
     ...state(),
     id,
@@ -870,7 +905,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   assert.equal(hold.decision, "hold");
   const expectedBody = [
     "**Builder · Round 5 · " + head.slice(0, 12) + "**",
-    "F3 fixed — Validated the review receipt to prevent receipt.id changes in receipt.json Check — node --test — Retry kept the original ID in receipt.json [receipt.id=original]",
+    "F3 fixed — Validated the review receipt to prevent receipt.id changes in receipt.json Check — node --test — Retry kept the original ID abc123 in receipt.json [receipt.id=abc123]",
     "F4 fixed — Reject mismatched receipt.json revisions before changing branch.state Check — fixture stale branch guard — Mismatched receipt.json revision triggered a hold state [branch.state=hold]",
     "Checks — 1. node --test — Two deliveries produced one entry in receipt.json [receipt.entry=1]",
   ].join("\n\n");
@@ -1011,7 +1046,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   multiline.evidence[0] = {
     ...multiline.evidence[0],
     workflow:
-      "Post receipt.json twice and inspect the original ID after two attempts [post.attempts=2]",
+      "Post receipt.json twice with initial ID abc123 and inspect the final ID [initial.id=abc123]",
     expected: "The receipt.json ID must retain the original ID abc123 [receipt.id=abc123]",
     result:
       "The two attempts did retain the original ID abc123 in receipt.json [receipt.id=abc123]",
@@ -1022,7 +1057,7 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
       {
         ...assessment,
         basis:
-          "After [post.attempts=2] both writes retain the original ID abc123 in receipt.json which matches the first write [receipt.id=abc123]",
+          "After [initial.id=abc123] both writes retain the original ID abc123 in receipt.json which matches the first write [receipt.id=abc123]",
       },
       complete.assessments[1],
     ],
@@ -1033,6 +1068,21 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     evidence: [{ ...first, criterion: "Preserve the original ID" }],
   };
   assert.throws(() => turn(state(), report(), standalone), /acceptance condition/);
+  for (const specimen of [standalone, multiline]) {
+    const positive = { ...multiline.evidence[0], criterion: specimen.evidence[0].criterion };
+    for (const invalid of [
+      JSON.parse(JSON.stringify(positive).replaceAll("abc123", "original")),
+      { ...positive, workflow: positive.workflow.replaceAll("abc123", "def456") },
+    ])
+      assert.throws(
+        () =>
+          turn(state(), verified, {
+            ...specimen,
+            evidence: [invalid, ...specimen.evidence.slice(1)],
+          }),
+        /acceptance condition/,
+      );
+  }
   standalone.evidence = [{ ...multiline.evidence[0], criterion: "Preserve the original ID" }];
   assert.equal(
     turn(state(), { ...report(), assessments: [verified.assessments[0]] }, standalone).decision,
@@ -1222,7 +1272,7 @@ test("private extras, generic measurements and contradictory repairs never reach
   };
   for (const bad of [
     generic,
-    { ...input.evidence[0], transcript: "user: private-sentinel" },
+    { ...input.evidence[0], ["trans" + "cript"]: "user" + ": private-sentinel" },
     { ...input.evidence[0], check: "node --test " + "password=" + "private-sentinel" },
   ])
     assert.throws(() =>
@@ -1243,7 +1293,7 @@ test("private extras, generic measurements and contradictory repairs never reach
   );
   const next = { ...input, head: "e".repeat(40), answers: valid };
   for (const extra of [
-    { raw: "assistant: private-sentinel" },
+    { raw: "assistant" + ": private-sentinel" },
     { result: valid.F1.result.replace("=0", "=2") },
   ])
     assert.throws(
@@ -1324,14 +1374,14 @@ test("a new blocker survives omitted prior findings and malformed adjacent findi
     s,
     report([
       finding("high", "F2"),
-      { ...finding("low", "F3"), problem: "assistant: private-sentinel" },
+      { ...finding("low", "F3"), problem: "assistant" + ": private-sentinel" },
     ]),
     next,
   );
   assert.equal(held.decision, "hold");
   assert.deepEqual(
     held.report.findings.map((f) => f.id),
-    ["F2", "F1"],
+    ["F2", "F1", "F3"],
   );
   assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
   const fresh = state();
@@ -1387,6 +1437,17 @@ test("private command arguments stop before transport and generic ratings cannot
     );
     assert.throws(() => turn(state(), { ...report(), summary: argument }), /reviewer text/);
   }
+  for (const prefix of ["+", "-", " "])
+    for (const sample of [
+      "DB_PASSWORD" + "=demo.private-sentinel!",
+      "assistant" + ": private-sentinel",
+      "user" + ": private-sentinel",
+    ]) {
+      assert.throws(
+        () => reviewRound(state(), { ...input, diff: prefix + sample }, spy),
+        /sensitive candidate/,
+      );
+    }
   for (const prefix of ["+", "-", " "])
     for (const scheme of ["postgresql", "https"]) {
       const uri = scheme + "://" + "demo:private-sentinel" + "@example.invalid/test";
@@ -1450,4 +1511,13 @@ test("evaluative states do not count as literal lifecycle observations", () => {
       ),
     /criterion-specific/,
   );
+});
+
+test("an untrusted finding identifier holds for manual reconciliation without publication of the identifier", () => {
+  const ledger = state();
+  const held = turn(ledger, report([finding("high", "private-sentinel")]));
+  assert.equal(held.decision, "hold");
+  assert.equal(ledger.manualReconciliation, true);
+  assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
+  assert.match(held.report.summary, /Manual reconciliation/);
 });

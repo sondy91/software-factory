@@ -24,7 +24,13 @@ function sensitiveDiff(diff) {
     embeddedCredentials.test(diff) ||
     httpCredentials.test(diff) ||
     privateArgument.test(diff) ||
-    /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?:["'\x60][^"'\x60\s]+|(?!token\s*[,;])[a-z0-9_-]{4,}(?=\s|$|[,;]))|(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
+    /\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|user|assistant)\|>/i.test(
+      diff,
+    ) ||
+    /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?![=>])(?:["'\x60][^"'\x60\s]+|(?!(?:process\.env\.[A-Z_]+|token)\s*[,;}]|[a-z_]\w*\(\w*\)\.token\s*$|:crypto\.hash\(|controllerWriteKey\()[^\s"'\x60]+)/im.test(
+      diff.replace(/\n[+ -]/g, "\n"),
+    ) ||
+    /(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
       diff,
     )
   );
@@ -358,7 +364,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       covers(conditions[i], entry.result) &&
         (!/\b(?:original (?:id|identifier)|preserve (?:the )?(?:id|identity))\b/i.test(items[i]) ||
           (measurement(entry.result)[1].endsWith(".id") &&
-            measurement(entry.result)[2].length >= 3)),
+            measurement(entry.workflow)[1].endsWith(".id") &&
+            measurement(entry.workflow)[2] === measurement(entry.result)[2] &&
+            /^(?=.*[0-9])[a-z0-9_-]{3,}$/i.test(measurement(entry.result)[2]) &&
+            entry.workflow.split("[")[0].includes(measurement(entry.result)[2]))),
       "Verify every acceptance condition in the observation and assessment",
     );
     observed.add(distinctKey(entry.result));
@@ -397,6 +406,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   }
   const blocking = findings.filter((f) => f.severity !== "low");
   for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
+  if (state.attempt)
+    Object.assign(state.attempt, { builder, builderModel: model, answers, evidence });
   const renewed = state.continuations?.at(-1);
   const repeated = disputes.filter(
     (id) =>
@@ -510,15 +521,38 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       for (const f of Array.isArray(review.report?.findings) ? review.report.findings : []) {
         try {
           decide({ ...safe, findings: [f] });
-          if (prior.some((r) => r.resolved.includes(f.id))) continue;
+          if (prior.some((r) => r.resolved.includes(f.id))) {
+            state.manualReconciliation = true;
+            continue;
+          }
           const old = open.get(f.id);
           if (!old || severities.indexOf(f.severity) < severities.indexOf(old.severity))
             open.set(f.id, f);
         } catch {
-          /* Never publish invalid fields. */
+          if (
+            typeof f?.id !== "string" ||
+            !/^F[1-9]\d{0,8}$/.test(f.id) ||
+            prior.some((r) => r.resolved.includes(f.id))
+          ) {
+            state.manualReconciliation = true;
+            continue;
+          }
+          const severity = severities.includes(f.severity) ? f.severity : "critical";
+          const old = open.get(f.id);
+          if (!old || severities.indexOf(severity) < severities.indexOf(old.severity))
+            open.set(f.id, {
+              id: f.id,
+              severity,
+              location: "Reviewer report",
+              problem: "Unsafe or malformed details withheld.",
+              fix: "Obtain a sanitized independent assessment of this finding.",
+              verify: "Explicitly recheck this ID before any approval.",
+            });
         }
       }
-      if (!open.size) throw error;
+      if (state.manualReconciliation)
+        safe.summary += " Untrusted finding ID. Manual reconciliation required.";
+      if (!open.size && !state.manualReconciliation) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
     }
@@ -622,7 +656,7 @@ export function messages(r) {
         "\n\nChecks — " +
         r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
     );
-  if (r.interrupted)
+  if (r.interrupted || r.repeated?.length)
     return [
       [
         "**Controller" + prefix + " · hold**",
@@ -656,6 +690,7 @@ export function ready(state, { issue, base, head, criteria }) {
     !state.pending &&
     !state.attempt &&
     !state.stopped &&
+    !state.manualReconciliation &&
     state.issue === issue &&
     r?.decision === "pass" &&
     r.report.assessments.length === r.evidence.length &&
@@ -818,6 +853,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
     const renewal = () =>
       state.stopped &&
+      !state.manualReconciliation &&
       last &&
       last === state.rounds.at(-1) &&
       !state.pending &&
