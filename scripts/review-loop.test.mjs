@@ -1894,6 +1894,7 @@ test("an open ID cannot migrate to an unrelated defect", () => {
 
 test("counter observations cannot contradict their annotations", () => {
   for (const count of [
+    "0.1 entries",
     "two entry records",
     "two entries",
     "2 entries",
@@ -2094,14 +2095,22 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
       result: "The receipt.json removal count was 0 [receipt.count=0]",
     },
   ];
-  for (const value of ["0", "zero", "1", "0 and a second count of 1"]) {
+  for (const value of [
+    "0",
+    "0.",
+    "zero",
+    "1",
+    "0.5",
+    "0 and a second count of 0.5",
+    "0 and a second count of 1",
+  ]) {
     const candidate = report();
     candidate.assessments[0].basis =
       "After two attempts [post.attempts=2] receipt.json matches the expected receipt removal count of " +
       value +
       " [receipt.count=0]";
     const run = () => turn(state(), candidate, { evidence });
-    if (["0", "zero"].includes(value)) assert.equal(run().decision, "pass");
+    if (["0", "0.", "zero"].includes(value)) assert.equal(run().decision, "pass");
     else assert.throws(run, /assessment/);
   }
 });

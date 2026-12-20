@@ -322,7 +322,7 @@ function associatedValue(statement, entry) {
   const names = ["entry", "entries"].includes(property)
     ? "entr(?:y|ies)"
     : property.replace(/s$/, "") + "s?";
-  const numeral = "(\\d+|" + numberWords.join("|") + ")";
+  const numeral = "([0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
   const before = new RegExp("\\b" + numeral + "\\s+(?:" + names + ")\\b", "gi");
   const after = new RegExp(
     "\\b(?:" + names + ")\\s*(?:is|was|\\bof\\b|=|:)\\s*" + numeral + "\\b",
