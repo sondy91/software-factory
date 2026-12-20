@@ -25,7 +25,7 @@ elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST
 elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST
 ```
 
-With no model argument the controller requires exactly one loaded MTPLX model at `http://127.0.0.1:8000/v1/models`. The plan prints the selected model on stderr. To pin a model, append the same `mtplx/<model-id>` to plan, decide and start. Namespaced IDs such as `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed` are supported. A changed selection invalidates the digest. The explicit model must also report loaded at launch. The controller checks readiness again under the workspace lock and binds approval to the exact checkpoint bytes used for the prompt. The controller never falls back to another provider or starts a server.
+With no model argument the controller requires exactly one loaded MTPLX model at `http://127.0.0.1:8000/v1/models`. The plan prints the selected model on stderr. To pin a model, append the same `mtplx/<model-id>` to plan, decide and start. Namespaced IDs such as `mtplx/Youssofal/Inkling-2-Mini-MTPLX-Bare-Speed` are supported. A changed selection invalidates the digest. The explicit model must also report loaded at launch. When a single-model MTPLX server omits the loaded field, the controller requires a successful loopback health response with the same model ID and no negative loaded flag. The controller checks readiness again under the workspace lock and binds approval to the exact checkpoint bytes used for the prompt. The controller never falls back to another provider or starts a server.
 
 This handoff supports only MTPLX. Use a trusted local server. The workspace sandbox limits worker commands and does not constrain the inference server.
 

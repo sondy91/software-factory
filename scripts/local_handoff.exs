@@ -123,15 +123,36 @@ defmodule LocalHandoff do
     with {body, 0} <-
            System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:8000/v1/models)),
          {:ok, %{"data" => models}} when is_list(models) <- JSON.decode(body) do
-      Enum.filter(models, fn
-        %{"owned_by" => "mtplx", "id" => id} when is_binary(id) ->
-          Regex.match?(@model_id, id)
+      valid =
+        Enum.filter(models, fn
+          %{"owned_by" => "mtplx", "id" => id} when is_binary(id) ->
+            Regex.match?(@model_id, id)
+
+          _ ->
+            false
+        end)
+
+      # MTPLX 3 single-model servers omit loaded. Require a healthy matching
+      # model in that case, never override a negative or ambiguous listing.
+      case valid do
+        [%{"id" => id} = only] when not is_map_key(only, "loaded") and length(models) == 1 ->
+          [%{"loaded" => healthy_model?(id), "id" => id, "owned_by" => "mtplx"}]
 
         _ ->
-          false
-      end)
+          valid
+      end
     else
       _ -> raise "Check MTPLX on loopback port 8000. Checkpoint retained."
+    end
+  end
+
+  defp healthy_model?(id) do
+    with {body, 0} <-
+           System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:8000/health)),
+         {:ok, %{"ok" => true, "model" => ^id} = health} <- JSON.decode(body) do
+      Map.get(health, "loaded", true) == true
+    else
+      _ -> false
     end
   end
 

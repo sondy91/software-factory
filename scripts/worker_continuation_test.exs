@@ -176,6 +176,31 @@ defmodule WorkerContinuationTest do
 
       assert_raise RuntimeError, ~r/Select one MTPLX/, fn -> LocalHandoff.select_model!([]) end
 
+      # Single-model servers may omit the loaded field. Test the health fallback
+      # separately from the multi-model registry below.
+      for {health, accepted} <- [
+            {%{ok: true, model: "coding"}, true},
+            {%{ok: true, model: "other"}, false},
+            {%{ok: false, model: "coding"}, false},
+            {%{ok: true, model: "coding", loaded: false}, false}
+          ] do
+        stub.("curl", """
+        case "$*" in
+          */health) echo '#{JSON.encode!(health)}' ;;
+          *) echo '{"data":[{"id":"coding","owned_by":"mtplx"}]}' ;;
+        esac
+        """)
+
+        if accepted do
+          assert LocalHandoff.select_model!([]) == "mtplx/coding"
+          assert :ok = LocalHandoff.preflight!("mtplx/coding")
+        else
+          assert_raise RuntimeError, ~r/load the selected model/, fn ->
+            LocalHandoff.preflight!("mtplx/coding")
+          end
+        end
+      end
+
       stub.(
         "curl",
         ~s(echo '{"data":[{"id":"Publisher/Inkling","loaded":true,"owned_by":"mtplx"},{"id":"other","loaded":false,"owned_by":"mtplx"}]}')
