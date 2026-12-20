@@ -379,6 +379,23 @@ function validCheck(value, field) {
     text(value, field),
   );
 }
+// Compare critical counts first, then high, then moderate. Ignore optional polish.
+function stalledRepairs(rounds, report) {
+  const pair = rounds.slice(-2);
+  if (pair.length !== 2 || pair.some((r) => r.decision !== "repair")) return false;
+  function improved(before, after) {
+    for (const severity of severities) {
+      if (severity === "low") break;
+      const count = (r) => r.findings.filter((f) => f.severity === severity).length;
+      const delta = count(after) - count(before);
+      if (delta !== 0) return delta < 0;
+    }
+    return false;
+  }
+  const [first, second] = pair.map((r) => r.report);
+  return !improved(first, second) && !improved(second, report);
+}
+
 export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
   const { rounds, deadline, limit, budget } = state;
@@ -591,7 +608,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     evidence,
     diff,
     answers,
-    prior,
+    scope: "full",
+    prior: prior.slice(-1),
+    reservedIds: [...new Set(prior.flatMap((r) => r.findings.map((f) => f.id)))],
   };
   const remaining = deadline - now();
   requireThat(remaining > 0, "Review paused. Deadline reached");
@@ -708,7 +727,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
     }
+    const stalled = decision === "repair" && stalledRepairs(rounds, review.report);
     if (
+      stalled ||
       now() >= deadline ||
       state.spent > budget ||
       (decision === "repair" && rounds.length + 1 >= limit)
@@ -736,7 +757,9 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             ? "Review deadline reached"
             : rounds.length >= limit
               ? "Round limit reached"
-              : "Reviewer needs further evidence";
+              : stalled
+                ? "Three repair reviews without reduced blocker severity or count. Reassess scope and root causes before continuing"
+                : "Reviewer needs further evidence";
     }
     return round;
   }
@@ -752,7 +775,7 @@ function findingDetails(report) {
       f.id +
       "** · " +
       f.location +
-      "\n\n" +
+      " — " +
       f.problem +
       " " +
       f.fix +
@@ -823,6 +846,9 @@ export function messages(r) {
   items.push(
     [
       "**Reviewer" + prefix + " · " + r.decision + "**",
+      r.reviewFrom && r.reviewFrom !== r.base
+        ? "Repair review since " + r.reviewFrom.slice(0, 12)
+        : "",
       r.report.summary,
       ...r.report.assessments.map(
         (a) => "Criterion " + a.number + (a.verified ? " verified — " : " open — ") + a.basis,
@@ -1109,52 +1135,75 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         const input = read(join(root, "review-input.json"));
         requireThat(input.head === head && input.base === base, "Stale evidence");
         reason = "Inspect omitted, binary or submodule changes and the dedicated reviewer home.";
-        const inventory = git(
-          "diff-tree",
-          "--no-commit-id",
-          "-r",
-          "--raw",
-          "--no-renames",
-          "--ignore-submodules=none",
-          base,
-          head,
-          "--",
-        );
-        const diff = raw(
-          "diff",
-          "--no-color",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--no-renames",
-          "--ignore-submodules=none",
-          "--full-index",
-          "--src-prefix=a/",
-          "--dst-prefix=b/",
-          base,
-          head,
-          "--",
-        );
-        requireThat(
-          process.env.CODEX_HOME &&
-            inventory &&
-            !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
-            !/^Binary files .* differ$/m.test(diff) &&
-            inventory.split("\n").every((line, i) => {
-              const name = line.split("\t")[1];
-              return (
-                name &&
-                /^[a-zA-Z0-9_.\/ -]+$/.test(name) &&
-                Array.from(diff.matchAll(/^diff --git (.*)$/gm))[i]?.[1] ===
-                  "a/" + name + " b/" + name
-              );
-            }) &&
-            inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
-          "Unsupported snapshot",
-        );
+        function snapshot(from) {
+          const inventory = git(
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "--raw",
+            "--no-renames",
+            "--ignore-submodules=none",
+            from,
+            head,
+            "--",
+          );
+          const diff = raw(
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--full-index",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            from,
+            head,
+            "--",
+          );
+          requireThat(
+            process.env.CODEX_HOME &&
+              inventory &&
+              !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
+              !/^Binary files .* differ$/m.test(diff) &&
+              inventory.split("\n").every((line, i) => {
+                const name = line.split("\t")[1];
+                return (
+                  name &&
+                  /^[a-zA-Z0-9_.\/ -]+$/.test(name) &&
+                  Array.from(diff.matchAll(/^diff --git (.*)$/gm))[i]?.[1] ===
+                    "a/" + name + " b/" + name
+                );
+              }) &&
+              inventory.split("\n").length === diff.match(/^diff --git /gm)?.length,
+            "Unsupported snapshot",
+          );
+          return diff;
+        }
+        const diff = snapshot(base);
+        // Only a completed repair verdict establishes a baseline. Never trust a builder-supplied range.
+        const previous = state.rounds.at(-1);
+        let delta;
+        if (
+          previous?.decision === "repair" &&
+          previous.base === base &&
+          previous.criteriaHash === digest(input.criteria) &&
+          previous.head !== head &&
+          sha.test(previous.head)
+        ) {
+          git("merge-base", "--is-ancestor", previous.head, head);
+          delta = snapshot(previous.head);
+          requireThat(!sensitiveDiff(delta), "Inspect sensitive candidate diff before review");
+        }
         reason = "Restore draft status or reconcile the GitHub branch before review.";
         checkDraft(meta, base, head);
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
         round = await reviewRound(state, { ...input, diff }, async (options) => {
+          if (delta) {
+            options.packet.scope = "repair";
+            options.packet.from = previous.head;
+            options.packet.diff = delta;
+          }
           state.attempt.usageUnknown = true;
           state.attempt.builder = input.builder;
           state.attempt.builderModel = input.model;
@@ -1181,6 +1230,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           record({ session: response.session, tokens: response.tokens });
           return response;
         });
+        round.reviewFrom = delta ? previous.head : base;
         round.inputHash = digest(input);
       } catch (error) {
         state.stopped = true;

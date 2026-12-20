@@ -295,6 +295,7 @@ if(!args.includes("read-only")||!args.includes("shell_tool"))process.exit(1);
 const result=JSON.parse(fs.readFileSync(process.env.CODEX_HOME+"/response"));
 const packet=JSON.parse(fs.readFileSync(0,"utf8").split("\\n").slice(1).join("\\n"));
 fs.writeFileSync(process.env.CODEX_HOME+"/snapshot",packet.diff);
+fs.writeFileSync(process.env.CODEX_HOME+"/scope.json", JSON.stringify(packet));
 fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(result));
 console.log(JSON.stringify({type:"thread.started",thread_id:require("node:crypto").randomUUID()}));
 const injected=process.env.CODEX_HOME+"/injected";
@@ -990,6 +991,12 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         encoding: "utf8",
       }),
     );
+    const packet = JSON.parse(readFileSync(join(root, "scope.json")));
+    assert.equal(packet.scope, i ? "repair" : "full");
+    assert.equal(packet.prior.length, Math.min(i, 1));
+    assert.deepEqual(packet.reservedIds, ["F1", "F2"].slice(0, i));
+    assert.match(packet.diff, new RegExp("^-" + i + "$", "m"));
+    assert.match(packet.diff, new RegExp("^\\+" + (i + 1) + "$", "m"));
     assert.equal(preview.decision, i === 2 ? "pass" : "repair");
     if (i === 1) {
       const stale = join(root, "before-post");
@@ -2015,4 +2022,25 @@ test("logical assignments in descriptions and raw patches stop before transport"
     }).decision,
     "pass",
   );
+});
+
+test("three stalled reviews pause even when findings rotate, severity improvement resets the trend", () => {
+  for (const severity of ["moderate", "high"]) {
+    const s = state();
+    turn(s, report([finding("high")]));
+    turn(s, report([finding(severity, "F2")], ["F1"]), {
+      head: "c".repeat(40),
+      answers: { F1: answer("Protected retry") },
+    });
+    const third = turn(s, report([finding(severity, "F3")], ["F2"]), {
+      head: "d".repeat(40),
+      answers: { F2: answer("Fixed second retry") },
+    });
+    if (severity === "high") {
+      assert.equal(third.decision, "hold");
+      assert.match(third.reason, /Three repair reviews/);
+      assert.equal(s.stopped, true);
+      assert.equal(third.report.findings[0].id, "F3");
+    } else assert.equal(third.decision, "repair");
+  }
 });
