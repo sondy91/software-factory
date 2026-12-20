@@ -21,6 +21,8 @@ const privateContent =
 // Apply the same boundary to raw patches, criteria and every free-text field.
 function sensitiveRecord(value) {
   const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
+  if (/\b(?:set[-_ ]?)?cookie[s]?["']?\s*[:=]|(?:^|\s)--cookie(?:-jar)?(?:=|\s)/im.test(normalized))
+    return true;
   if (
     /["'](?:[\w.-]*)(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|access[_-]?key(?:[_-]?id)?)["']\s*[:=]/i.test(
       normalized,
@@ -796,48 +798,47 @@ export function requirePass(root, id, issue, base, head) {
 function openIds(last) {
   return last?.outstanding ?? (last?.report?.findings.map((f) => f.id).join(", ") || "none");
 }
+const baseMismatch = "Remote main changed. Reconcile the base and repeat independent review.";
 const draftMismatch = "Remote draft head changed. Reconcile the published and local revisions.";
 function checkDraft(meta, base, head) {
-  const rows = JSON.parse(
-    execFileSync(
-      "gh",
-      [
-        "pr",
-        "list",
-        "--repo",
-        meta.repo,
-        "--state",
-        "open",
-        "--head",
-        "factory-eval/" + meta.issue_id,
-        "--json",
-        "isDraft,isCrossRepository,baseRefName,baseRefOid,headRefOid",
-      ],
-      {
-        encoding: "utf8",
-        timeout: 15000,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          GH_TOKEN: process.env.GH_TOKEN,
-          GITHUB_TOKEN: process.env.GITHUB_TOKEN,
-        },
+  const github = (args) =>
+    execFileSync("gh", args, {
+      encoding: "utf8",
+      timeout: 15000,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        GH_TOKEN: process.env.GH_TOKEN,
+        GITHUB_TOKEN: process.env.GITHUB_TOKEN,
       },
-    ),
+    });
+  const rows = JSON.parse(
+    github([
+      "pr",
+      "list",
+      "--repo",
+      meta.repo,
+      "--state",
+      "open",
+      "--head",
+      "factory-eval/" + meta.issue_id,
+      "--json",
+      "isDraft,isCrossRepository,baseRefName,baseRefOid,headRefOid",
+    ]),
   );
   requireThat(
     Array.isArray(rows) &&
       rows.length <= 1 &&
       rows.every(
-        (p) =>
-          p.isDraft === true &&
-          p.isCrossRepository === false &&
-          p.baseRefName === "main" &&
-          p.baseRefOid === base,
+        (p) => p.isDraft === true && p.isCrossRepository === false && p.baseRefName === "main",
       ),
     "Reconcile PR",
   );
+  const currentBase = rows.length
+    ? rows[0].baseRefOid
+    : github(["api", "repos/" + meta.repo + "/git/ref/heads/main", "--jq", ".object.sha"]).trim();
+  requireThat(currentBase === base, baseMismatch);
   requireThat(!rows.length || rows[0].headRefOid === head, draftMismatch);
 }
 
@@ -1085,6 +1086,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Include a criterion-specific action, expected behavior and observed result",
             "Identify the affected location and record verification for each reply",
             "Specify distinct reproduction steps for each criterion",
+            baseMismatch,
             draftMismatch,
             "Malformed reviewer event",
             "Repeated disagreement. Operator decision required",
@@ -1171,7 +1173,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           message = "Restore the PR to draft.";
           checkDraft(meta, base, last.head);
         } catch (error) {
-          if (error.message === draftMismatch) message = draftMismatch;
+          if ([baseMismatch, draftMismatch].includes(error.message)) message = error.message;
           last.postedBodies = messages(last).slice(0, last.comments.length);
           last.deliveryHold = message;
           last.decision = "hold";

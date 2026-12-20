@@ -110,6 +110,8 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         run.unref();
         reject(error);
       }
+      let phase = "thread.started";
+      const activeItems = new Set();
       function consume(line) {
         const event = JSON.parse(line);
         if (
@@ -134,13 +136,26 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
           (event.item && !["reasoning", "agent_message"].includes(event.item.type))
         )
           throw Error("Malformed reviewer event");
+        if (event.type.startsWith("item.")) {
+          const id = event.item?.id;
+          if (phase !== "turn.completed" || typeof id !== "string" || !id) uncertain = true;
+          if (event.type === "item.started") {
+            if (activeItems.has(id)) uncertain = true;
+            activeItems.add(id);
+          } else if (event.type === "item.updated" && !activeItems.has(id)) uncertain = true;
+          else if (event.type === "item.completed") activeItems.delete(id);
+        } else if (event.type !== phase) uncertain = true;
+        if (event.type === "turn.started") phase = "turn.completed";
         if (event.type === "thread.started") {
+          phase = "turn.started";
           if (session || typeof event.thread_id !== "string")
             throw Error("Malformed reviewer event");
           session = event.thread_id;
           record({ session });
         }
         if (event.type === "turn.completed") {
+          if (activeItems.size) uncertain = true;
+          phase = "closed";
           if (tokens !== undefined) throw Error("Malformed reviewer event");
           if (
             ![event.usage?.input_tokens, event.usage?.output_tokens].every(
@@ -175,7 +190,8 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         try {
           if (status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
           if (buffer.trim()) consume(buffer);
-          if (uncertain) throw Error("Review failed or timed out. Reconcile before retry.");
+          if (uncertain || phase !== "closed")
+            throw Error("Review failed or timed out. Reconcile before retry.");
           if (!session || !Number.isSafeInteger(tokens) || tokens <= 0)
             throw Error("Malformed reviewer event");
           resolve();

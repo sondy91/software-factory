@@ -299,13 +299,19 @@ fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(re
 console.log(JSON.stringify({type:"thread.started",thread_id:require("node:crypto").randomUUID()}));
 const injected=process.env.CODEX_HOME+"/injected";
 const failure=fs.existsSync(injected)&&JSON.parse(fs.readFileSync(injected));
+if(!failure?.missingStart)console.log(JSON.stringify({type:"turn.started"}));
 if(failure?.before)console.log(JSON.stringify({type:failure.type}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:20,output_tokens:10}}));
-if(failure&&!failure.before)console.log(JSON.stringify({type:failure.type}));
+if(failure&&!failure.before&&failure.type)console.log(JSON.stringify({type:failure.type}));
 `,
     { mode: 0o700 },
   );
-  writeFileSync(join(root, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o700 });
+  write("prs", []);
+  writeFileSync(join(root, "main-sha"), base);
+  const ghReview = `#!/bin/sh
+if [ "$1" = api ]; then cat "$(dirname "$0")/main-sha"; else cat "$(dirname "$0")/prs"; fi
+`;
+  writeFileSync(join(root, "gh"), ghReview, { mode: 0o700 });
   const clean = join(root, "clean");
   mkdirSync(clean);
   const first = commit("9  \n");
@@ -356,6 +362,19 @@ globalThis.fetch=async(_,opts)=>{
       stdio: "pipe",
     });
   const creates = () => readFileSync(join(root, "creates"), "utf8").trim().split("\n");
+  const moved = join(root, "moved-base");
+  mkdirSync(moved);
+  for (const file of ["run.json", "independent-review.json", "review-input.json"])
+    write("moved-base/" + file, JSON.parse(readFileSync(join(clean, file))));
+  writeFileSync(join(root, "main-sha"), first);
+  assert.throws(
+    () => cli("scripts/review-loop.mjs", "post", moved, cleanPreview.approval),
+    /Preview the hold/,
+  );
+  const changedBase = JSON.parse(cli("scripts/review-loop.mjs", "show", moved));
+  assert.match(changedBase.comments[0], /Remote main changed/);
+  assert.ok(!existsSync(join(root, "creates")));
+  writeFileSync(join(root, "main-sha"), base);
   const changedDir = join(root, "changed-before-post");
   mkdirSync(changedDir);
   for (const file of ["run.json", "independent-review.json", "review-input.json"])
@@ -388,7 +407,7 @@ globalThis.fetch=async(_,opts)=>{
   assert.equal(requirePass(clean, id, issue, base, first), input.criteria);
   const sync = () =>
     cli("scripts/factory-preflight.mjs", "--review", id, issue, clean, base, first);
-  writeFileSync(join(root, "gh"), '#!/bin/sh\ncat "$(dirname "$0")/prs"\n');
+  writeFileSync(join(root, "gh"), ghReview);
   const pr = {
     isCrossRepository: false,
     headRefName: "factory-eval/" + id,
@@ -668,6 +687,25 @@ esac
       assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
       assert.throws(() => requirePass(dir, id, issue, base, first));
     }
+  for (const [n, failure] of [
+    { missingStart: true },
+    { missingStart: true, type: "turn.started" },
+    { type: "turn.started" },
+    { type: "item.completed" },
+  ].entries()) {
+    const scenario = "order" + n;
+    const dir = join(root, scenario);
+    mkdirSync(dir);
+    write(scenario + "/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
+    write(scenario + "/review-input.json", original);
+    write("response", report());
+    write("injected", failure);
+    const uncertain = JSON.parse(cli("scripts/review-loop.mjs", "run", dir));
+    rmSync(join(root, "injected"));
+    assert.equal(uncertain.decision, "hold");
+    assert.equal(JSON.parse(readFileSync(join(dir, "independent-review.json"))).spent, 30);
+    assert.throws(() => requirePass(dir, id, issue, base, first));
+  }
   const malformedDir = join(root, "malformed");
   mkdirSync(malformedDir);
   write("malformed/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -793,6 +831,7 @@ esac
 const fs=require("node:fs");
 fs.readFileSync(0);
 console.log(JSON.stringify({type:"thread.started",thread_id:"live-reviewer"}));
+console.log(JSON.stringify({type:"turn.started"}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:30,output_tokens:11}}));
 setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500);
 `,
@@ -878,7 +917,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       assert.equal(execute("continue", execute("show").continuation).outstanding, "F2");
     }
     if (i === 1)
-      for (const fault of ["promotion", "missing", "changed", "remote", "criteria"]) {
+      for (const fault of ["promotion", "missing", "changed", "remote", "criteria", "base"]) {
         const recovery = join(root, "recovery-" + fault);
         mkdirSync(recovery);
         for (const file of ["run.json", "independent-review.json", "review-input.json"])
@@ -893,6 +932,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
         const sent = loadRecovery().pending;
         assert.equal(sent.parentId, loadRecovery().thread);
         if (fault === "promotion") write("prs", [{ ...pr, isDraft: false }]);
+        else if (fault === "base") writeFileSync(join(root, "main-sha"), first);
         else if (fault === "criteria") write("changed-description", true);
         else if (fault === "remote") write("prs", [{ ...pr, isDraft: true, headRefOid: base }]);
         else if (fault === "missing") {
@@ -912,14 +952,17 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
           paused.comments[1],
           fault === "promotion"
             ? /Restore the PR to draft/
-            : fault === "criteria"
-              ? /Linear acceptance criteria changed/
-              : fault === "remote"
-                ? /Remote draft head changed/
-                : /Checkout changed/,
+            : fault === "base"
+              ? /Remote main changed/
+              : fault === "criteria"
+                ? /Linear acceptance criteria changed/
+                : fault === "remote"
+                  ? /Remote draft head changed/
+                  : /Checkout changed/,
         );
         assert.match(paused.comments[1], /prior snapshot.*F2.*file.*problem.*fix.*Verify — test/s);
         postCLI(paused.approval);
+        if (fault === "base") writeFileSync(join(root, "main-sha"), base);
         if (fault === "criteria") rmSync(join(root, "changed-description"));
         const comments = loadRecovery().rounds.at(-1).comments;
         assert.equal(comments.length, 2);
@@ -1647,6 +1690,7 @@ test("access keys and serialized conversations cannot enter review or public fee
   });
   for (const value of [
     ...encoded,
+    ...["Cookie", "Set-Cookie"].map((name) => name + ": session=private-sentinel"),
     ["AWS", "SECRET", "ACCESS", "KEY"].join("_") + "=private-sentinel",
     record,
     JSON.stringify(record),
