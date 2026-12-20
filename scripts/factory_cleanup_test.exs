@@ -117,106 +117,120 @@ defmodule FactoryCleanupTest do
     %{home: home, root: root, d: d, r: r, p: p, s: s, evidence: evidence}
   end
 
-  @tag command: true
-  test "reconciliation command checks live processes and external evidence before retirement",
-       c do
-    home = c.home
-    tip = c.evidence.approved_head
-    release = Path.dirname(c.root) <> "/service/revisions/keep"
-    File.mkdir_p!(release)
-    File.write!(release <> "/fixture", "keep")
+  for linked <- [false, true] do
+    @tag command: true, linked: linked
+    test "reconciliation command checks live processes and external evidence before retirement linked=#{linked}",
+         c do
+      refs = git(c.r <> "/upstream", ["show-ref"])
+      unrelated = c.home <> "/unrelated"
+      git(c.home, ["clone", "--no-local", c.r <> "/upstream", unrelated])
+      unrelated_head = git(unrelated, ["rev-parse", "HEAD"])
+      home = c.home
+      tip = c.evidence.approved_head
+      release = Path.dirname(c.root) <> "/service/revisions/keep"
+      File.mkdir_p!(release)
+      File.write!(release <> "/fixture", "keep")
 
-    protected = [
-      c.r <> "/local-handoff.json",
-      Path.dirname(c.root) <> "/service/revisions/rollback/keep",
-      home <> "/shared-tools/keep"
-    ]
+      protected = [
+        c.r <> "/local-handoff.json",
+        Path.dirname(c.root) <> "/service/revisions/rollback/keep",
+        home <> "/shared-tools/keep"
+      ]
 
-    for file <- protected do
-      File.mkdir_p!(Path.dirname(file))
-      File.write!(file, "keep")
+      for file <- protected do
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, "keep")
+      end
+
+      save(home <> "/pr", [
+        %{
+          number: 1,
+          isCrossRepository: false,
+          headRefName: @branch,
+          headRefOid: tip,
+          baseRefName: "main",
+          state: "MERGED",
+          mergedAt: "2026-01-02T00:00:00Z",
+          mergeCommit: %{oid: c.evidence.merge_sha},
+          commits: [%{oid: tip}],
+          latestReviews: [
+            %{state: "APPROVED", commit: %{oid: tip}, submittedAt: "2026-01-01T00:00:00Z"}
+          ],
+          statusCheckRollup: [
+            %{name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS"}
+          ],
+          body:
+            "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `#{tip}`\n\n## Operator-reviewed test evidence\n\nFixture passed"
+        }
+      ])
+
+      save(home <> "/compare", %{merge_base_commit: %{sha: c.evidence.merge_sha}})
+
+      File.write!(home <> "/gh", ~S"""
+      #!/bin/sh
+      if [ "$1" = api ]; then cat "$HOME/compare"; else cat "$HOME/pr"; fi
+      """)
+
+      File.chmod!(home <> "/gh", 0o700)
+
+      File.write!(home <> "/fixture.mjs", ~S"""
+      import fs from 'node:fs';
+      globalThis.fetch=async()=>Response.json({data:{issues:{nodes:[JSON.parse(fs.readFileSync(process.env.HOME+"/issue"))]}}});
+      """)
+
+      issue = fn state ->
+        save(home <> "/issue", %{
+          id: @id,
+          identifier: "AS-999",
+          team: %{id: "55b59153-cdcb-427a-aed2-52a5e1c475bb"},
+          project: %{id: c.evidence.project},
+          assignee: %{id: c.evidence.owner},
+          state: %{name: state},
+          inverseRelations: %{nodes: [], pageInfo: %{hasNextPage: false}}
+        })
+      end
+
+      run = fn ->
+        {out, 0} =
+          System.cmd("elixir", [Path.join(__DIR__, "factory_cleanup.exs"), "--reconcile"],
+            env: [
+              {"HOME", home},
+              {"PATH", home <> ":" <> System.get_env("PATH")},
+              {"NODE_OPTIONS", "--import=" <> home <> "/fixture.mjs"},
+              {"LINEAR_API_KEY", "fixture"},
+              {"FACTORY_CLEANUP_TEST", nil}
+            ]
+          )
+
+        JSON.decode!(out)
+      end
+
+      issue.("In Progress")
+      assert run.()["decision"] == "hold"
+      issue.("Done")
+
+      File.open!(c.p <> "/file", [:read], fn _ ->
+        assert run.()["reason"] == "active process or process inspection failed"
+      end)
+
+      assert File.dir?(c.p)
+      result = run.()
+      assert result["decision"] == "removed", inspect(result)
+      refute File.exists?(c.p)
+      assert File.regular?(c.r <> "/commit.json")
+      assert File.read!(release <> "/fixture") == "keep"
+      for file <- protected, do: assert(File.read!(file) == "keep")
+
+      if c.linked do
+        assert git(c.s, ["branch", "--list", @branch]) == ""
+      else
+        admin = c.r <> "/cleanup-retired/administration"
+        assert git(c.r, ["--git-dir=" <> admin, "branch", "--list", @branch]) == ""
+      end
+
+      assert git(c.r <> "/upstream", ["show-ref"]) == refs
+      assert git(unrelated, ["rev-parse", "HEAD"]) == unrelated_head
     end
-
-    save(home <> "/pr", [
-      %{
-        number: 1,
-        isCrossRepository: false,
-        headRefName: @branch,
-        headRefOid: tip,
-        baseRefName: "main",
-        state: "MERGED",
-        mergedAt: "2026-01-02T00:00:00Z",
-        mergeCommit: %{oid: c.evidence.merge_sha},
-        commits: [%{oid: tip}],
-        latestReviews: [
-          %{state: "APPROVED", commit: %{oid: tip}, submittedAt: "2026-01-01T00:00:00Z"}
-        ],
-        statusCheckRollup: [
-          %{name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS"}
-        ],
-        body:
-          "Linear issue: https://linear.app/austins-personal-workspace/issue/AS-999\n\nOperator-created commit: `#{tip}`\n\n## Operator-reviewed test evidence\n\nFixture passed"
-      }
-    ])
-
-    save(home <> "/compare", %{merge_base_commit: %{sha: c.evidence.merge_sha}})
-
-    File.write!(home <> "/gh", ~S"""
-    #!/bin/sh
-    if [ "$1" = api ]; then cat "$HOME/compare"; else cat "$HOME/pr"; fi
-    """)
-
-    File.chmod!(home <> "/gh", 0o700)
-
-    File.write!(home <> "/fixture.mjs", ~S"""
-    import fs from 'node:fs';
-    globalThis.fetch=async()=>Response.json({data:{issues:{nodes:[JSON.parse(fs.readFileSync(process.env.HOME+"/issue"))]}}});
-    """)
-
-    issue = fn state ->
-      save(home <> "/issue", %{
-        id: @id,
-        identifier: "AS-999",
-        team: %{id: "55b59153-cdcb-427a-aed2-52a5e1c475bb"},
-        project: %{id: c.evidence.project},
-        assignee: %{id: c.evidence.owner},
-        state: %{name: state},
-        inverseRelations: %{nodes: [], pageInfo: %{hasNextPage: false}}
-      })
-    end
-
-    run = fn ->
-      {out, 0} =
-        System.cmd("elixir", [Path.join(__DIR__, "factory_cleanup.exs"), "--reconcile"],
-          env: [
-            {"HOME", home},
-            {"PATH", home <> ":" <> System.get_env("PATH")},
-            {"NODE_OPTIONS", "--import=" <> home <> "/fixture.mjs"},
-            {"LINEAR_API_KEY", "fixture"},
-            {"FACTORY_CLEANUP_TEST", nil}
-          ]
-        )
-
-      JSON.decode!(out)
-    end
-
-    issue.("In Progress")
-    assert run.()["decision"] == "hold"
-    issue.("Done")
-
-    File.open!(c.p <> "/file", [:read], fn _ ->
-      assert run.()["reason"] == "active process or process inspection failed"
-    end)
-
-    assert File.dir?(c.p)
-    result = run.()
-    assert result["decision"] == "removed", inspect(result)
-    refute File.exists?(c.p)
-    assert File.regular?(c.r <> "/commit.json")
-    assert File.read!(release <> "/fixture") == "keep"
-    for file <- protected, do: assert(File.read!(file) == "keep")
-    admin = c.r <> "/cleanup-retired/administration"
-    assert git(c.r, ["--git-dir=" <> admin, "branch", "--list", @branch]) == ""
   end
 
   for linked <- [false, true] do
@@ -279,7 +293,8 @@ defmodule FactoryCleanupTest do
       inode: File.lstat!(c.s <> "/.git").inode,
       tip: c.evidence.approved_head,
       kind: "linked",
-      work_inode: File.lstat!(c.p).inode
+      work_inode: File.lstat!(c.p).inode,
+      registration: File.lstat!(git(c.p, ["rev-parse", "--absolute-git-dir"])).inode
     })
 
     File.mkdir!(c.r <> "/cleanup-retired")
@@ -365,6 +380,63 @@ defmodule FactoryCleanupTest do
 
     File.write!(c.p <> "/file", "edited")
     assert sweep(c).decision == :hold
+  end
+
+  @tag linked: true
+  test "a clean replacement cannot inherit the earlier preview or pending plan", c do
+    plan = sweep(c)
+    original = File.lstat!(c.p).inode
+    reg = File.lstat!(git(c.p, ["rev-parse", "--absolute-git-dir"])).inode
+    File.rename!(c.p, c.r <> "/original")
+    File.cp_r!(c.r <> "/original", c.p)
+    assert sweep(c, [plan.token]).decision == :remove
+    assert sweep(c).token != plan.token
+
+    save(c.r <> "/cleanup.pending", %{
+      inode: File.lstat!(c.s <> "/.git").inode,
+      tip: c.evidence.approved_head,
+      kind: "linked",
+      work_inode: original,
+      registration: reg
+    })
+
+    assert sweep(c).decision == :hold
+    assert File.dir?(c.p)
+  end
+
+  for step <- [:files, :admin, :deleted] do
+    @tag step: step
+    test "resume clone retirement after #{step}", c do
+      save(c.r <> "/cleanup.pending", %{
+        inode: File.lstat!(c.p <> "/.git").inode,
+        tip: c.evidence.approved_head,
+        kind: "clone",
+        work_inode: File.lstat!(c.p).inode,
+        config: Base.encode16(:crypto.hash(:sha256, File.read!(c.p <> "/.git/config")))
+      })
+
+      archive = c.r <> "/cleanup-retired"
+      File.mkdir!(archive)
+      File.rename!(c.p, archive <> "/files")
+      admin = archive <> "/administration"
+      if c.step != :files, do: File.rename!(archive <> "/files/.git", admin)
+
+      if c.step == :deleted,
+        do:
+          git(c.r, [
+            "--git-dir=" <> admin,
+            "update-ref",
+            "-d",
+            "refs/heads/" <> @branch,
+            c.evidence.approved_head
+          ])
+
+      plan = sweep(c)
+      assert plan.kind == :retired
+      assert sweep(c, [plan.token]).decision == :removed
+      assert git(c.r, ["--git-dir=" <> admin, "branch", "--list", @branch]) == ""
+      assert File.read!(archive <> "/files/file") == "test"
+    end
   end
 
   test "resume a verified quarantined clone", c do

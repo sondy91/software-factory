@@ -271,6 +271,52 @@ defmodule FactoryCleanup do
     path = if absent(staged), do: p, else: staged
     ref = "refs/heads/" <> b
 
+    pending = Path.join(r, "cleanup.pending")
+    record = if absent(pending), do: %{}, else: read(pending)
+
+    if absent(path) and record["kind"] == "clone" do
+      retired_clone!(r, record, tip, ref, evidence)
+    else
+      verify_checkout!(path, staged, scratch, r, p, ref, tip, base, id, key, evidence)
+    end
+  end
+
+  defp retired_clone!(r, record, tip, ref, evidence) do
+    archive = dir(Path.join(r, "cleanup-retired"))
+    files = dir(Path.join(archive, "files"))
+    nested = Path.join(files, ".git")
+    admin = Path.join(archive, "administration")
+    check(absent(admin) != absent(nested), "ambiguous retired metadata")
+    meta = dir(if absent(admin), do: nested, else: admin)
+
+    check(
+      record["tip"] == tip and record["work_inode"] == File.lstat!(files).inode and
+        record["inode"] == File.lstat!(meta).inode,
+      "retired clone identity changed"
+    )
+
+    check(
+      absent(Path.join(meta, "commondir")) and absent(Path.join(meta, "worktrees")) and
+        absent(Path.join(meta, "config.worktree")) and
+        File.lstat!(Path.join(meta, "config")).type == :regular and
+        record["config"] == config_digest(meta),
+      "retired configuration changed"
+    )
+
+    verify_ref_storage!(meta, ref)
+    check(Path.wildcard(meta <> "/**/*.lock", match_dot: true) == [], "Git lock")
+
+    refs =
+      git(r, ["--git-dir=" <> meta, "for-each-ref", "--format=%(objectname) %(refname)", ref])
+
+    check(refs in ["", tip <> " " <> ref], "retired branch changed")
+    {:retired, files, meta, record, evidence}
+  end
+
+  defp config_digest(meta),
+    do: :crypto.hash(:sha256, File.read!(Path.join(meta, "config"))) |> Base.encode16()
+
+  defp verify_checkout!(path, staged, scratch, r, p, ref, tip, base, id, key, evidence) do
     kind =
       cond do
         absent(path) -> :stale
@@ -386,6 +432,19 @@ defmodule FactoryCleanup do
       else
         []
       end
+
+    work_inode = if kind in [:linked, :clone], do: File.lstat!(path).inode
+    reg_inode = if registration != [], do: File.lstat!(hd(registration)).inode
+
+    if not absent(pending) do
+      record = read(pending)
+
+      if kind == :linked or (kind == :clone and Map.has_key?(record, "work_inode")),
+        do: check(record["work_inode"] == work_inode, "replacement worktree")
+
+      if registration != [],
+        do: check(record["registration"] == reg_inode, "replacement registration")
+    end
 
     for location <- [meta | registration],
         file <-
@@ -510,7 +569,7 @@ defmodule FactoryCleanup do
       end
     end
 
-    {kind, path, repo, File.lstat!(meta).inode, evidence}
+    {kind, path, repo, {inode, work_inode, reg_inode}, evidence}
   end
 
   defp preserved?("!! .factory-worker-report.json", path, r, key) do
@@ -601,7 +660,35 @@ defmodule FactoryCleanup do
     end
   end
 
-  defp remove!({kind, path, repo, inode, evidence}, item, r, verify, root) do
+  defp remove!({:retired, files, meta, record, _} = plan, item, r, verify, root) do
+    check(verify.() == plan, "retired plan changed")
+
+    exclusive!(root, fn ->
+      admin = Path.join(Path.dirname(files), "administration")
+
+      if meta != admin do
+        check(absent(admin), "archive changed")
+        File.rename!(meta, admin)
+      end
+
+      ref = "refs/heads/" <> item.branch
+      check(File.lstat!(dir(admin)).inode == record["inode"], "retired repository changed")
+      verify_ref_storage!(admin, ref)
+
+      if git(r, ["--git-dir=" <> admin, "for-each-ref", "--format=%(refname)", ref]) == ref,
+        do: git(r, ["--git-dir=" <> admin, "update-ref", "--no-deref", "-d", ref, item.tip])
+
+      File.write!(Path.join(r, "cleanup.done"), item.tip, [:exclusive])
+    end)
+  end
+
+  defp remove!(
+         {kind, path, repo, {inode, work_inode, reg_inode} = identity, evidence},
+         item,
+         r,
+         verify,
+         root
+       ) do
     pending = Path.join(r, "cleanup.pending")
 
     if absent(pending),
@@ -612,7 +699,9 @@ defmodule FactoryCleanup do
             inode: inode,
             tip: item.tip,
             kind: kind,
-            work_inode: if(kind == :linked, do: File.lstat!(path).inode)
+            work_inode: work_inode,
+            registration: reg_inode,
+            config: if(kind == :clone, do: config_digest(Path.join(repo, ".git")))
           }),
           [
             :exclusive,
@@ -623,10 +712,10 @@ defmodule FactoryCleanup do
     if kind == :clone do
       staged = Path.join(r, "cleanup.clone")
       if path != staged, do: exclusive!(root, fn -> File.rename!(path, staged) end)
-      check(verify.() == {:clone, staged, staged, inode, evidence}, "quarantine changed")
+      check(verify.() == {:clone, staged, staged, identity, evidence}, "quarantine changed")
       # Preserve all administrative data, including nested operator files outside the index.
       compare = archive_admin!(r, Path.join(staged, ".git"))
-      check(verify.() == {:clone, staged, staged, inode, evidence}, "changed during archive")
+      check(verify.() == {:clone, staged, staged, identity, evidence}, "changed during archive")
 
       exclusive!(root, fn ->
         compare.()
@@ -645,15 +734,25 @@ defmodule FactoryCleanup do
               do: folder
 
         compare = archive_admin!(r, reg)
-        check(verify.() == {kind, path, repo, inode, evidence}, "changed during archive")
+        check(verify.() == {kind, path, repo, identity, evidence}, "changed during archive")
 
         exclusive!(root, fn ->
           compare.()
+
+          check(
+            File.lstat!(dir(reg)).inode == reg_inode and
+              (kind != :linked or File.lstat!(dir(path)).inode == work_inode),
+            "replacement during archive"
+          )
+
           retire!(r, if(kind == :linked, do: path), reg)
         end)
       end
 
-      check(verify.() == {:branch, path, repo, inode, evidence}, "branch no longer safe")
+      check(
+        verify.() == {:branch, path, repo, {inode, nil, nil}, evidence},
+        "branch no longer safe"
+      )
 
       exclusive!(root, fn ->
         verify_ref_storage!(dir(Path.join(repo, ".git")), "refs/heads/" <> item.branch)
