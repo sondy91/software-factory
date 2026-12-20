@@ -126,12 +126,12 @@ test("denies stale claims and unsafe reviews before making a mutation", async ()
   }
   const reviewed = transitionIssue({ state: { name: "In Review" } });
   let reads = 0;
-  assert.equal(
-    await transition(issueId, "AS-999", "review", token, "writer", async () => {
+  await assert.rejects(
+    transition(issueId, "AS-999", "review", token, "writer", async () => {
       reads++;
       return reply([reviewed])();
     }),
-    "In Review",
+    /Independent review required/,
   );
   assert.equal(reads, 1);
 });

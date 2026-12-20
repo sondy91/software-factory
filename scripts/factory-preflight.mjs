@@ -221,9 +221,9 @@ export async function transition(
     throw new Error("Linear issue identity, project or owner does not match the run.");
   }
 
-  if (!claim && issue.state?.name === to) return to;
+  const synchronized = !claim && issue.state?.name === to;
   if (
-    issue.state?.name !== from ||
+    (!synchronized && issue.state?.name !== from) ||
     blocked(issue) ||
     (claim && eligibility(issue, "queue").length !== 0)
   ) {
@@ -241,6 +241,7 @@ export async function transition(
     if (requirePass(root, issueId, identifier, base, head) !== issue.description)
       throw Error("Linear criteria changed");
     confirmPR(issueId, identifier, base, head);
+    if (synchronized) return to;
   }
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;

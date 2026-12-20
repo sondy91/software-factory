@@ -11,6 +11,7 @@ function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
+const embeddedCredentials = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i;
 const httpCredentials =
   /\b(?:curl|wget)\b[^\r\n]*?(?:[\s"']-(?:[a-z]*[uUp]|-user(?:name)?|-proxy-user|-oauth2-bearer)|:\/\/[^\s/]+@)/i;
 const privateArgument =
@@ -20,6 +21,7 @@ const privateContent =
 function sensitiveDiff(diff) {
   // Inspect the actual diff including context and removals. Never redact a reviewed patch.
   return (
+    embeddedCredentials.test(diff) ||
     httpCredentials.test(diff) ||
     privateArgument.test(diff) ||
     /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?:["'\x60][^"'\x60\s]+|(?!token\s*[,;])[a-z0-9_-]{4,}(?=\s|$|[,;]))|(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
@@ -42,6 +44,7 @@ function text(value, field = "reviewer text") {
       value.trim() &&
       value.length <= 1200 &&
       !privateContent.test(value) &&
+      !embeddedCredentials.test(value) &&
       !httpCredentials.test(value) &&
       !privateArgument.test(value) &&
       !credential.test(value) &&
@@ -209,7 +212,27 @@ function evidenceKey(entries) {
 }
 function covers(conditions, statement) {
   const words = new Set(statement.toLowerCase().split(/[^a-z0-9_-]+/));
-  return conditions.every((terms) => terms.length && terms.every((t) => words.has(t)));
+  return conditions.every(
+    (terms) =>
+      terms.length &&
+      terms.filter((t) => words.has(t)).length >=
+        Math.min(terms.length, Math.max(2, Math.ceil(terms.length / 3))) &&
+      terms
+        .filter((t) =>
+          [
+            "id",
+            "identity",
+            "identifier",
+            "original",
+            "revision",
+            "count",
+            "content",
+            "path",
+            "state",
+          ].includes(t),
+        )
+        .every((t) => words.has(t)),
+  );
 }
 function distinctKey(value) {
   return value.toLowerCase().replace(/[\d\s\W_]+/g, "");
@@ -242,6 +265,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   );
   requireThat(
     !privateContent.test(criteria) &&
+      !embeddedCredentials.test(criteria) &&
       !httpCredentials.test(criteria) &&
       !privateArgument.test(criteria) &&
       !credential.test(criteria),
@@ -269,35 +293,38 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     } else {
       requireThat(items.length && /^\s+\S/.test(line) && !/^\s*[-*+]\s/.test(line), ambiguous);
       items[items.length - 1] += " " + line.trim();
-      const terms = line.toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
-      conditions
-        .at(-1)
-        .push(
-          terms.filter(
-            (t) =>
-              ![
-                "and",
-                "then",
-                "if",
-                "it",
-                "or",
-                "the",
-                "a",
-                "an",
-                "in",
-                "to",
-                "is",
-                "be",
-                "of",
-                "must",
-                "should",
-                "with",
-                "on",
-                "for",
-              ].includes(t),
-          ),
-        );
     }
+    const terms = (bullet?.[1] ?? line).toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
+    const anchors = terms.filter(
+      (t) =>
+        ![
+          "and",
+          "then",
+          "if",
+          "it",
+          "or",
+          "the",
+          "a",
+          "an",
+          "in",
+          "to",
+          "is",
+          "be",
+          "of",
+          "must",
+          "should",
+          "with",
+          "on",
+          "for",
+          "preserve",
+          "retain",
+          "test",
+          "verify",
+          "check",
+          "confirm",
+        ].includes(t),
+    );
+    conditions.at(-1).push(anchors);
   }
   const count = items.length;
   requireThat(
@@ -328,8 +355,11 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       "Provide distinct observed results for each criterion",
     );
     requireThat(
-      covers(conditions[i], entry.result),
-      "Verify every continuation condition in the observation and assessment",
+      covers(conditions[i], entry.result) &&
+        (!/\b(?:original (?:id|identifier)|preserve (?:the )?(?:id|identity))\b/i.test(items[i]) ||
+          (measurement(entry.result)[1].endsWith(".id") &&
+            measurement(entry.result)[2].length >= 3)),
+      "Verify every acceptance condition in the observation and assessment",
     );
     observed.add(distinctKey(entry.result));
   }
@@ -572,7 +602,7 @@ export function messages(r) {
     ];
   }
   const items = [];
-  if (r.number > 1 && r.answers && !r.interrupted)
+  if (r.number > 1 && r.answers)
     items.push(
       "**Builder" +
         prefix +
@@ -592,6 +622,15 @@ export function messages(r) {
         "\n\nChecks — " +
         r.evidence.map((entry, i) => i + 1 + ". " + entry.check + " — " + entry.result).join("\n"),
     );
+  if (r.interrupted)
+    return [
+      [
+        "**Controller" + prefix + " · hold**",
+        r.intervention,
+        "No independent disposition. Submitted builder evidence only.",
+        ...items,
+      ].join("\n\n"),
+    ];
   if (r.intervention) return [...items, "**Controller" + prefix + " · hold**\n\n" + r.intervention];
   const details = findingDetails(r.report);
   if (r.report.resolved.length) details.unshift("Verified fixes — " + r.report.resolved.join(", "));
@@ -972,7 +1011,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Reply to each blocking finding",
             "Inspect sensitive candidate diff before review",
             "Use a single acceptance list with indented continuation lines",
-            "Verify every continuation condition in the observation and assessment",
+            "Verify every acceptance condition in the observation and assessment",
             "Unsafe criterion text",
             "Unknown reply",
             "Unsafe or missing reviewer text",

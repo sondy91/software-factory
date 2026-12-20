@@ -15,13 +15,13 @@ const input = {
   issue: "AS-103",
   head: "b".repeat(40),
   base: "a".repeat(40),
-  criteria: "## Acceptance criteria\n* Test behavior",
+  criteria: "## Acceptance criteria\n* Receipt",
   builder: "builder",
   model: "builderModel",
   diff: "patch",
   evidence: [
     {
-      criterion: "Test behavior",
+      criterion: "Receipt",
       target: "receipt.json",
       expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
       check: "node --test",
@@ -213,7 +213,7 @@ test("unchanged dispute requires fresh evidence and cannot repeat", () => {
     answers,
     evidence: [
       {
-        criterion: "Test behavior",
+        criterion: "Receipt",
         target: "receipt.json",
         expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
         check: "fixture repeat behavior",
@@ -325,7 +325,7 @@ const exec=cp.execFileSync;
 cp.execFileSync=(file,...args)=>file==="/usr/bin/security"?"fixture":exec(file,...args);
 syncBuiltinESMExports();
 const root=process.env.CODEX_HOME;
-const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:${JSON.stringify(input.criteria)},project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
+const selected={id:${JSON.stringify(id)},identifier:"AS-103",description:fs.existsSync(root+"/changed-description")?"changed":${JSON.stringify(input.criteria)},project:{id:"eb5a33c5-cf4e-4c51-8c61-fe60d117b537"},team:{id:"55b59153-cdcb-427a-aed2-52a5e1c475bb",states:{nodes:[{name:"In Review",id:"66666666-6666-6666-6666-666666666666"}],pageInfo:{hasNextPage:false}}},assignee:{id:"5d1cde63-c19f-4de7-b168-031ea547bee4"},state:{name:fs.existsSync(root+"/writes")?"In Review":"In Progress"},inverseRelations:{nodes:[],pageInfo:{hasNextPage:false}}};
 globalThis.fetch=async(_,opts)=>{
  const {query,variables}=JSON.parse(opts.body);
  if(query.includes("ReviewReceipt"))return Response.json({data:{comment:JSON.parse(fs.readFileSync(root+"/"+variables.id))}});
@@ -460,6 +460,16 @@ esac
   }
   write("coordinator/independent-review.json", approved);
   assert.match(invoke(), /Linear In Review/);
+  assert.match(invoke(), /Linear In Review/);
+  write("changed-description", true);
+  assert.throws(invoke, /criteria changed/);
+  rmSync(join(root, "changed-description"));
+  write("coordinator/independent-review.json", { ...approved, stopped: true });
+  assert.throws(invoke, /Independent review required/);
+  write("coordinator/independent-review.json", approved);
+  write("prs", [{ ...pr, isDraft: true }]);
+  assert.throws(invoke, /matching ready PR/);
+  write("prs", [{ ...pr, isDraft: false }]);
   assert.match(invoke(), /Linear In Review/);
   const coordinatorScript = readFileSync(join(root, "gh"), "utf8");
   function denyActual(dir) {
@@ -725,6 +735,13 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       assert.equal(saved.builderModel, input.model);
       assert.equal(saved.attempt, attempt.id);
       assert.equal(saved.comments.length, 1);
+      const interruptedBody = JSON.parse(readFileSync(join(root, saved.comments[0]))).body;
+      assert.match(
+        interruptedBody,
+        /Reviewer interrupted.*Open findings — F1.*No independent disposition.*Guarded update.*node --test.*original ID/s,
+      );
+      assert.equal(interruptedBody.split("Guarded update").length, 2);
+      assert.throws(() => requirePass(crash, id, issue, base, head));
       assert.equal(
         JSON.parse(readFileSync(join(root, saved.comments[0]))).parent.id,
         readCrash().thread,
@@ -963,12 +980,12 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   const first = input.evidence[0];
   const second = {
     ...first,
-    criterion: "Second",
+    criterion: "Restored entry",
     workflow:
       "Restart and read the saved entry in receipt.json from disk after one restart [process.restart=1]",
     result: "Restart restored the original entry from receipt.json [receipt.entry=1]",
   };
-  const patch = { criteria: input.criteria + "\n* Second", evidence: [first, second] };
+  const patch = { criteria: input.criteria + "\n* Restored entry", evidence: [first, second] };
   const assessment = report().assessments[0];
   const complete = {
     ...report(),
@@ -986,14 +1003,11 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
   assert.equal(turn(state(), complete, patch).decision, "pass");
   const multiline = {
     ...patch,
-    criteria: input.criteria + "\n  and retain the original ID\n+ Second",
+    criteria: input.criteria + "\n  and retain the original ID\n+ Restored entry",
   };
   assert.throws(() => turn(state(), complete, multiline), /distinct observed/);
-  multiline.evidence = [
-    { ...first, criterion: "Test behavior and retain the original ID" },
-    second,
-  ];
-  assert.throws(() => turn(state(), complete, multiline), /continuation condition/);
+  multiline.evidence = [{ ...first, criterion: "Receipt and retain the original ID" }, second];
+  assert.throws(() => turn(state(), complete, multiline), /acceptance condition/);
   multiline.evidence[0] = {
     ...multiline.evidence[0],
     workflow:
@@ -1014,9 +1028,19 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     ],
   };
   assert.equal(turn(state(), verified, multiline).decision, "pass");
+  const standalone = {
+    criteria: "## Acceptance criteria\n* Preserve the original ID",
+    evidence: [{ ...first, criterion: "Preserve the original ID" }],
+  };
+  assert.throws(() => turn(state(), report(), standalone), /acceptance condition/);
+  standalone.evidence = [{ ...multiline.evidence[0], criterion: "Preserve the original ID" }];
+  assert.equal(
+    turn(state(), { ...report(), assessments: [verified.assessments[0]] }, standalone).decision,
+    "pass",
+  );
   const nested = {
     ...patch,
-    criteria: input.criteria + "\n### Recovery\n+ Second\n## Notes\nNot part of acceptance",
+    criteria: input.criteria + "\n### Recovery\n+ Restored entry\n## Notes\nNot part of acceptance",
   };
   assert.throws(() => turn(state(), report(), { criteria: nested.criteria }), /one result/);
   assert.equal(turn(state(), complete, nested).decision, "pass");
@@ -1206,8 +1230,8 @@ test("private extras, generic measurements and contradictory repairs never reach
         state(),
         {
           ...input,
-          criteria: input.criteria + "\n* Second",
-          evidence: [input.evidence[0], { ...bad, criterion: "Second" }],
+          criteria: input.criteria + "\n* Restored entry",
+          evidence: [input.evidence[0], { ...bad, criterion: "Restored entry" }],
         },
         spy,
       ),
@@ -1271,7 +1295,7 @@ test("prefixed credential assignments and generic scores fail before transport",
   }
   const evidence = ["fixture.test", "another.test"].map((target, i) => ({
     target,
-    criterion: i ? "Second" : "Test behavior",
+    criterion: i ? "Restored entry" : "Receipt",
     workflow: "Run " + target + " and inspect its score after two attempts [post.attempts=2]",
     expected: "The " + target + " score should be acceptable [fixture.score=1]",
     result: "The " + target + " score was acceptable [fixture.score=1]",
@@ -1279,7 +1303,11 @@ test("prefixed credential assignments and generic scores fail before transport",
   }));
   assert.throws(
     () =>
-      reviewRound(state(), { ...input, criteria: input.criteria + "\n* Second", evidence }, spy),
+      reviewRound(
+        state(),
+        { ...input, criteria: input.criteria + "\n* Restored entry", evidence },
+        spy,
+      ),
     /criterion-specific/,
   );
   assert.equal(calls, 0);
@@ -1359,9 +1387,21 @@ test("private command arguments stop before transport and generic ratings cannot
     );
     assert.throws(() => turn(state(), { ...report(), summary: argument }), /reviewer text/);
   }
+  for (const prefix of ["+", "-", " "])
+    for (const scheme of ["postgresql", "https"]) {
+      const uri = scheme + "://" + "demo:private-sentinel" + "@example.invalid/test";
+      assert.throws(
+        () => reviewRound(state(), { ...input, diff: prefix + "DATABASE_URL=" + uri }, spy),
+        /sensitive candidate/,
+      );
+      assert.throws(
+        () => reviewRound(state(), { ...input, criteria: input.criteria + "\n" + uri }, spy),
+        /Unsafe criterion/,
+      );
+    }
   assert.equal(calls, 0);
   const evidence = ["quality", "rating"].map((property, i) => ({
-    criterion: i ? "Remove retired branches" : "Test behavior",
+    criterion: i ? "Remove retired branches" : "Receipt",
     target: "fixture.test",
     check: "node --test",
     workflow: "Run fixture.test and inspect " + property + " after two attempts [post.attempts=2]",
