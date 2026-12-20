@@ -686,6 +686,7 @@ esac
 const fs=require("node:fs");
 fs.readFileSync(0);
 console.log(JSON.stringify({type:"thread.started",thread_id:"live-reviewer"}));
+console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:30,output_tokens:11}}));
 setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500);
 `,
       );
@@ -695,7 +696,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       });
       const closed = new Promise((resolve) => controller.once("close", resolve));
       const readCrash = () => JSON.parse(readFileSync(join(crash, "independent-review.json")));
-      for (let tries = 0; tries < 150 && !readCrash().attempt?.session; tries++)
+      for (let tries = 0; tries < 150 && !readCrash().attempt?.accounted; tries++)
         await new Promise((r) => setTimeout(r, 20));
       const attempt = readCrash().attempt;
       controller.kill("SIGTERM");
@@ -712,6 +713,13 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       for (let count = 0; count < 2; count++)
         cli("scripts/review-loop.mjs", "post", crash, recovered.approval);
       const saved = readCrash().rounds.at(-1);
+      assert.equal(saved.tokens, 41);
+      assert.equal(readCrash().spent, 71);
+      const continuation = JSON.parse(cli("scripts/review-loop.mjs", "show", crash)).continuation;
+      cli("scripts/review-loop.mjs", "continue", crash, continuation);
+      assert.equal(readCrash().continuations[0].spent, 71);
+      assert.equal(readCrash().budget, 400071);
+      assert.equal(readCrash().spent, 71);
       assert.equal(saved.session, "live-reviewer");
       assert.equal(saved.builder, input.builder);
       assert.equal(saved.builderModel, input.model);
@@ -761,6 +769,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
           paused.comments[1],
           fault === "promotion" ? /Restore the PR to draft/ : /Checkout changed/,
         );
+        assert.match(paused.comments[1], /prior snapshot.*F2.*file.*problem.*fix.*Verify — test/s);
         postCLI(paused.approval);
         const comments = loadRecovery().rounds.at(-1).comments;
         assert.equal(comments.length, 2);
@@ -851,6 +860,7 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
   assert.equal(creates().length, initial + 4);
   denyActual(root);
   const finished = JSON.parse(readFileSync(ledger));
+  assert.equal(finished.rounds.at(-1).usageUnknown, true);
   const ids = finished.rounds.at(-1).comments;
   assert.equal(ids.length, 2);
   for (const [index, id] of ids.entries()) {
@@ -947,6 +957,24 @@ test("cosmetic changes cannot replace distinct outcomes or workflow evidence", (
     ],
   };
   assert.equal(turn(state(), complete, patch).decision, "pass");
+  const multiline = {
+    ...patch,
+    criteria: input.criteria + "\n  and retain the original ID\n+ Second",
+  };
+  assert.throws(() => turn(state(), complete, multiline), /distinct observed/);
+  multiline.evidence = [
+    { ...first, criterion: "Test behavior and retain the original ID" },
+    second,
+  ];
+  assert.equal(turn(state(), complete, multiline).decision, "pass");
+  assert.throws(
+    () =>
+      turn(state(), complete, {
+        ...multiline,
+        criteria: multiline.criteria + "\nUnlisted requirement",
+      }),
+    /single acceptance/,
+  );
   for (const bad of [
     {
       target: "fixture",
@@ -1232,5 +1260,67 @@ test("a new blocker survives omitted prior findings and malformed adjacent findi
   assert.deepEqual(
     omitted.report.findings.map((f) => f.id),
     ["F2", "F1"],
+  );
+});
+
+test("private command arguments stop before transport and generic ratings cannot pass", () => {
+  let calls = 0;
+  const spy = () => {
+    calls++;
+    throw Error("transport called");
+  };
+  for (const flag of ["token", "password", "api-key", "client-secret"]) {
+    const argument = "node --test --" + flag + " private-sentinel";
+    const s = state();
+    turn(s, report([finding("moderate")]));
+    assert.throws(
+      () => reviewRound(state(), { ...input, diff: "+" + argument }, spy),
+      /sensitive candidate/,
+    );
+    assert.throws(
+      () =>
+        reviewRound(
+          state(),
+          { ...input, evidence: [{ ...input.evidence[0], check: argument }] },
+          spy,
+        ),
+      /criterion check/,
+    );
+    assert.throws(
+      () =>
+        reviewRound(
+          s,
+          {
+            ...input,
+            answers: { F1: { ...answer("Protected the first write"), check: argument } },
+          },
+          spy,
+        ),
+      /reply check/,
+    );
+    assert.throws(() => turn(state(), { ...report(), summary: argument }), /reviewer text/);
+  }
+  assert.equal(calls, 0);
+  const evidence = ["quality", "rating"].map((property, i) => ({
+    criterion: i ? "Remove retired branches" : "Test behavior",
+    target: "fixture.test",
+    check: "node --test",
+    workflow: "Run fixture.test and inspect " + property + " after two attempts [post.attempts=2]",
+    expected: "The fixture.test " + property + " should be acceptable [fixture." + property + "=1]",
+    result: "The fixture.test " + property + " was acceptable [fixture." + property + "=1]",
+  }));
+  const assessments = evidence.map((entry, i) => ({
+    number: i + 1,
+    verified: true,
+    basis: "After [post.attempts=2] this matches what we generally expected here. " + entry.result,
+  }));
+  assert.throws(
+    () =>
+      turn(
+        state(),
+        { ...report(), assessments },
+        { criteria: input.criteria + "\n+ Remove retired branches", evidence },
+      ),
+    /criterion-specific/,
   );
 });

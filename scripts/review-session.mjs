@@ -108,6 +108,12 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         }
         if (event.type === "turn.completed") {
           if (tokens !== undefined) throw Error("Malformed reviewer event");
+          if (
+            ![event.usage?.input_tokens, event.usage?.output_tokens].every(
+              (n) => Number.isSafeInteger(n) && n >= 0,
+            )
+          )
+            throw Error("Malformed reviewer event");
           tokens = event.usage.input_tokens + event.usage.output_tokens;
           record({ tokens });
         }
