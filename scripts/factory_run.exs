@@ -425,7 +425,10 @@ defmodule FactoryRun do
                  Path.join(__DIR__, "factory-preflight.mjs"),
                  "--review",
                  state["issue_id"],
-                 state["issue_key"]
+                 state["issue_key"],
+                 root,
+                 plan.base_sha,
+                 plan.commit
                ],
                stderr_to_stdout: true
              ) do
@@ -435,6 +438,9 @@ defmodule FactoryRun do
           {message, _} ->
             raise "Draft PR exists, but Linear review sync failed: #{String.trim(message)}"
         end
+
+      :draft ->
+        IO.puts("Draft remains In Progress until independent review and promotion")
 
       :pending when remaining_checks > 0 ->
         Process.sleep(10_000)

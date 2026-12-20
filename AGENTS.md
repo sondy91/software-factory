@@ -19,7 +19,7 @@ Start a new session with `G'day Govna!`. Apply `/Users/austinsonderman/AGENTS.md
 - Rework: `In Review -> In Progress`. Defer: `Todo | In Progress | In Review -> Backlog` on Austin's instruction, after execution stops/reconciles.
 - Austin may choose `Canceled` or `Duplicate`; stop/reconcile execution first. Never automatically reopen terminal issues. There is no `Analysis` or `Blocked` status.
 - Dispatch only explicitly selected/opted-in, unblocked `Todo` issues in this project assigned to Austin, with acceptance criteria and an exclusive run claim.
-- `In Review` requires a linked PR, evidence, and passing required checks. `Done` requires an observed approved merge. A finished agent turn, commit, or opened PR alone is insufficient.
+- `In Review` requires a linked non-draft PR, an independent pass on the current base and head, evidence, and passing required checks. `Done` requires an observed approved merge. A finished agent turn, commit, or opened PR alone is insufficient.
 - Cache static policy and status IDs per session. Refresh the selected issue's state, owner, blockers, and readiness before dispatch/mutation; verify relevant PR/CI evidence and the mutation result. Refresh mappings on mismatch; never guess a transition.
 
 The local controller enforces owner and status checks for queue claims and review synchronization. Operators handle the remaining transitions.

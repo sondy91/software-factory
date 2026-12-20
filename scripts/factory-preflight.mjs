@@ -65,7 +65,7 @@ function completeNodes(connection) {
     : null;
 }
 
-async function linear(
+export async function linear(
   query,
   variables,
   token,
@@ -108,7 +108,21 @@ async function readIssues(query, variables, token, request) {
   return issues;
 }
 
-function matchesRun(issue, issueId, identifier) {
+export function blocked(issue) {
+  const relations = completeNodes(issue.inverseRelations);
+  return (
+    !relations ||
+    relations.some(
+      (relation) =>
+        typeof relation?.type !== "string" ||
+        !relation.type.trim() ||
+        (relation.type.trim().toLowerCase() === "blocks" &&
+          !TERMINAL_STATES.has(relation.issue?.state?.name)),
+    )
+  );
+}
+
+export function matchesRun(issue, issueId, identifier) {
   return (
     issue?.id === issueId &&
     issue.identifier === identifier &&
@@ -118,6 +132,67 @@ function matchesRun(issue, issueId, identifier) {
   );
 }
 
+export function confirmPR(id, identifier, base, head, run = execFileSync) {
+  const repo = "sondy91/software-factory",
+    branch = "factory-eval/" + id;
+  const rows = JSON.parse(
+    run(
+      "gh",
+      [
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--head",
+        branch,
+        "--json",
+        "headRefName,baseRefName,baseRefOid,headRefOid,isDraft,isCrossRepository,body,statusCheckRollup",
+      ],
+      {
+        encoding: "utf8",
+        timeout: 15000,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          GH_TOKEN: process.env.GH_TOKEN,
+          GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+        },
+      },
+    ),
+  );
+  const [pr] = rows;
+  const checks = pr?.statusCheckRollup;
+  if (
+    rows.length !== 1 ||
+    pr.isDraft !== false ||
+    pr.isCrossRepository !== false ||
+    pr.headRefName !== branch ||
+    pr.baseRefName !== "main" ||
+    pr.headRefOid !== head ||
+    pr.baseRefOid !== base ||
+    !new RegExp(
+      "^Linear issue: https://linear[.]app/austins-personal-workspace/issue/" +
+        identifier +
+        "(?:-[a-z0-9-]+)?\\n",
+    ).test(pr.body) ||
+    !pr.body.includes("Operator-created commit: `" + head + "`") ||
+    !Array.isArray(checks) ||
+    !checks.some(
+      (c) =>
+        c.name === "Repository quality" && c.status === "COMPLETED" && c.conclusion === "SUCCESS",
+    ) ||
+    !checks.every((c) =>
+      c.status === "COMPLETED"
+        ? ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)
+        : c.state === "SUCCESS",
+    )
+  )
+    throw Error("A matching ready PR and passing CI are required");
+}
+
 export async function transition(
   issueId,
   identifier,
@@ -125,6 +200,7 @@ export async function transition(
   readToken,
   writeToken,
   request = fetch,
+  review,
 ) {
   if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
     throw new Error("Invalid transition issue identity.");
@@ -144,8 +220,13 @@ export async function transition(
   if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier)) {
     throw new Error("Linear issue identity, project or owner does not match the run.");
   }
-  if (!claim && issue.state?.name === to) return to;
-  if (issue.state?.name !== from || (claim && eligibility(issue, "queue").length !== 0)) {
+
+  const synchronized = !claim && issue.state?.name === to;
+  if (
+    (!synchronized && issue.state?.name !== from) ||
+    blocked(issue) ||
+    (claim && eligibility(issue, "queue").length !== 0)
+  ) {
     throw new Error("Linear issue no longer meets the transition requirements.");
   }
   const targets = completeNodes(issue.team.states)?.filter((state) => state?.name === to);
@@ -153,6 +234,15 @@ export async function transition(
     throw new Error("Could not verify the target Linear workflow state.");
   }
   const stateId = targets[0].id;
+  if (!claim) {
+    if (!review?.root) throw Error("Independent review required");
+    const { requirePass } = await import("./review-loop.mjs");
+    const { root, base, head } = review;
+    if (requirePass(root, issueId, identifier, base, head) !== issue.description)
+      throw Error("Linear criteria changed");
+    confirmPR(issueId, identifier, base, head);
+    if (synchronized) return to;
+  }
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;
   if (
@@ -243,17 +333,7 @@ function eligibility(issue, mode) {
   ) {
     reasons.push(`Issue must have a verified ${labelName} opt-in label.`);
   }
-  const relations = completeNodes(issue.inverseRelations);
-  if (
-    !relations ||
-    relations.some(
-      (relation) =>
-        typeof relation?.type !== "string" ||
-        !relation.type.trim() ||
-        (relation.type.trim().toLowerCase() === "blocks" &&
-          !TERMINAL_STATES.has(relation.issue?.state?.name)),
-    )
-  ) {
+  if (blocked(issue)) {
     reasons.push("Issue has an unresolved blocker or incomplete relation data.");
   }
 
@@ -322,7 +402,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const [, , value, mode, ...extra] = process.argv;
     if (value === "--require-writer" && !mode) {
       controllerWriteKey(process.env.LINEAR_API_KEY);
-    } else if ((value === "--claim" || value === "--review") && mode && extra.length === 1) {
+    } else if (
+      ((value === "--claim" && extra.length === 1) ||
+        (value === "--review" && extra.length === 4)) &&
+      mode
+    ) {
       const writeKey = controllerWriteKey(process.env.LINEAR_API_KEY);
       console.log(
         await transition(
@@ -331,6 +415,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           value === "--claim" ? "claim" : "review",
           process.env.LINEAR_API_KEY || writeKey,
           writeKey,
+          fetch,
+          { root: extra[1], base: extra[2], head: extra[3] },
         ),
       );
     } else if (value === "--queue" && !mode) {
