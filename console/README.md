@@ -1,4 +1,4 @@
-# Local console foundation
+# Local console
 
 Use Elixir 1.19.5 built for Erlang/OTP 28 and Erlang/OTP 28.5, matching repository CI. From the repository root:
 
@@ -10,24 +10,36 @@ mix deps.get --check-locked
 mix phx.server
 ```
 
-Open <http://127.0.0.1:4000/> for the placeholder. The socket binds to IPv4 loopback. Serving is off by default and enabled by `mix phx.server`. The wireframe review gates any operator inbox or run-detail layout.
+Open <http://127.0.0.1:4000/> for the needs-attention inbox; `/runs/:id` shows one run. The socket binds to IPv4 loopback. Serving is off by default and enabled by `mix phx.server`.
 
-This development endpoint uses a public signing key, plain HTTP, and no authentication. Other software on the host can reach it. Keep it on loopback and use synthetic data only. Loopback limits inbound reachability. It does not enforce process isolation, outbound restrictions, or access control. Hex and Rebar setup and dependency download need network access on a fresh machine. The application itself uses in-memory fixture values, with no database, dispatch process, outbound service clients, mutation routes, browser socket, or decision events.
+## Selected run roots (AS-80)
+
+With no roots configured the inbox shows synthetic fixtures. Configure a small explicit set of local run roots and the inbox reads only those:
+
+```sh
+FACTORY_CONSOLE_RUN_ROOTS="$HOME/Library/Application Support/SoftwareFactory/queue/runs" mix phx.server
+```
+
+A root is one run directory containing `run.json` and `report.json`, or a parent such as `queue/runs` whose subdirectories are run directories. The adapter reads only `run.json`, `report.json`, `commit.json`, and `operator-review.json`, each size-bounded (256 KiB) and re-checked after reading. Symlinked roots, directories, or files, missing or malformed records, issue mismatches, and oversized files are reported as unreadable instead of guessed at. Navigation and refresh only re-read local files; nothing is written.
+
+Local records carry no structured test, CI, or pull-request result, so they always show `tests: :missing`, `ci: :missing`, and no PR. A `ready` report therefore classifies as `:uncertain` (or `:stale` when old), never `:review_ready`. Free-text test output is never rendered. This is a plain read-only layout, not the wireframe-gated AS-79 design, and it is not a complete sanitizer.
+
+This development endpoint uses a public signing key, plain HTTP, and no authentication. Other software on the host can reach it. Keep it on loopback. Loopback limits inbound reachability. It does not enforce process isolation, outbound restrictions, or access control. Hex and Rebar setup and dependency download need network access on a fresh machine. The application itself has no database, dispatch process, outbound service clients, mutation routes, browser socket, or decision events.
 
 ## Fixture model
 
 `FactoryConsole.Fixtures.snapshots/1` returns immutable synthetic observations using the reference time passed in. `FactoryConsole.Run.classify/3` uses a caller-selected freshness window in seconds. An absent observation is unavailable. An observation older than the window is stale, even if it previously had passing results. In a current observation, a failed check reports failure. Review readiness requires explicit local test and CI passes plus a PR reference. Missing evidence makes a review-ready claim uncertain. Blocked fixtures carry a problem and suggested remedy as text only.
 
-`FactoryConsole.RunDetail.project/3` prepares one selected observation for a future
+`FactoryConsole.RunDetail.project/3` prepares one selected observation for the
 run-detail view. Use its classified status for the status badge; its evidence
 fields are what the snapshot recorded, even when that snapshot is stale.
-The projection does not fetch evidence or add a route or action.
+The projection does not fetch evidence or mutate a run.
 
 `FactoryConsole.RunInbox.rows/4` provides the default needs-attention list,
 a review-ready filter, and an all-runs filter for supplied observations. It uses
 the classified status rather than inferring readiness from individual evidence
 fields. Decisions, blockers, and failures sort first; within a status, the oldest
-observation sorts first. This does not add a console page or actions.
+observation sorts first.
 
 ## Checks
 

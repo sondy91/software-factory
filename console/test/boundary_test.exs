@@ -3,11 +3,17 @@ defmodule FactoryConsole.BoundaryTest do
 
   alias FactoryConsole.{Endpoint, Fixtures, Router}
 
-  test "the single route serves a static LiveView placeholder" do
-    assert [%{verb: :get, path: "/"}] = Phoenix.Router.routes(Router)
-    response = Phoenix.ConnTest.dispatch(Plug.Test.conn(:get, "/"), Endpoint, :get, "/", nil)
-    assert response.status == 200
-    assert response.resp_body =~ "Factory console fixture foundation"
+  test "routes serve the read-only inbox and detail LiveViews" do
+    assert [%{verb: :get, path: "/"}, %{verb: :get, path: "/runs/:id"}] =
+             Phoenix.Router.routes(Router)
+
+    for path <- ["/", "/runs/fixture-4"] do
+      response = Phoenix.ConnTest.dispatch(Plug.Test.conn(:get, path), Endpoint, :get, path, nil)
+      assert response.status == 200
+    end
+
+    assert Phoenix.ConnTest.dispatch(Plug.Test.conn(:get, "/"), Endpoint, :get, "/", nil).resp_body =~
+             "Factory runs"
   end
 
   test "write verbs have no route and the snapshots are immutable" do
@@ -34,7 +40,7 @@ defmodule FactoryConsole.BoundaryTest do
            |> Enum.map(&elem(&1, 0))
            |> Enum.sort() == [FactoryConsole.Endpoint, Phoenix.PubSub.Supervisor]
 
-    assert Mix.Project.config()[:deps] |> Keyword.keys() |> Enum.sort() ==
-             [:bandit, :jason, :phoenix, :phoenix_live_view]
+    assert Mix.Project.config()[:deps] |> Enum.map(&elem(&1, 0)) |> Enum.sort() ==
+             [:bandit, :jason, :lazy_html, :phoenix, :phoenix_live_view]
   end
 end
