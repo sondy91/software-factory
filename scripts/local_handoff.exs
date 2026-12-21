@@ -85,7 +85,7 @@ defmodule LocalHandoff do
     unless is_binary(value) and byte_size(value) in 1..500 and String.trim(value) != "" and
              not (Regex.match?(@http_client, value) and Regex.match?(@auth_option, value)) and
              not Regex.match?(
-               ~r/[\x00-\x1f\x7f]|(?:basic|bearer)\s+|(?:authorization|user|assistant|developer|system|transcript)\s*:|password|secret|token\s*[:=]|api[_-]?key|xox[baprs]-|["']role["']\s*:\s*["'](?:assistant|user|system|developer|tool)["']|gh[pousr]_|github_pat_|lin_api_|\bsk-|-----BEGIN|:\/\/|[\w-]{40,}/i,
+               ~r/[\x00-\x1f\x7f]|(?:basic|bearer)\s+|(?:authorization|(?:set-)?cookie|user|assistant|developer|system|transcript)\s*:|password|secret|token\s*[:=]|api[_-]?key|xox[baprs]-|["']role["']\s*:\s*["'](?:assistant|user|system|developer|tool)["']|gh[pousr]_|github_pat_|lin_api_|\bsk-|-----BEGIN|:\/\/|[\w-]{40,}/i,
                value
              ),
            do: raise("Use short plain summaries without credentials or logs")

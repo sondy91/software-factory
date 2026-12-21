@@ -146,12 +146,17 @@ defmodule WorkerContinuationTest do
         refute File.exists?(Path.join(c.root, "local-handoff.json"))
       end
 
-      for sample <- [
-            JSON.encode!(%{role: "assistant", content: "private"}),
-            Enum.join(["xoxb", "fixture"], "-"),
-            "Basic" <> " " <> Base.encode64("a:b"),
-            "assistant" <> ": private"
-          ] do
+      headers =
+        for name <- ["Cookie", "Copied SET-cookie", "request cOoKiE "], do: name <> ": sid=a"
+
+      for sample <-
+            headers ++
+              [
+                JSON.encode!(%{role: "assistant", content: "private"}),
+                Enum.join(["xoxb", "fixture"], "-"),
+                "Basic" <> " " <> Base.encode64("a:b"),
+                "assistant" <> ": private"
+              ] do
         assert_raise RuntimeError, ~r/plain summaries/, fn ->
           LocalHandoff.save(c.root, Map.put(notes, "task", sample))
         end
@@ -164,6 +169,19 @@ defmodule WorkerContinuationTest do
       assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
 
       approved = LocalHandoff.approval(c.root, "mtplx/fixture-local")
+
+      for header <- headers do
+        File.write!(path, JSON.encode!(Map.put(JSON.decode!(saved), "tests", header)))
+
+        assert_raise RuntimeError, ~r/plain summaries/, fn ->
+          LocalHandoff.start(c.root, "mtplx/fixture-local", approved)
+        end
+
+        refute File.exists?(c.root <> "/continuation.json")
+        refute File.exists?(c.root <> "/args")
+      end
+
+      File.write!(path, saved)
       tampered = saved |> JSON.decode!() |> Map.put("head", String.duplicate("b", 40))
       File.write!(path, JSON.encode!(tampered))
 
