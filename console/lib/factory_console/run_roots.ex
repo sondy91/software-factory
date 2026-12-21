@@ -65,20 +65,16 @@ defmodule FactoryConsole.RunRoots do
     else
       with {:ok, stat} <- safe_stat(root, "run root"),
            true <- stat.type == :directory,
-           {:ok, dir} <- run_dirs(root) do
+           {:ok, dir, dir_errors} <- run_dirs(root) do
         {runs, errors} =
-          Enum.reduce(dir, {[], []}, fn run_dir, {runs, errors} ->
+          Enum.reduce(dir, {[], dir_errors}, fn run_dir, {runs, errors} ->
             case load_run(run_dir) do
               {:ok, run} -> {runs ++ [run], errors}
               {:error, error} -> {runs, errors ++ [error]}
             end
           end)
 
-        if runs == [] and errors != [] do
-          {:error, List.first(errors)}
-        else
-          {:ok, runs, errors}
-        end
+        {:ok, runs, errors}
       else
         {:error, _} = error -> error
         false -> {:error, %{path: root, reason: "run root is not a directory"}}
@@ -87,36 +83,57 @@ defmodule FactoryConsole.RunRoots do
   end
 
   defp run_dirs(root) do
-    if File.regular?(Path.join(root, "run.json")) do
-      {:ok, [root]}
-    else
-      case safe_list(root) do
-        {:error, _} = error ->
-          error
+    case File.lstat(Path.join(root, "run.json")) do
+      {:ok, %{type: :symlink}} ->
+        {:error, %{path: Path.join(root, "run.json"), reason: "symlinked run.json rejected"}}
 
-        {:ok, entries} ->
-          if length(entries) > @max_root_entries do
-            {:error, %{path: root, reason: "run root has too many entries"}}
-          else
-            dirs =
-              entries
-              |> Enum.sort()
-              |> Enum.map(&Path.join(root, &1))
-              |> Enum.filter(fn dir ->
-                case File.lstat(dir) do
-                  {:ok, %{type: :directory}} -> true
-                  _ -> false
-                end
-              end)
-              |> Enum.filter(&File.regular?(Path.join(&1, "run.json")))
+      {:ok, %{type: :regular}} ->
+        {:ok, [root], []}
 
-            if dirs == [] do
-              {:error, %{path: root, reason: "no run directories with run.json found"}}
+      _ ->
+        case safe_list(root) do
+          {:error, _} = error ->
+            error
+
+          {:ok, entries} ->
+            if length(entries) > @max_root_entries do
+              {:error, %{path: root, reason: "run root has too many entries"}}
             else
-              {:ok, dirs}
+              {dirs, errors} =
+                entries
+                |> Enum.sort()
+                |> Enum.map(&Path.join(root, &1))
+                |> Enum.reduce({[], []}, fn dir, {dirs, errors} ->
+                  case File.lstat(dir) do
+                    {:ok, %{type: :symlink}} ->
+                      {dirs, errors ++ [%{path: dir, reason: "symlinked run directory rejected"}]}
+
+                    {:ok, %{type: :directory}} ->
+                      if regular_file?(Path.join(dir, "run.json")) do
+                        {dirs ++ [dir], errors}
+                      else
+                        {dirs, errors}
+                      end
+
+                    _ ->
+                      {dirs, errors}
+                  end
+                end)
+
+              if dirs == [] and errors == [] do
+                {:error, %{path: root, reason: "no run directories with run.json found"}}
+              else
+                {:ok, dirs, errors}
+              end
             end
-          end
-      end
+        end
+    end
+  end
+
+  defp regular_file?(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :regular}} -> true
+      _ -> false
     end
   end
 
@@ -252,8 +269,10 @@ defmodule FactoryConsole.RunRoots do
 
           true ->
             with {:ok, content} <- File.read(path),
-                 {:ok, after_stat} <- File.stat(path),
-                 true <- after_stat.size == stat.size and after_stat.mtime == stat.mtime,
+                 {:ok, after_stat} <- File.lstat(path),
+                 true <-
+                   after_stat.type == :regular and after_stat.size == stat.size and
+                     after_stat.mtime == stat.mtime and after_stat.inode == stat.inode,
                  {:ok, decoded} <- Jason.decode(content),
                  true <- is_map(decoded) do
               {:ok, decoded}
@@ -295,10 +314,22 @@ defmodule FactoryConsole.RunRoots do
   end
 
   defp clean_text(nil), do: nil
-  defp clean_text("none"), do: nil
-  defp clean_text(value) when is_binary(value), do: value
+
+  defp clean_text(value) when is_binary(value) do
+    if String.trim(value) |> String.downcase() == "none", do: nil, else: value
+  end
+
   defp clean_text(_), do: nil
 
-  defp valid_url("https://" <> _ = url), do: url
+  defp valid_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: "https", host: host, userinfo: nil} when is_binary(host) ->
+        if host == "linear.app" or String.ends_with?(host, ".linear.app"), do: url, else: nil
+
+      _ ->
+        nil
+    end
+  end
+
   defp valid_url(_), do: nil
 end
