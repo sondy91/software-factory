@@ -1894,6 +1894,12 @@ test("an open ID cannot migrate to an unrelated defect", () => {
 
 test("counter observations cannot contradict their annotations", () => {
   for (const count of [
+    "0.1 entries",
+    "2/1 entries",
+    "2 / 1 entries",
+    "0 to 1 entries",
+    "between 0 and 1 entries",
+    "-1 entry",
     "two entry records",
     "two entries",
     "2 entries",
@@ -2083,4 +2089,119 @@ test("mixed review needs a reply only for the defect and preserves the advisory"
     answers: { F1: answer("Guarded retry") },
   });
   assert.equal(second.decision, "pass");
+});
+
+test("a count of zero supports review but contradictory counts cannot pass", () => {
+  const evidence = [
+    {
+      ...input.evidence[0],
+      workflow: "Check removal count in receipt.json after two attempts [post.attempts=2]",
+      expected: "The receipt.json removal count is zero [receipt.count=0]",
+      result: "The receipt.json removal count was 0 [receipt.count=0]",
+    },
+  ];
+  for (const value of [
+    "0",
+    "0.",
+    "0. One check completed",
+    "0 and 2 attempts",
+    "zero",
+    "1",
+    "0.5",
+    "0 to 1",
+    "0 and 1",
+    "0 and a second count of 0.5",
+    "0 and a second count of 1",
+  ]) {
+    const candidate = report();
+    candidate.assessments[0].basis =
+      "After two attempts [post.attempts=2] receipt.json matches the expected receipt removal count of " +
+      value +
+      " [receipt.count=0]";
+    const run = () => turn(state(), candidate, { evidence });
+    if (["0", "0.", "0. One check completed", "0 and 2 attempts", "zero"].includes(value))
+      assert.equal(run().decision, "pass");
+    else assert.throws(run, /assessment/);
+  }
+});
+
+test("a labeled attempt count can precede an independent entry measurement", () => {
+  const evidence = [
+    {
+      ...input.evidence[0],
+      workflow: "Check entries in receipt.json after two attempts [post.attempts=2]",
+      expected: "The receipt.json file must contain zero entries [receipt.entries=0]",
+      result: "The receipt.json attempt count was 2 and 0 entries remained [receipt.entries=0]",
+    },
+  ];
+  const candidate = report();
+  candidate.assessments[0].basis =
+    "After two attempts [post.attempts=2] receipt.json attempt count was 2 and 0 entries remained, which matches the expected receipt [receipt.entries=0]";
+  assert.equal(turn(state(), candidate, { evidence }).decision, "pass");
+});
+
+test("fractions and ranges cannot supply either endpoint as an observed count", () => {
+  for (const amount of ["1/2", "1 / 2", "1-2", "1.2", "1%", "-1"]) {
+    for (const prose of ["entry count of " + amount, "entry count is 1 and count of " + amount]) {
+      const entry = {
+        ...input.evidence[0],
+        workflow: "Check receipt.json entry count after two attempts [post.attempts=2]",
+        expected: "The receipt.json entry count is 1 [receipt.count=1]",
+        result: "The receipt.json recorded " + prose + " [receipt.count=1]",
+      };
+      assert.throws(() => turn(state(), report(), { evidence: [entry] }), /criterion-specific/);
+    }
+  }
+});
+
+test("synthetic authentication fixture descriptions retain blockers without relaxing secret screening", () => {
+  const phrase = ["synthetic", "bearer", "fixture"].join(" ");
+  const problem = "The sole " + phrase + " does not cover these paths.";
+  const issue = { ...finding("high"), problem };
+  const ledger = state();
+  const result = turn(ledger, report([issue]));
+  assert.equal(result.decision, "repair");
+  assert.equal(
+    result.report.findings[0].problem,
+    "The sole synthetic authentication fixture does not cover these paths.",
+  );
+  assert.ok(!JSON.stringify(ledger).includes(phrase));
+  for (const suffix of [".", ", then retry.", "!", "?"]) {
+    const punctuated = { ...issue, problem: "Verify the " + phrase + suffix };
+    const checked = turn(state(), report([punctuated]));
+    assert.equal(checked.decision, "repair");
+    assert.equal(
+      checked.report.findings[0].problem,
+      "Verify the synthetic authentication fixture" + suffix,
+    );
+  }
+  for (const unsafe of [
+    phrase + ".private",
+    phrase + ",private",
+    problem + " Bearer " + "private",
+    phrase + "-private",
+    "Bearer " + "private",
+  ]) {
+    const held = state();
+    assert.equal(turn(held, report([{ ...issue, problem: unsafe }])).decision, "hold");
+    assert.ok(!JSON.stringify(held).includes("private"));
+  }
+  assert.equal(turn(state(), report([{ ...issue, severity: "low" }])).decision, "hold");
+});
+
+test("compact review packets retain full ledger checks for repeated resolutions and reused IDs", () => {
+  for (const reuse of [false, true]) {
+    const s = state();
+    turn(s, report([finding("high")]));
+    turn(s, report([finding("high", "F2")], ["F1"]), {
+      head: "c".repeat(40),
+      answers: { F1: answer("Protected receipt") },
+    });
+    const current = report(reuse ? [finding("high", "F1")] : [], reuse ? ["F2"] : ["F1", "F2"]);
+    const result = turn(s, current, {
+      head: "d".repeat(40),
+      answers: { F2: answer("Fixed retry") },
+    });
+    assert.equal(result.decision, reuse ? "hold" : "pass");
+  }
 });

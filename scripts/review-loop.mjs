@@ -322,10 +322,30 @@ function associatedValue(statement, entry) {
   const names = ["entry", "entries"].includes(property)
     ? "entr(?:y|ies)"
     : property.replace(/s$/, "") + "s?";
-  const numeral = "(\\d+|" + numberWords.join("|") + ")";
-  const before = new RegExp("\\b" + numeral + "\\s+(?:" + names + ")\\b", "gi");
-  const after = new RegExp("\\b(?:" + names + ")\\s*(?:is|was|=|:)\\s*" + numeral + "\\b", "gi");
+  // Consume the entire numeric expression before comparing it to the integer
+  // annotation. A numerator, denominator or range endpoint alone is not evidence.
+  const atom = "(?:[0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
+  const units = "entr(?:y|ies)|counts?|exits?|bytes?|rows?|writes?|attempts?|files?";
+  // In "count of 0 and 2 attempts" the second number has its own unit.
+  // Without that unit the two values share a property and are ambiguous.
+  const coordinated = "and(?!\\s+" + atom + "\\s+(?:" + units + ")\\b)";
+  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or|" + coordinated + ")\\s+)";
+  const numeral = "([+.-]?" + atom + "(?:" + separator + atom + ")*%?)";
+  const before = new RegExp("(?<![\\w./+-])" + numeral + "\\s+(?:" + names + ")\\b", "gi");
+  const after = new RegExp(
+    "\\b(?:" + names + ")\\s*(?:\\b(?:is|was|of)\\b|=|:)\\s*" + numeral + "(?=$|[\\s.,;:!?)])",
+    "gi",
+  );
   const prose = comparisonText(statement, entry).toLowerCase();
+  const shared = new RegExp(
+    "(?<![\\w./+-])" + atom + "\\s+and\\s+" + atom + "\\s+(?:" + names + ")\\b",
+    "gi",
+  );
+  // In "attempt count was 2 and 0 entries" only the second number counts entries.
+  const labeled = new RegExp("\\b(?:" + units + ")\\s*(?:\\b(?:is|was|of)\\b|=|:)\\s*$", "i");
+  for (const match of prose.matchAll(shared)) {
+    if (!labeled.test(prose.slice(0, match.index))) return false;
+  }
   const claims = [...prose.matchAll(before), ...prose.matchAll(after)];
   return claims.length > 0 && claims.every(([, n]) => n === value || n === numberWords[value]);
 }
@@ -645,7 +665,21 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     if (!state.attempt?.accounted) state.spent += review.tokens;
     let decision;
     try {
-      decision = decide(review.report, packet.prior);
+      // Normalize test terminology only in blocking problem statements. Screen the
+      // entire result as usual before retaining it or comparing finding identities.
+      if (Array.isArray(review.report?.findings)) {
+        review = structuredClone(review);
+        for (const f of review.report.findings) {
+          if (typeof f?.problem === "string" && blocks(f)) {
+            f.problem = f.problem.replace(
+              /\bsynthetic +bearer[ ]+fixture(?=[.,;:!?]?(?: |$))/gi,
+              "synthetic authentication fixture",
+            );
+          }
+        }
+      }
+      // Packet history is compact. Validate identities against the complete ledger.
+      decision = decide(review.report, prior);
       const assessments = review.report.assessments;
       requireThat(
         assessments?.length === count &&
