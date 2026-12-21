@@ -1898,6 +1898,7 @@ test("counter observations cannot contradict their annotations", () => {
     "2/1 entries",
     "2 / 1 entries",
     "0 to 1 entries",
+    "between 0 and 1 entries",
     "-1 entry",
     "two entry records",
     "two entries",
@@ -2108,6 +2109,7 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
     "1",
     "0.5",
     "0 to 1",
+    "0 and 1",
     "0 and a second count of 0.5",
     "0 and a second count of 1",
   ]) {

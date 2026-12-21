@@ -325,7 +325,11 @@ function associatedValue(statement, entry) {
   // Consume the entire numeric expression before comparing it to the integer
   // annotation. A numerator, denominator or range endpoint alone is not evidence.
   const atom = "(?:[0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
-  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or)\\s+)";
+  const units = "entr(?:y|ies)|counts?|exits?|bytes?|rows?|writes?|attempts?|files?";
+  // In "count of 0 and 2 attempts" the second number has its own unit.
+  // Without that unit the two values share a property and are ambiguous.
+  const coordinated = "and(?!\\s+" + atom + "\\s+(?:" + units + ")\\b)";
+  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or|" + coordinated + ")\\s+)";
   const numeral = "([+.-]?" + atom + "(?:" + separator + atom + ")*%?)";
   const before = new RegExp("(?<![\\w./+-])" + numeral + "\\s+(?:" + names + ")\\b", "gi");
   const after = new RegExp(
@@ -333,6 +337,11 @@ function associatedValue(statement, entry) {
     "gi",
   );
   const prose = comparisonText(statement, entry).toLowerCase();
+  const shared = new RegExp(
+    "(?<![\\w./+-])" + atom + "\\s+and\\s+" + atom + "\\s+(?:" + names + ")\\b",
+    "i",
+  );
+  if (shared.test(prose)) return false;
   const claims = [...prose.matchAll(before), ...prose.matchAll(after)];
   return claims.length > 0 && claims.every(([, n]) => n === value || n === numberWords[value]);
 }
