@@ -124,7 +124,7 @@ defmodule LocalHandoff do
     IO.puts(path)
   end
 
-  @model_id ~r|\A[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)?\z|
+  @model_id ~r|\A[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._:-]*)?\z|
   defp mtplx_models! do
     with {body, 0} <-
            System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:8000/v1/models)),
@@ -162,12 +162,42 @@ defmodule LocalHandoff do
     end
   end
 
+  defp ollama_loaded_ids! do
+    with {body, 0} <-
+           System.cmd("curl", ~w(-q -fs --noproxy * --max-time 3 http://127.0.0.1:11434/api/ps)),
+         {:ok, %{"models" => models}} when is_list(models) <- JSON.decode(body) do
+      models
+      |> Enum.map(& &1["name"])
+      |> Enum.filter(&is_binary/1)
+      |> Enum.filter(&Regex.match?(@model_id, &1))
+    else
+      _ -> raise "Check Ollama on loopback port 11434. Checkpoint retained."
+    end
+  end
+
+  defp safely_loaded(fun) do
+    try do
+      fun.()
+    rescue
+      _ -> []
+    end
+  end
+
   def select_model!([model]), do: model
 
   def select_model!([]) do
-    case Enum.filter(mtplx_models!(), &(&1["loaded"] == true)) do
-      [%{"id" => id}] -> "mtplx/" <> id
-      _ -> raise "Select one MTPLX model explicitly with mtplx/<model-id>. Checkpoint retained."
+    case safely_loaded(fn -> Enum.filter(mtplx_models!(), &(&1["loaded"] == true)) end) do
+      [%{"id" => id}] ->
+        "mtplx/" <> id
+
+      _ ->
+        case safely_loaded(&ollama_loaded_ids!/0) do
+          [model] ->
+            "ollama/" <> model
+
+          _ ->
+            raise "Select one local model explicitly with mtplx/<model-id> or ollama/<model-id>. Checkpoint retained."
+        end
     end
   end
 
@@ -184,7 +214,19 @@ defmodule LocalHandoff do
     end
   end
 
-  def preflight!(_model), do: raise("Only MTPLX models are supported. Checkpoint retained.")
+  def preflight!("ollama/" <> model) do
+    unless Regex.match?(@model_id, model),
+      do: raise("Specify ollama/ followed by a local model ID")
+
+    if model in ollama_loaded_ids!() do
+      :ok
+    else
+      raise "Check Ollama on loopback port 11434 and load the selected model. Checkpoint retained."
+    end
+  end
+
+  def preflight!(_model),
+    do: raise("Only mtplx/ and ollama/ models are supported. Checkpoint retained.")
 
   defp dispatch!(b) do
     id = b["issue_id"]

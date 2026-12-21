@@ -203,7 +203,27 @@ defmodule WorkerContinuationTest do
         LocalHandoff.preflight!("mtplx/coding")
       end
 
-      assert_raise RuntimeError, ~r/Select one MTPLX/, fn -> LocalHandoff.select_model!([]) end
+      assert_raise RuntimeError, ~r/Select one local model/, fn ->
+        LocalHandoff.select_model!([])
+      end
+
+      stub.("curl", """
+      case "$*" in
+        *11434/api/ps) echo '{"models":[{"name":"muse-glimmer-1.5:30b-nvfp4-262k"}]}' ;;
+        *) echo '{"data":[]}' ;;
+      esac
+      """)
+
+      assert LocalHandoff.select_model!([]) == "ollama/muse-glimmer-1.5:30b-nvfp4-262k"
+      assert :ok = LocalHandoff.preflight!("ollama/muse-glimmer-1.5:30b-nvfp4-262k")
+
+      assert_raise RuntimeError, ~r/load the selected model/, fn ->
+        LocalHandoff.preflight!("ollama/not-loaded:30b")
+      end
+
+      assert_raise RuntimeError, ~r/Only mtplx\/ and ollama\//, fn ->
+        LocalHandoff.preflight!("lmstudio/muse")
+      end
 
       # Single-model servers may omit the loaded field. Test the health fallback
       # separately from the multi-model registry below.
@@ -297,7 +317,7 @@ defmodule WorkerContinuationTest do
         ~s(echo '{"data":[{"id":"fixture-local","loaded":true,"owned_by":"mtplx"}]}')
       )
 
-      assert_raise RuntimeError, ~r/Only MTPLX/, fn ->
+      assert_raise RuntimeError, ~r/Only mtplx\/ and ollama\//, fn ->
         LocalHandoff.start(c.root, "absent:1", approved)
       end
 
