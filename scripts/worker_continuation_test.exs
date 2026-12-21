@@ -157,6 +157,7 @@ defmodule WorkerContinuationTest do
         end
       end
 
+      notes = Map.put(notes, "changes", "git checkout -b feature and run tests -build")
       LocalHandoff.save(c.root, notes)
       path = Path.join(c.root, "local-handoff.json")
       saved = File.read!(path)
