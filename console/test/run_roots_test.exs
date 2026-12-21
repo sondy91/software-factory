@@ -102,6 +102,52 @@ defmodule FactoryConsole.RunRootsTest do
     assert reason =~ "missing"
   end
 
+  test "rejects a symlinked run directory and keeps the good run", %{root: root} do
+    write_run(Path.join(root, "AS-999-a"), %{
+      "issue" => "AS-999",
+      "status" => "ready",
+      "summary" => "ok"
+    })
+
+    File.ln_s!(root, Path.join(root, "AS-998-link"))
+
+    assert {[run], [error]} = RunRoots.load([root])
+    assert run.issue == "AS-999"
+    assert error.reason =~ "symlinked run directory"
+  end
+
+  test "returns every bad run error, not only the first", %{root: root} do
+    for {name, issue} <- [{"AS-998-a", "AS-998"}, {"AS-997-b", "AS-997"}] do
+      dir = Path.join(root, name)
+      File.mkdir_p!(dir)
+      write_json(Path.join(dir, "run.json"), %{"issue_key" => issue, "issue_id" => "x"})
+      File.write!(Path.join(dir, "report.json"), "{not json")
+    end
+
+    assert {[], errors} = RunRoots.load([root])
+    assert length(errors) == 2
+    assert Enum.all?(errors, &(&1.reason =~ "malformed"))
+  end
+
+  test "drops non-Linear issue URLs and case variants of none", %{root: root} do
+    write_run(Path.join(root, "AS-999-a"), %{
+      "issue" => "AS-999",
+      "status" => "ready",
+      "summary" => "ok",
+      "improvement" => "None"
+    })
+
+    write_json(Path.join(root, "AS-999-a/run.json"), %{
+      "issue_key" => "AS-999",
+      "issue_id" => "uuid",
+      "issue_url" => "https://evil.example.com/issue/AS-999"
+    })
+
+    assert {[run], []} = RunRoots.load([root])
+    assert run.issue_url == nil
+    assert run.proposal == nil
+  end
+
   defp write_run(dir, report) when is_map(report) do
     write_run(dir, "AS-999-abc123", report)
   end

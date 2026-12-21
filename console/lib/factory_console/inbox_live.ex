@@ -86,9 +86,9 @@ defmodule FactoryConsole.InboxLive do
       <p>Source: <%= @source %></p>
       <p :if={@roots != []}>Roots: <%= Enum.join(@roots, ", ") %></p>
       <nav>
-        <a href="/?filter=needs_attention" class={@filter == :needs_attention && "current"}>Needs attention</a>
-        <a href="/?filter=review_ready" class={@filter == :review_ready && "current"}>Review ready</a>
-        <a href="/?filter=all" class={@filter == :all && "current"}>All runs</a>
+        <.link patch="/?filter=needs_attention" class={@filter == :needs_attention && "current"}>Needs attention</.link>
+        <.link patch="/?filter=review_ready" class={@filter == :review_ready && "current"}>Review ready</.link>
+        <.link patch="/?filter=all" class={@filter == :all && "current"}>All runs</.link>
       </nav>
       <button phx-click="refresh" type="button">Refresh</button>
       <section :if={@errors != []} aria-label="Unreadable records">
