@@ -17,6 +17,10 @@ defmodule FactoryConsole.RunDetailTest do
              status: :review_ready,
              observed_at: @now,
              evidence: %{tests: :passed, ci: :passed, pull_request: 42},
+             summary: nil,
+             proposal: nil,
+             commit: nil,
+             issue_url: nil,
              blocker: nil
            }
   end

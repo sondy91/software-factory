@@ -11,3 +11,7 @@ config :factory_console, FactoryConsole.Endpoint,
   render_errors: [formats: [html: FactoryConsole.ErrorHTML], layout: false]
 
 config :phoenix, :json_library, Jason
+
+config :factory_console,
+  run_roots: [],
+  max_age_seconds: 3600

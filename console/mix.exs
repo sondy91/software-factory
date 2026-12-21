@@ -10,7 +10,8 @@ defmodule FactoryConsole.MixProject do
         {:phoenix, "~> 1.8.16"},
         {:phoenix_live_view, "~> 1.2.13"},
         {:bandit, "~> 1.14.1"},
-        {:jason, "~> 1.4.5"}
+        {:jason, "~> 1.4.5"},
+        {:lazy_html, ">= 0.1.0", only: :test}
       ]
     ]
   end

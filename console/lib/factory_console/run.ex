@@ -12,7 +12,11 @@ defmodule FactoryConsole.Run do
                 remedy: nil,
                 tests: :missing,
                 ci: :missing,
-                pr: nil
+                pr: nil,
+                summary: nil,
+                proposal: nil,
+                commit: nil,
+                issue_url: nil
               ]
 
   @doc """

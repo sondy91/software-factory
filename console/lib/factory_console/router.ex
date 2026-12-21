@@ -3,6 +3,7 @@ defmodule FactoryConsole.Router do
   import Phoenix.LiveView.Router
 
   scope "/", FactoryConsole do
-    live("/", FoundationLive)
+    live("/", InboxLive)
+    live("/runs/:id", DetailLive)
   end
 end

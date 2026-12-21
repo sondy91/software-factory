@@ -21,6 +21,10 @@ defmodule FactoryConsole.RunDetail do
       status: status,
       observed_at: run.observed_at,
       evidence: %{tests: run.tests, ci: run.ci, pull_request: run.pr},
+      summary: run.summary,
+      proposal: run.proposal,
+      commit: run.commit,
+      issue_url: run.issue_url,
       blocker: blocker(status, run)
     }
   end
