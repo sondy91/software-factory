@@ -31,14 +31,18 @@ defmodule WorkerContinuation do
     }
   end
 
-  def unchanged?(b) do
+  def unchanged?(b),
+    do:
+      File.lstat(Path.join(b["work"], ".controller-lock")) == {:error, :enoent} and
+        unchanged_under_lock?(b)
+
+  def unchanged_under_lock?(b) do
     File.read(Path.join(b["root"], "run.json")) == {:ok, b["source"]} and
       File.read(Path.join(b["work"], ".factory-outcome.json")) == {:ok, b["outcome"]} and
       File.read(Path.join(b["root"], "operator-review.json")) == {:ok, b["review"]} and
       WorkerAccess.intake!(b["workspace"], b["run"]) == b["request"] and
       JSON.decode!(File.read!(Path.join(b["workspace"], ".factory-worker-report.json"))) ==
-        JSON.decode!(b["review"])["report"] and
-      not File.exists?(Path.join(b["work"], ".controller-lock"))
+        JSON.decode!(b["review"])["report"]
   rescue
     _ -> false
   end
