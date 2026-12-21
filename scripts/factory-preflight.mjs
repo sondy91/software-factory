@@ -139,6 +139,7 @@ export async function verifyCleanup(
   request = fetch,
   github = readMergedPR,
   compare = compareMain,
+  run,
 ) {
   if (!UUID.test(id) || !/^AS-[0-9]+$/.test(key)) throw new Error("Invalid cleanup identity.");
   const { nodes } = await readIssues(
@@ -179,14 +180,11 @@ export async function verifyCleanup(
     pr.body.split("\n")[0].trim() !== link ||
     !pr.body.includes("Operator-created commit: `" + tip + "`") ||
     !/## Operator-reviewed test evidence\s+\S/.test(pr.body) ||
-    pr.commits?.length !== 1 ||
-    pr.commits[0].oid !== tip ||
-    !pr.latestReviews?.some(
-      (r) =>
-        r.state === "APPROVED" &&
-        r.commit?.oid === tip &&
-        Date.parse(r.submittedAt) <= Date.parse(pr.mergedAt),
-    ) ||
+    !Array.isArray(pr.commits) ||
+    !pr.commits.length ||
+    pr.commits.at(-1).oid !== tip ||
+    !pr.commits.every((c) => /^[0-9a-f]{40}$/.test(c.oid)) ||
+    !Array.isArray(pr.latestReviews) ||
     pr.latestReviews.some((r) => r.state === "CHANGES_REQUESTED") ||
     !checks?.some((c) => c.name === "Repository quality" && c.conclusion === "SUCCESS") ||
     !checks.every(
@@ -196,6 +194,27 @@ export async function verifyCleanup(
     )
   ) {
     throw new Error("Missing unique merged factory PR, exact-head approval or passing checks.");
+  }
+  const approved = pr.latestReviews.some(
+    (r) =>
+      r.state === "APPROVED" &&
+      r.commit?.oid === tip &&
+      Date.parse(r.submittedAt) <= Date.parse(pr.mergedAt),
+  );
+  const ownerMerge =
+    pr.mergedBy?.id === "MDQ6VXNlcjY0MTI3MzM=" &&
+    pr.mergedBy.login === "sondy91" &&
+    pr.mergedBy.is_bot === false;
+  if (!approved && !ownerMerge) throw Error("Missing approval on merged factory PR.");
+  // A solo merge or a repair series needs the controller's final, delivered review.
+  if (!approved || pr.commits.length > 1) {
+    const { requirePass } = await import("./review-loop.mjs");
+    if (
+      !run?.root ||
+      !/^[0-9a-f]{40}$/.test(run.base) ||
+      requirePass(run.root, id, key, run.base, tip) !== issue.description
+    )
+      throw Error("Missing matching independent review for cleanup.");
   }
   const merge = pr.mergeCommit?.oid;
   if (!/^[0-9a-f]{40}$/.test(merge) || compare(repo, merge)?.merge_base_commit?.sha !== merge)
@@ -215,7 +234,7 @@ export async function verifyCleanup(
     checks: "PASS",
     evidence: true,
     approved_head: tip,
-    commits: [tip],
+    commits: pr.commits.map((c) => c.oid),
     merged: true,
     merge_sha: pr.mergeCommit.oid,
     on_main: true,
@@ -247,7 +266,7 @@ function readMergedPR(repo, branch) {
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   const fields =
-    "number,state,mergedAt,mergeCommit,headRefName,headRefOid,baseRefName,isCrossRepository,body,commits,latestReviews,statusCheckRollup";
+    "number,state,mergedAt,mergedBy,mergeCommit,headRefName,headRefOid,baseRefName,isCrossRepository,body,commits,latestReviews,statusCheckRollup";
   return JSON.parse(
     execFileSync(
       "gh",
@@ -538,8 +557,20 @@ export async function queueCandidates(token, request = fetch) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [, , value, mode, ...extra] = process.argv;
-    if (value === "--cleanup" && mode && extra.length === 1) {
-      console.log(JSON.stringify(await verifyCleanup(mode, extra[0], process.env.LINEAR_API_KEY)));
+    if (value === "--cleanup" && mode && extra.length === 3) {
+      console.log(
+        JSON.stringify(
+          await verifyCleanup(
+            mode,
+            extra[0],
+            process.env.LINEAR_API_KEY,
+            fetch,
+            readMergedPR,
+            compareMain,
+            { root: extra[1], base: extra[2] },
+          ),
+        ),
+      );
     } else if (value === "--require-writer" && !mode) {
       controllerWriteKey(process.env.LINEAR_API_KEY);
     } else if (

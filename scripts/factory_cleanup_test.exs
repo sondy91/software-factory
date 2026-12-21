@@ -77,6 +77,17 @@ defmodule FactoryCleanupTest do
 
     save(r <> "/commit.json", %{commit: tip})
 
+    repairs =
+      for i <- 1..2, context[:repairs] == true do
+        File.write!(p <> "/file", "repair #{i}")
+        git(p, ["commit", "-am", "repair #{i}"])
+        git(p, ["rev-parse", "HEAD"])
+      end
+
+    commits = [tip | repairs]
+    tip = List.last(commits)
+    if context[:repairs], do: save(r <> "/review-input.json", %{head: tip})
+
     # Model the publisher's remote in a separate, disposable repository.
     upstream = r <> "/upstream"
     git(r, ["clone", "--no-local", p, upstream])
@@ -107,7 +118,7 @@ defmodule FactoryCleanupTest do
       checks: "PASS",
       evidence: true,
       approved_head: tip,
-      commits: [tip],
+      commits: commits,
       merged: true,
       merge_sha: merge,
       on_main: true
@@ -303,6 +314,28 @@ defmodule FactoryCleanupTest do
     assert plan.kind == :stale
     assert sweep(c, [plan.token]).decision == :removed
     assert git(c.s, ["branch", "--list", @branch]) == ""
+  end
+
+  for linked <- [false, true] do
+    @tag repairs: true, linked: linked
+    test "recurring cleanup verifies every repair before retirement linked=#{linked}", c do
+      ops = {fn _ -> true end, &evidence/3}
+      [first, middle, last] = c.evidence.commits
+
+      for history <- [[first, last], [middle, last], [first, first, last], [first, last, middle]] do
+        save(c.r <> "/merge.json", %{c.evidence | commits: history})
+        assert [%{decision: :hold}] = FactoryCleanup.reconcile(c.root, ops)
+        assert File.dir?(c.p)
+      end
+
+      save(c.r <> "/merge.json", c.evidence)
+      save(c.r <> "/review-input.json", %{head: middle})
+      assert [%{decision: :hold}] = FactoryCleanup.reconcile(c.root, ops)
+      save(c.r <> "/review-input.json", %{head: last})
+      assert [%{decision: :removed, tip: ^last}] = FactoryCleanup.reconcile(c.root, ops)
+      refute File.exists?(c.p)
+      assert JSON.decode!(File.read!(c.r <> "/commit.json"))["commit"] == first
+    end
   end
 
   test "preview advances one dispatch per tick without applying", c do
