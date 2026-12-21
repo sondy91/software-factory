@@ -10,6 +10,7 @@ import {
   controllerWriteKey,
   preflight,
   queueCandidates,
+  reviewCheck,
   transition,
   verifyCleanup,
 } from "./factory-preflight.mjs";
@@ -55,6 +56,13 @@ function transitionIssue(overrides = {}) {
     ...overrides,
   });
 }
+
+test("review check requires a run root before any write", async () => {
+  await assert.rejects(
+    reviewCheck(issueId, "AS-999", {}, token, reply([transitionIssue()])),
+    /Independent review required/,
+  );
+});
 
 test("the configured key can write and an optional Keychain item overrides it", () => {
   const missingKeychain = () => {

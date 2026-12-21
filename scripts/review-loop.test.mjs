@@ -474,13 +474,13 @@ esac
       },
     );
   write("view", { ...pr, isDraft: true });
-  assert.match(invoke(), /Draft remains/);
+  assert.match(invoke(), /pending promotion approval or passing CI/);
   write("view", {
     ...pr,
     isDraft: false,
     statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "FAILURE" }],
   });
-  assert.match(invoke(), /pending passing CI/);
+  assert.match(invoke(), /pending promotion approval or passing CI/);
   for (const patch of [{ baseRefOid: first }, { headRefOid: base }]) {
     write("view", { ...pr, isDraft: false, ...patch });
     assert.throws(invoke, /PR (base|head) changed/);
