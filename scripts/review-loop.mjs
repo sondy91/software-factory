@@ -325,7 +325,7 @@ function associatedValue(statement, entry) {
   // Consume the entire numeric expression before comparing it to the integer
   // annotation. A numerator, denominator or range endpoint alone is not evidence.
   const atom = "(?:[0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
-  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or|and)\\s+)";
+  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or)\\s+)";
   const numeral = "([+.-]?" + atom + "(?:" + separator + atom + ")*%?)";
   const before = new RegExp("(?<![\\w./+-])" + numeral + "\\s+(?:" + names + ")\\b", "gi");
   const after = new RegExp(

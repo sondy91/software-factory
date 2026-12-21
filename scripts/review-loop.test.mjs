@@ -2103,6 +2103,7 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
     "0",
     "0.",
     "0. One check completed",
+    "0 and 2 attempts",
     "zero",
     "1",
     "0.5",
@@ -2116,7 +2117,7 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
       value +
       " [receipt.count=0]";
     const run = () => turn(state(), candidate, { evidence });
-    if (["0", "0.", "0. One check completed", "zero"].includes(value))
+    if (["0", "0.", "0. One check completed", "0 and 2 attempts", "zero"].includes(value))
       assert.equal(run().decision, "pass");
     else assert.throws(run, /assessment/);
   }
