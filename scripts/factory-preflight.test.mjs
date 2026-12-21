@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
@@ -255,7 +260,7 @@ test("selected queue preflight rejects a label removal, status change and unreso
   }
 });
 
-test("cleanup requires fresh Done identity, linked merged PR, passing CI and approval of the exact commit", async () => {
+test("cleanup requires fresh Done identity, linked merged PR, passing CI and approval of the exact commit", async (t) => {
   const tip = "a".repeat(40);
   const reviewed = { state: "APPROVED", commit: { oid: tip }, submittedAt: "2026-10-01T00:00:00Z" };
   const pr = {
@@ -275,7 +280,7 @@ test("cleanup requires fresh Done identity, linked merged PR, passing CI and app
     latestReviews: [reviewed],
     statusCheckRollup: [{ name: "Repository quality", status: "COMPLETED", conclusion: "SUCCESS" }],
   };
-  const check = (patch = {}, linear = {}, ancestor = "b".repeat(40)) =>
+  const check = (patch = {}, linear = {}, ancestor = "b".repeat(40), run) =>
     verifyCleanup(
       issueId,
       "AS-999",
@@ -283,8 +288,83 @@ test("cleanup requires fresh Done identity, linked merged PR, passing CI and app
       reply([transitionIssue({ state: { name: "Done" }, ...linear })]),
       () => [{ ...pr, ...patch }],
       () => ({ merge_base_commit: { sha: ancestor } }),
+      run,
     );
   assert.equal((await check()).approved_head, tip);
+  const root = mkdtempSync(join(tmpdir(), "cleanup-review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const base = "c".repeat(40);
+  const criteria = "## Acceptance criteria\n* Receipt";
+  const input = {
+    base,
+    head: tip,
+    issue: "AS-999",
+    criteria,
+    builder: "worker",
+    model: "builder",
+    diff: "patch",
+    evidence: [
+      {
+        criterion: "Receipt",
+        target: "receipt.json",
+        check: "node --test",
+        workflow:
+          "Post twice and count each entry in receipt.json after two attempts [post.attempts=2]",
+        expected: "The receipt.json file should contain exactly one entry [receipt.entry=1]",
+        result: "Two deliveries produced one entry in receipt.json [receipt.entry=1]",
+      },
+    ],
+  };
+  const state = {
+    id: issueId,
+    issue: input.issue,
+    reviewer: "independent",
+    rounds: [],
+    limit: 6,
+    budget: 2000,
+    spent: 0,
+    deadline: Date.now() + 60000,
+  };
+  const round = reviewRound(state, input, () => ({
+    session: "review",
+    model: state.reviewer,
+    tokens: 50,
+    report: {
+      verdict: "pass",
+      summary: "Checked delivery",
+      findings: [],
+      resolved: [],
+      assessments: [
+        {
+          number: 1,
+          verified: true,
+          basis:
+            "After two attempts [post.attempts=2] one entry in the receipt from receipt.json matches the expected delivery [receipt.entry=1]",
+        },
+      ],
+    },
+  }));
+  round.inputHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  round.comments = ["receipt"];
+  const save = () => writeFileSync(join(root, "independent-review.json"), JSON.stringify(state));
+  writeFileSync(join(root, "review-input.json"), JSON.stringify(input));
+  save();
+  const owner = { id: "MDQ6VXNlcjY0MTI3MzM=", login: "sondy91", is_bot: false };
+  const solo = (patch = {}, description = criteria) =>
+    check({ mergedBy: owner, latestReviews: [], ...patch }, { description }, undefined, {
+      root,
+      base,
+    });
+  const commits = [{ oid: "d".repeat(40) }, ...pr.commits];
+  assert.deepEqual((await solo({ commits })).commits, [commits[0].oid, tip]);
+  assert.equal((await solo()).approved_head, tip);
+  await assert.rejects(solo({ mergedBy: { ...owner, id: "other" } }));
+  await assert.rejects(solo({ latestReviews: [{ state: "CHANGES_REQUESTED" }] }));
+  await assert.rejects(solo({}, "Changed criteria"));
+  await assert.rejects(check({ commits }));
+  round.comments = [];
+  save();
+  await assert.rejects(solo(), /Independent review required/);
   for (const merge of [tip, "b".repeat(40)])
     await assert.rejects(
       check({ mergeCommit: { oid: merge } }, {}, "c".repeat(40)),

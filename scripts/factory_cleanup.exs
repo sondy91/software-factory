@@ -53,8 +53,12 @@ defmodule FactoryCleanup do
     String.trim_trailing(out, "\n")
   end
 
-  defp live_evidence(id, key, _run) do
-    case System.cmd("node", [Path.join(__DIR__, "factory-preflight.mjs"), "--cleanup", id, key],
+  defp live_evidence(id, key, run) do
+    base = read(Path.join(run, "run.json"))["base_sha"]
+
+    case System.cmd(
+           "node",
+           [Path.join(__DIR__, "factory-preflight.mjs"), "--cleanup", id, key, run, base],
            stderr_to_stdout: true
          ) do
       {output, 0} -> JSON.decode!(output)
@@ -143,10 +147,18 @@ defmodule FactoryCleanup do
     end
   end
 
+  # commit.json is immutable. Repairs advance the reviewed head, never the original receipt.
+  defp candidate(run) do
+    first = read(Path.join(run, "commit.json"))["commit"]
+    input = Path.join(run, "review-input.json")
+    tip = if absent(input), do: first, else: read(input)["head"]
+    {first, tip}
+  end
+
   defp process(root, d, r, id, item, approvals, ops) do
     dir(Path.dirname(r))
     dir(r)
-    tip = read(Path.join(r, "commit.json"))["commit"]
+    {_, tip} = candidate(r)
     item = %{item | tip: tip}
     inspect_item(root, d, r, id, item, approvals, ops)
   rescue
@@ -236,7 +248,7 @@ defmodule FactoryCleanup do
       "scratch" => ^scratch
     } = read(Path.join(r, "run.json"))
 
-    %{"commit" => ^tip} = read(Path.join(r, "commit.json"))
+    {first, ^tip} = candidate(r)
     evidence = lookup.(id, key, r)
 
     %{
@@ -254,7 +266,7 @@ defmodule FactoryCleanup do
       "checks" => "PASS",
       "evidence" => true,
       "approved_head" => ^tip,
-      "commits" => [^tip],
+      "commits" => [^first | _] = commits,
       "merged" => true,
       "merge_sha" => merge,
       "on_main" => true
@@ -263,6 +275,11 @@ defmodule FactoryCleanup do
     check(
       is_integer(pr) and pr > 0 and Enum.all?([base, tip, merge], &Regex.match?(@sha, &1)),
       "invalid merge identity"
+    )
+
+    check(
+      List.last(commits) == tip and Enum.all?(commits, &Regex.match?(@sha, &1)),
+      "unrecognized repair history"
     )
 
     check(idle.(r), "active process or process inspection failed")
@@ -328,6 +345,14 @@ defmodule FactoryCleanup do
 
   defp config_digest(meta),
     do: :crypto.hash(:sha256, File.read!(Path.join(meta, "config"))) |> Base.encode16()
+
+  # Compare every parent, not just the endpoints. Squash merges need not contain the tip.
+  defp linear_history?(repo, base, commits) do
+    expected = Enum.zip_with(commits, [base | commits], fn sha, parent -> "#{sha} #{parent}" end)
+
+    git(repo, ["rev-list", "--reverse", "--parents", base <> ".." <> List.last(commits)]) ==
+      Enum.join(expected, "\n")
+  end
 
   defp verify_checkout!(path, staged, scratch, r, p, ref, tip, base, id, key, evidence) do
     kind =
@@ -504,7 +529,7 @@ defmodule FactoryCleanup do
 
       check(
         git(repo, ["rev-parse", "--verify", ref]) == tip and
-          git(repo, ["rev-list", "--parents", "-1", tip]) == "#{tip} #{base}",
+          linear_history?(repo, base, evidence["commits"]),
         "changed or unpublished tip"
       )
 
