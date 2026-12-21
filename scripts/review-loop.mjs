@@ -339,9 +339,13 @@ function associatedValue(statement, entry) {
   const prose = comparisonText(statement, entry).toLowerCase();
   const shared = new RegExp(
     "(?<![\\w./+-])" + atom + "\\s+and\\s+" + atom + "\\s+(?:" + names + ")\\b",
-    "i",
+    "gi",
   );
-  if (shared.test(prose)) return false;
+  // In "attempt count was 2 and 0 entries" only the second number counts entries.
+  const labeled = new RegExp("\\b(?:" + units + ")\\s*(?:\\b(?:is|was|of)\\b|=|:)\\s*$", "i");
+  for (const match of prose.matchAll(shared)) {
+    if (!labeled.test(prose.slice(0, match.index))) return false;
+  }
   const claims = [...prose.matchAll(before), ...prose.matchAll(after)];
   return claims.length > 0 && claims.every(([, n]) => n === value || n === numberWords[value]);
 }

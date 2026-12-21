@@ -2125,6 +2125,21 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
   }
 });
 
+test("a labeled attempt count can precede an independent entry measurement", () => {
+  const evidence = [
+    {
+      ...input.evidence[0],
+      workflow: "Check entries in receipt.json after two attempts [post.attempts=2]",
+      expected: "The receipt.json file must contain zero entries [receipt.entries=0]",
+      result: "The receipt.json attempt count was 2 and 0 entries remained [receipt.entries=0]",
+    },
+  ];
+  const candidate = report();
+  candidate.assessments[0].basis =
+    "After two attempts [post.attempts=2] receipt.json attempt count was 2 and 0 entries remained, which matches the expected receipt [receipt.entries=0]";
+  assert.equal(turn(state(), candidate, { evidence }).decision, "pass");
+});
+
 test("fractions and ranges cannot supply either endpoint as an observed count", () => {
   for (const amount of ["1/2", "1 / 2", "1-2", "1.2", "1%", "-1"]) {
     for (const prose of ["entry count of " + amount, "entry count is 1 and count of " + amount]) {
