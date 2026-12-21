@@ -161,6 +161,150 @@ defmodule FactoryService do
     end
   end
 
+  # Keep diagnostics on stderr and never block queue admission on cleanup.
+  def cleanup_result(executable, args, checkout, key, timeout) do
+    if !is_binary(key) or String.trim(key) == "", do: raise("Missing cleanup credential")
+
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :exit_status,
+        :binary,
+        args: args,
+        cd: checkout,
+        env: [{~c"LINEAR_API_KEY", String.to_charlist(key)}]
+      ])
+
+    collect_started(port, timeout)
+  rescue
+    _ -> %{error: "Cleanup did not start", not_started: true}
+  end
+
+  defp collect_started(port, timeout) do
+    # A fast child may have exited already. Drain its queued output and status.
+    pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        nil -> nil
+      end
+
+    try do
+      collect_cleanup(port, pid, System.monotonic_time(:millisecond) + timeout, "")
+    after
+      if Port.info(port), do: Port.close(port)
+    end
+  rescue
+    _ -> %{error: "Cleanup unavailable"}
+  end
+
+  defp collect_cleanup(port, pid, deadline, output) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 or byte_size(output) > 1_048_576 do
+      if is_integer(pid) and Port.info(port, :os_pid) == {:os_pid, pid} do
+        # Stop the owned tree before killing the root. Git and BEAM ports can start new process groups.
+        :ok = stop_tree(pid)
+
+        receive do
+          {^port, {:exit_status, _}} -> :ok
+        after
+          2000 -> raise "Unconfirmed exit"
+        end
+      else
+        raise "Cannot confirm cleanup identity"
+      end
+
+      %{cancelled: true, error: "Cleanup exceeded limit. Reconcile retained per-issue claims."}
+    else
+      receive do
+        {^port, {:data, data}} ->
+          collect_cleanup(port, pid, deadline, output <> data)
+
+        {^port, {:exit_status, 0}} ->
+          output
+          |> String.split("\n", trim: true)
+          |> Enum.map(fn line -> %{"decision" => _} = JSON.decode!(line) end)
+
+        {^port, {:exit_status, _}} ->
+          %{error: "Cleanup failed"}
+      after
+        left -> collect_cleanup(port, pid, deadline, output)
+      end
+    end
+  end
+
+  def dispatch_after_cleanup(root, checkout, cleanup, dispatch) do
+    fence = Path.join(root, "cleanup-running")
+
+    if File.lstat(fence) == {:error, :enoent} and
+         File.regular?(Path.join(checkout, "scripts/factory_cleanup.exs")) do
+      try do
+        apply? = read(root, "service.json")["cleanup_after_merge"] == true
+        # A crash, storage failure or unconfirmed termination cannot authorize another dispatch.
+        if apply?, do: File.mkdir!(fence)
+        rows = cleanup.(if(apply?, do: ["--reconcile"], else: ["--preview-next"]))
+        write!(root, if(apply?, do: "cleanup-results.json", else: "cleanup-preview.json"), rows)
+
+        if apply? and
+             (is_list(rows) or match?(%{cancelled: true}, rows) or
+                match?(%{not_started: true}, rows)),
+           do: File.rmdir!(fence)
+      rescue
+        _ -> IO.puts(:stderr, "Cleanup result unavailable. Inspect service storage.")
+      end
+    end
+
+    if File.lstat(fence) == {:error, :enoent},
+      do: dispatch.(),
+      else: {"held", "Reconcile interrupted cleanup"}
+  end
+
+  defp stop_tree(pid) do
+    id = Integer.to_string(pid)
+
+    case System.cmd("kill", ["-STOP", id], stderr_to_stdout: true) do
+      {_, 0} ->
+        try do
+          case System.cmd("pgrep", ["-P", id], stderr_to_stdout: true) do
+            {children, 0} ->
+              Enum.each(String.split(children), fn child ->
+                stop_tree(String.to_integer(child))
+              end)
+
+            {"", 1} ->
+              :ok
+
+            _ ->
+              raise "Cannot enumerate cleanup children"
+          end
+        after
+          {_, 0} = System.cmd("kill", ["-KILL", id], stderr_to_stdout: true)
+        end
+
+        confirm_exit!(id, 40)
+
+      _ ->
+        raise "Could not suspend cleanup process"
+    end
+  end
+
+  defp confirm_exit!(id, left) do
+    case System.cmd("ps", ["-p", id, "-o", "stat="], stderr_to_stdout: true) do
+      {"", 1} ->
+        :ok
+
+      {state, 0} when left > 0 ->
+        if String.starts_with?(String.trim(state), "Z") do
+          :ok
+        else
+          Process.sleep(10)
+          confirm_exit!(id, left - 1)
+        end
+
+      _ ->
+        raise "Cannot confirm cleanup process exit"
+    end
+  end
+
   defp command!(command, args, options, error) do
     case System.cmd(command, args, [stderr_to_stdout: true] ++ options) do
       {output, 0} -> String.trim(output)
@@ -307,19 +451,43 @@ defmodule FactoryService do
         end
       end,
       dispatch: fn sha ->
-        case queue_command.(sha, ["run-once", symphony]) do
-          {"No eligible unattempted issue." <> _, 0} ->
-            {"idle", nil}
+        # Older rollback revisions may predate cleanup. Default to a read-only preview.
+        checkout = revision.(sha)
 
-          {output, exit_status} ->
-            case Regex.run(
-                   ~r/^(ready_for_review|blocked|needs_attention): (AS-[0-9]+) \(/m,
-                   output
-                 ) do
-              [_, phase, issue] -> {phase, issue}
-              _ -> {"error", "Queue exited with status #{exit_status}; inspect the queue state"}
+        dispatch_after_cleanup(
+          root,
+          checkout,
+          fn args ->
+            cleanup_result(
+              System.find_executable("elixir"),
+              ["scripts/factory_cleanup.exs" | args],
+              checkout,
+              case File.read(key_file) do
+                {:ok, key} -> String.trim(key)
+                _ -> nil
+              end,
+              45_000
+            )
+          end,
+          fn ->
+            case queue_command.(sha, ["run-once", symphony]) do
+              {"No eligible unattempted issue." <> _, 0} ->
+                {"idle", nil}
+
+              {output, exit_status} ->
+                case Regex.run(
+                       ~r/^(ready_for_review|blocked|needs_attention): (AS-[0-9]+) \(/m,
+                       output
+                     ) do
+                  [_, phase, issue] ->
+                    {phase, issue}
+
+                  _ ->
+                    {"error", "Queue exited with status #{exit_status}; inspect the queue state"}
+                end
             end
-        end
+          end
+        )
       end
     }
   end

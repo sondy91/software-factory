@@ -132,6 +132,144 @@ export function matchesRun(issue, issueId, identifier) {
   );
 }
 
+export async function verifyCleanup(
+  id,
+  key,
+  token,
+  request = fetch,
+  github = readMergedPR,
+  compare = compareMain,
+) {
+  if (!UUID.test(id) || !/^AS-[0-9]+$/.test(key)) throw new Error("Invalid cleanup identity.");
+  const { nodes } = await readIssues(
+    TRANSITION_ISSUE,
+    { id, projectSlug: PROJECT_SLUG },
+    token,
+    request,
+  );
+  const [issue] = nodes;
+  const relations = completeNodes(issue?.inverseRelations);
+  if (
+    nodes.length !== 1 ||
+    !matchesRun(issue, id, key) ||
+    issue.state?.name !== "Done" ||
+    !relations ||
+    relations.some(
+      (r) =>
+        !r?.type?.trim() ||
+        (r.type.trim().toLowerCase() === "blocks" && !TERMINAL_STATES.has(r.issue?.state?.name)),
+    )
+  ) {
+    throw new Error("Linear must confirm an unblocked Done issue with matching project and owner.");
+  }
+  const branch = "factory-eval/" + id;
+  const repo = "sondy91/software-factory";
+  const prs = github(repo, branch);
+  const [pr] = prs;
+  const tip = pr?.headRefOid;
+  const checks = pr?.statusCheckRollup;
+  const link = "Linear issue: https://linear.app/austins-personal-workspace/issue/" + key;
+  if (
+    prs.length !== 1 ||
+    pr.isCrossRepository !== false ||
+    pr.headRefName !== branch ||
+    pr.baseRefName !== "main" ||
+    pr.state !== "MERGED" ||
+    !pr.mergedAt ||
+    pr.body.split("\n")[0].trim() !== link ||
+    !pr.body.includes("Operator-created commit: `" + tip + "`") ||
+    !/## Operator-reviewed test evidence\s+\S/.test(pr.body) ||
+    pr.commits?.length !== 1 ||
+    pr.commits[0].oid !== tip ||
+    !pr.latestReviews?.some(
+      (r) =>
+        r.state === "APPROVED" &&
+        r.commit?.oid === tip &&
+        Date.parse(r.submittedAt) <= Date.parse(pr.mergedAt),
+    ) ||
+    pr.latestReviews.some((r) => r.state === "CHANGES_REQUESTED") ||
+    !checks?.some((c) => c.name === "Repository quality" && c.conclusion === "SUCCESS") ||
+    !checks.every(
+      (c) =>
+        c.state === "SUCCESS" ||
+        (c.status === "COMPLETED" && ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion)),
+    )
+  ) {
+    throw new Error("Missing unique merged factory PR, exact-head approval or passing checks.");
+  }
+  const merge = pr.mergeCommit?.oid;
+  if (!/^[0-9a-f]{40}$/.test(merge) || compare(repo, merge)?.merge_base_commit?.sha !== merge)
+    throw new Error("Merge is absent from current main.");
+  return {
+    project: PROJECT_ID,
+    owner: OWNER_ID,
+    issue_id: id,
+    issue: key,
+    state: "Done",
+    blocked: false,
+    repo,
+    base: "main",
+    branch,
+    pr: pr.number,
+    linked_pr: pr.number,
+    checks: "PASS",
+    evidence: true,
+    approved_head: tip,
+    commits: [tip],
+    merged: true,
+    merge_sha: pr.mergeCommit.oid,
+    on_main: true,
+  };
+}
+
+function compareMain(repo, merge) {
+  const env = { ...process.env };
+  delete env.LINEAR_API_KEY;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  return JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "api",
+        "repos/" + repo + "/compare/" + merge + "...main",
+        "--jq",
+        "{merge_base_commit: .merge_base_commit}",
+      ],
+      { env, encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] },
+    ),
+  );
+}
+
+function readMergedPR(repo, branch) {
+  const env = { ...process.env };
+  delete env.LINEAR_API_KEY;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  const fields =
+    "number,state,mergedAt,mergeCommit,headRefName,headRefOid,baseRefName,isCrossRepository,body,commits,latestReviews,statusCheckRollup";
+  return JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "pr",
+        "list",
+        "--repo",
+        repo,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--limit",
+        "2",
+        "--json",
+        fields,
+      ],
+      { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "ignore"], env },
+    ),
+  );
+}
+
 export function confirmPR(id, identifier, base, head, run = execFileSync) {
   const repo = "sondy91/software-factory",
     branch = "factory-eval/" + id;
@@ -400,7 +538,9 @@ export async function queueCandidates(token, request = fetch) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [, , value, mode, ...extra] = process.argv;
-    if (value === "--require-writer" && !mode) {
+    if (value === "--cleanup" && mode && extra.length === 1) {
+      console.log(JSON.stringify(await verifyCleanup(mode, extra[0], process.env.LINEAR_API_KEY)));
+    } else if (value === "--require-writer" && !mode) {
       controllerWriteKey(process.env.LINEAR_API_KEY);
     } else if (
       ((value === "--claim" && extra.length === 1) ||
