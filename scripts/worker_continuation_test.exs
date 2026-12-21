@@ -136,6 +136,16 @@ defmodule WorkerContinuationTest do
         LocalHandoff.save(c.root, Map.put(notes, "tests", synthetic))
       end
 
+      for option <- ["-u ", "-su", "--user ", "--user=", "--proxy-user "] do
+        command = Enum.join(["curl", option <> "a:b", "local"], " ")
+
+        assert_raise RuntimeError, ~r/plain summaries/, fn ->
+          LocalHandoff.save(c.root, Map.put(notes, "tests", command))
+        end
+
+        refute File.exists?(Path.join(c.root, "local-handoff.json"))
+      end
+
       for sample <- [
             JSON.encode!(%{role: "assistant", content: "private"}),
             Enum.join(["xoxb", "fixture"], "-"),
