@@ -1897,6 +1897,7 @@ test("counter observations cannot contradict their annotations", () => {
     "0.1 entries",
     "2/1 entries",
     "2 / 1 entries",
+    "0 to 1 entries",
     "-1 entry",
     "two entry records",
     "two entries",
@@ -2101,9 +2102,11 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
   for (const value of [
     "0",
     "0.",
+    "0. One check completed",
     "zero",
     "1",
     "0.5",
+    "0 to 1",
     "0 and a second count of 0.5",
     "0 and a second count of 1",
   ]) {
@@ -2113,7 +2116,8 @@ test("a count of zero supports review but contradictory counts cannot pass", () 
       value +
       " [receipt.count=0]";
     const run = () => turn(state(), candidate, { evidence });
-    if (["0", "0.", "zero"].includes(value)) assert.equal(run().decision, "pass");
+    if (["0", "0.", "0. One check completed", "zero"].includes(value))
+      assert.equal(run().decision, "pass");
     else assert.throws(run, /assessment/);
   }
 });
@@ -2165,4 +2169,21 @@ test("synthetic authentication fixture descriptions retain blockers without rela
     assert.ok(!JSON.stringify(held).includes("private"));
   }
   assert.equal(turn(state(), report([{ ...issue, severity: "low" }])).decision, "hold");
+});
+
+test("compact review packets retain full ledger checks for repeated resolutions and reused IDs", () => {
+  for (const reuse of [false, true]) {
+    const s = state();
+    turn(s, report([finding("high")]));
+    turn(s, report([finding("high", "F2")], ["F1"]), {
+      head: "c".repeat(40),
+      answers: { F1: answer("Protected receipt") },
+    });
+    const current = report(reuse ? [finding("high", "F1")] : [], reuse ? ["F2"] : ["F1", "F2"]);
+    const result = turn(s, current, {
+      head: "d".repeat(40),
+      answers: { F2: answer("Fixed retry") },
+    });
+    assert.equal(result.decision, reuse ? "hold" : "pass");
+  }
 });

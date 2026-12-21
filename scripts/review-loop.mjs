@@ -324,9 +324,9 @@ function associatedValue(statement, entry) {
     : property.replace(/s$/, "") + "s?";
   // Consume the entire numeric expression before comparing it to the integer
   // annotation. A numerator, denominator or range endpoint alone is not evidence.
-  const atom = "(?:[0-9]+|" + numberWords.join("|") + ")";
-  const expression = atom + "(?:\\s*[-+*/.,:–—]\\s*" + atom + ")*";
-  const numeral = "([+.-]?" + expression + "%?)";
+  const atom = "(?:[0-9]+(?:[.,][0-9]+)*|" + numberWords.join("|") + ")";
+  const separator = "(?:\\s*[-+*/:–—]\\s*|\\s+(?:to|through|or|and)\\s+)";
+  const numeral = "([+.-]?" + atom + "(?:" + separator + atom + ")*%?)";
   const before = new RegExp("(?<![\\w./+-])" + numeral + "\\s+(?:" + names + ")\\b", "gi");
   const after = new RegExp(
     "\\b(?:" + names + ")\\s*(?:\\b(?:is|was|of)\\b|=|:)\\s*" + numeral + "(?=$|[\\s.,;:!?)])",
@@ -665,7 +665,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           }
         }
       }
-      decision = decide(review.report, packet.prior);
+      // Packet history is compact. Validate identities against the complete ledger.
+      decision = decide(review.report, prior);
       const assessments = review.report.assessments;
       requireThat(
         assessments?.length === count &&
