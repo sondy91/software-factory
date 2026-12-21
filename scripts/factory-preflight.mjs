@@ -350,6 +350,31 @@ export function confirmPR(id, identifier, base, head, run = execFileSync) {
     throw Error("A matching ready PR and passing CI are required");
 }
 
+export async function verifyIndependentReview(issue, review) {
+  if (!review?.root) throw Error("Independent review required");
+  const { requirePass } = await import("./review-loop.mjs");
+  const { root, base, head } = review;
+  if (requirePass(root, issue.id, issue.identifier, base, head) !== issue.description)
+    throw Error("Linear criteria changed");
+}
+
+export async function reviewCheck(issueId, identifier, review, token, request = fetch) {
+  if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? ""))
+    throw new Error("Invalid review-check issue identity.");
+  const { nodes } = await readIssues(
+    TRANSITION_ISSUE,
+    { id: issueId, projectSlug: PROJECT_SLUG },
+    token,
+    request,
+  );
+  const [issue] = nodes;
+  if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier)) {
+    throw new Error("Linear issue identity, project or owner does not match the run.");
+  }
+  await verifyIndependentReview(issue, review);
+  return "Independent review verified";
+}
+
 export async function transition(
   issueId,
   identifier,
@@ -392,12 +417,8 @@ export async function transition(
   }
   const stateId = targets[0].id;
   if (!claim) {
-    if (!review?.root) throw Error("Independent review required");
-    const { requirePass } = await import("./review-loop.mjs");
-    const { root, base, head } = review;
-    if (requirePass(root, issueId, identifier, base, head) !== issue.description)
-      throw Error("Linear criteria changed");
-    confirmPR(issueId, identifier, base, head);
+    await verifyIndependentReview(issue, review);
+    confirmPR(issueId, identifier, review.base, review.head);
     if (synchronized) return to;
   }
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
@@ -573,6 +594,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       );
     } else if (value === "--require-writer" && !mode) {
       controllerWriteKey(process.env.LINEAR_API_KEY);
+    } else if (value === "--review-check" && mode && extra.length === 4) {
+      console.log(
+        await reviewCheck(
+          mode,
+          extra[0],
+          { root: extra[1], base: extra[2], head: extra[3] },
+          controllerWriteKey(process.env.LINEAR_API_KEY),
+        ),
+      );
     } else if (
       ((value === "--claim" && extra.length === 1) ||
         (value === "--review" && extra.length === 4)) &&

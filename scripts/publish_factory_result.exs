@@ -132,46 +132,92 @@ defmodule FactoryPublish do
   def reviewable_pr!(plan, run \\ &run!/3) do
     case existing_prs!(run, plan, false) do
       [url] ->
-        json =
-          run.(
-            "gh",
-            [
-              "pr",
-              "view",
-              url,
-              "--repo",
-              plan.repo,
-              "--json",
-              "headRefOid,statusCheckRollup,isDraft,baseRefOid"
-            ],
-            []
-          )
+        view = pr_state!(run, plan, url)
 
-        %{
-          "headRefOid" => commit,
-          "statusCheckRollup" => checks,
-          "isDraft" => draft,
-          "baseRefOid" => base
-        } = JSON.decode!(json)
-
-        unless commit == plan.commit, do: raise("PR head changed before review synchronization")
-
-        unless base == plan.base_sha and is_boolean(draft),
-          do: raise("PR base changed or draft state missing")
-
-        if draft do
+        if view.draft do
           :draft
         else
-          if is_list(checks) and Enum.any?(checks, &quality_passed?/1) and
-               Enum.all?(checks, &passed_check?/1),
-             do: {:ok, url},
-             else: :pending
+          if checks_passed?(view.checks), do: {:ok, url}, else: :pending
         end
 
       _ ->
         raise "Publish the reviewed draft before synchronizing Linear"
     end
   end
+
+  # Promote only a draft whose exact head and base still match and whose
+  # required checks pass. Already-ready PRs are verified, not re-promoted,
+  # so an interrupted promotion retry never repeats the write. Draft
+  # promotion requires the approval hash of the reviewed plan.
+  def promote!(plan, approval \\ nil, run \\ &run!/3) do
+    case existing_prs!(run, plan, false) do
+      [url] ->
+        view = pr_state!(run, plan, url)
+
+        cond do
+          not view.draft ->
+            if checks_passed?(view.checks), do: {:ok, url}, else: :pending
+
+          is_nil(approval) ->
+            :pending
+
+          approval != hash(plan) ->
+            raise "Promotion requires approval of the reviewed plan"
+
+          not checks_passed?(view.checks) ->
+            :pending
+
+          true ->
+            run.("gh", ["pr", "ready", url, "--repo", plan.repo], [])
+            promoted = pr_state!(run, plan, url)
+
+            if not promoted.draft and checks_passed?(promoted.checks) do
+              {:ok, url}
+            else
+              :pending
+            end
+        end
+
+      _ ->
+        raise "Publish the reviewed draft before synchronizing Linear"
+    end
+  end
+
+  defp pr_state!(run, plan, url) do
+    json =
+      run.(
+        "gh",
+        [
+          "pr",
+          "view",
+          url,
+          "--repo",
+          plan.repo,
+          "--json",
+          "headRefOid,statusCheckRollup,isDraft,baseRefOid"
+        ],
+        []
+      )
+
+    %{
+      "headRefOid" => commit,
+      "statusCheckRollup" => checks,
+      "isDraft" => draft,
+      "baseRefOid" => base
+    } = JSON.decode!(json)
+
+    unless commit == plan.commit, do: raise("PR head changed before review synchronization")
+
+    unless base == plan.base_sha and is_boolean(draft),
+      do: raise("PR base changed or draft state missing")
+
+    %{head: commit, checks: checks, draft: draft, base: base}
+  end
+
+  defp checks_passed?(checks),
+    do:
+      is_list(checks) and Enum.any?(checks, &quality_passed?/1) and
+        Enum.all?(checks, &passed_check?/1)
 
   defp quality_passed?(%{
          "name" => "Repository quality",

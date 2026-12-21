@@ -435,27 +435,27 @@ defmodule FactoryRun do
     })
   end
 
-  def sync_review!(root, plan, remaining_checks \\ 0) do
+  def sync_review!(root, plan, remaining_checks \\ 0, approval \\ nil) do
     state = state!(root)
 
     unless plan.repo == "sondy91/software-factory" and plan.base == "main",
       do: raise("Linear review synchronization is scoped to Software Factory main")
 
-    case FactoryPublish.reviewable_pr!(plan) do
+    # Independent review gates promotion: a green draft without a pass
+    # stays a draft and Linear stays In Progress.
+    case preflight(state, root, plan, "--review-check") do
+      {_, 0} ->
+        :ok
+
+      {message, _} ->
+        IO.puts(
+          "Linear review sync is pending independent review: #{String.trim(message)} Retry with sync-review using the same run, evidence and --approve hash."
+        )
+    end
+
+    case FactoryPublish.promote!(plan, approval) do
       {:ok, url} ->
-        case System.cmd(
-               "node",
-               [
-                 Path.join(__DIR__, "factory-preflight.mjs"),
-                 "--review",
-                 state["issue_id"],
-                 state["issue_key"],
-                 root,
-                 plan.base_sha,
-                 plan.commit
-               ],
-               stderr_to_stdout: true
-             ) do
+        case preflight(state, root, plan, "--review") do
           {"In Review" <> _, 0} ->
             IO.puts("Linear In Review: #{url}")
 
@@ -463,18 +463,31 @@ defmodule FactoryRun do
             raise "Draft PR exists, but Linear review sync failed: #{String.trim(message)}"
         end
 
-      :draft ->
-        IO.puts("Draft remains In Progress until independent review and promotion")
-
       :pending when remaining_checks > 0 ->
         Process.sleep(10_000)
-        sync_review!(root, plan, remaining_checks - 1)
+        sync_review!(root, plan, remaining_checks - 1, approval)
 
       :pending ->
         IO.puts(
-          "Linear review sync is pending passing CI. Retry with sync-review using the same run and evidence."
+          "Linear review sync is pending promotion approval or passing CI. Retry with sync-review using the same run, evidence and --approve hash."
         )
     end
+  end
+
+  defp preflight(state, root, plan, mode) do
+    System.cmd(
+      "node",
+      [
+        Path.join(__DIR__, "factory-preflight.mjs"),
+        mode,
+        state["issue_id"],
+        state["issue_key"],
+        root,
+        plan.base_sha,
+        plan.commit
+      ],
+      stderr_to_stdout: true
+    )
   end
 
   def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
@@ -648,11 +661,11 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
 
         if plan.repo == "sondy91/software-factory" and plan.base == "main",
-          do: FactoryRun.sync_review!(options[:root], plan, 24)
+          do: FactoryRun.sync_review!(options[:root], plan, 24, options[:approve])
 
       ["sync-review"] ->
         {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
-        FactoryRun.sync_review!(options[:root], plan)
+        FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
 
       _ ->
         raise "Use start, review, resolve, snapshot, commit, plan, publish, or sync-review"

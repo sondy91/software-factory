@@ -25,7 +25,9 @@ defmodule FactoryPublishTest do
     commit = String.trim(git(root, ["rev-parse", "HEAD"]))
 
     {:ok, state} =
-      Agent.start_link(fn -> %{base: base, head: nil, pr: nil, pushes: 0, creates: 0} end)
+      Agent.start_link(fn ->
+        %{base: base, head: nil, pr: nil, pushes: 0, creates: 0, ready: false}
+      end)
 
     opts = %{
       workspace: root,
@@ -136,6 +138,81 @@ defmodule FactoryPublishTest do
     assert_raise RuntimeError, ~r/PR head changed/, fn ->
       FactoryPublish.reviewable_pr!(plan, runner.(String.duplicate("a", 40), [success]))
     end
+  end
+
+  test "promotion requires approval and passing checks, then verifies once", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    url = FactoryPublish.publish!(plan, digest, c.runner)
+
+    success = %{
+      "name" => "Repository quality",
+      "status" => "COMPLETED",
+      "conclusion" => "SUCCESS"
+    }
+
+    {:ok, ready_calls} = Agent.start_link(fn -> 0 end)
+
+    runner = fn
+      "gh", ["pr", "view", ^url, "--repo", @repo, "--json", _, "--jq", _], _ ->
+        Agent.get(c.state, & &1.pr.body)
+
+      "gh", ["pr", "ready", ^url, "--repo", @repo], _ ->
+        Agent.update(ready_calls, &(&1 + 1))
+        Agent.update(c.state, &%{&1 | ready: true})
+        ""
+
+      "gh", ["pr", "view", ^url, "--repo", @repo, "--json", _], _ ->
+        JSON.encode!(%{
+          "headRefOid" => plan.commit,
+          "statusCheckRollup" => [success],
+          "isDraft" => not Agent.get(c.state, & &1.ready),
+          "baseRefOid" => plan.base_sha
+        })
+
+      command, args, options ->
+        c.runner.(command, args, options)
+    end
+
+    # No approval: no write.
+    assert_raise RuntimeError, ~r/approval/, fn ->
+      FactoryPublish.promote!(plan, String.duplicate("0", 64), runner)
+    end
+
+    assert Agent.get(ready_calls, & &1) == 0
+    assert FactoryPublish.promote!(plan, digest, runner) == {:ok, url}
+    assert Agent.get(ready_calls, & &1) == 1
+    # Interrupted-retry path: already ready, verified without a second write.
+    assert FactoryPublish.promote!(plan, digest, runner) == {:ok, url}
+    assert Agent.get(ready_calls, & &1) == 1
+  end
+
+  test "promotion stays pending on failing checks and never signals readiness", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    url = FactoryPublish.publish!(plan, digest, c.runner)
+
+    {:ok, ready_calls} = Agent.start_link(fn -> 0 end)
+
+    runner = fn
+      "gh", ["pr", "ready" | _], _ ->
+        Agent.update(ready_calls, &(&1 + 1))
+        ""
+
+      "gh", ["pr", "view", ^url, "--repo", @repo, "--json", _], _ ->
+        JSON.encode!(%{
+          "headRefOid" => plan.commit,
+          "statusCheckRollup" => [
+            %{"name" => "Repository quality", "status" => "COMPLETED", "conclusion" => "FAILURE"}
+          ],
+          "isDraft" => true,
+          "baseRefOid" => plan.base_sha
+        })
+
+      command, args, options ->
+        c.runner.(command, args, options)
+    end
+
+    assert FactoryPublish.promote!(plan, digest, runner) == :pending
+    assert Agent.get(ready_calls, & &1) == 0
   end
 
   test "refuses an existing mismatched PR and dirty local workspace", c do
