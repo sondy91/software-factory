@@ -13,24 +13,34 @@ import sys
 import threading
 
 PORT = int(os.environ.get("EGRESS_PORT", "3128"))
+# Entries are exact hosts, *.suffix hosts, or host:port (port pins the
+# entry to one port, e.g. host.docker.internal:8000).
 ALLOWLIST = [
     entry.strip().lower()
     for entry in os.environ.get(
         "EGRESS_ALLOWLIST",
         "chatgpt.com,api.openai.com,auth.openai.com,*.openai.com,"
-        "github.com,api.github.com,objects.githubusercontent.com",
+        "github.com,api.github.com,objects.githubusercontent.com,"
+        "host.docker.internal:8000",
     ).split(",")
     if entry.strip()
 ]
 
 
-def allowed(host: str) -> bool:
+def allowed(host: str, port: int = 443) -> bool:
     host = host.lower()
     for entry in ALLOWLIST:
-        if entry.startswith("*."):
-            if host.endswith(entry[1:]):
+        entry_host, sep, entry_port = entry.rpartition(":")
+        if sep and entry_port.isdigit():
+            if port != int(entry_port):
+                continue
+            pattern = entry_host
+        else:
+            pattern = entry
+        if pattern.startswith("*."):
+            if host.endswith(pattern[1:]):
                 return True
-        elif host == entry:
+        elif host == pattern:
             return True
     return False
 
@@ -81,7 +91,7 @@ class ProxyHandler(socketserver.BaseRequestHandler):
             self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
             return
 
-        if not allowed(host):
+        if not allowed(host, port):
             log(f"DENY {method} {host}")
             self.request.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
             return

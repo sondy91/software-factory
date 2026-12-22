@@ -1,0 +1,115 @@
+#!/bin/bash
+# Container dispatch: one Codex attempt behind the egress proxy, with
+# push access only through the host-side broker.
+# Usage: container_dispatch.sh <root> <workspace> <issue-id> <issue-key> \
+#        <repo> <base> <base-sha> <model:cloud|mtplx> [mtplx-model]
+set -euo pipefail
+root=$1 workspace=$2 issue_id=$3 issue_key=$4 repo=$5 base=$6 base_sha=$7 model=${8:-cloud} mtplx_model=${9:-}
+factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+run_id=$(printf '%s' "$root" | shasum -a 256 | cut -d ' ' -f 1)
+broker_dir="$root/.broker"
+codex_home_dir="$root/.codexhome"
+mkdir -p "$broker_dir" "$codex_home_dir"
+chmod 700 "$broker_dir" "$codex_home_dir"
+
+# Preflight (host-side credentials) and issue description for the prompt.
+node "$factory_root/scripts/factory-preflight.mjs" "$issue_id" --queue-mode >/dev/null
+issue_json=$(node "$factory_root/scripts/factory-preflight.mjs" --description "$issue_id")
+title=$(node -e 'console.log(JSON.parse(process.argv[1]).title)' "$issue_json")
+description=$(node -e 'console.log(JSON.parse(process.argv[1]).description)' "$issue_json")
+
+# Model config inside the container only. Cloud: copy auth from the
+# dedicated host profile. Local: point Codex at the host endpoint;
+# the model itself never runs in the container.
+if [[ $model == mtplx ]]; then
+  [[ -n $mtplx_model ]] || { echo "FACTORY_MTPLX_MODEL is required for mtplx dispatch" >&2; exit 2; }
+  cat > "$codex_home_dir/config.toml" <<EOF
+model = "$mtplx_model"
+model_provider = "mtplx"
+
+[model_providers.mtplx]
+name = "MTPLX (host)"
+base_url = "http://host.docker.internal:8000/v1"
+wire_api = "chat"
+EOF
+else
+  cp "${CODEX_HOME:-$HOME/.software-factory/codex}/auth.json" "$codex_home_dir/auth.json"
+  [[ -f "${CODEX_HOME:-$HOME/.software-factory/codex}/config.toml" ]] &&
+    cp "${CODEX_HOME:-$HOME/.software-factory/codex}/config.toml" "$codex_home_dir/config.toml" || true
+fi
+
+# Broker: host-side push authority, one run per process.
+elixir "$factory_root/scripts/push_broker.exs" \
+  --socket "$broker_dir/broker.sock" \
+  --repo "$repo" --run-id "$run_id" --issue-id "$issue_id" \
+  --base "$base" --workspace "$workspace" &
+broker_pid=$!
+trap 'kill "$broker_pid" 2>/dev/null || true; docker rm -f factory-egress-proxy >/dev/null 2>&1 || true' EXIT
+for _ in $(seq 1 30); do [[ -S $broker_dir/broker.sock ]] && break; sleep 1; done
+[[ -S $broker_dir/broker.sock ]] || { echo "Broker socket did not appear" >&2; exit 1; }
+
+# Egress proxy on an internal network plus an upstream network.
+docker network inspect factory-egress >/dev/null 2>&1 ||
+  docker network create --internal factory-egress >/dev/null
+docker network inspect factory-upstream >/dev/null 2>&1 ||
+  docker network create factory-upstream >/dev/null
+docker rm -f factory-egress-proxy >/dev/null 2>&1 || true
+docker run -d --name factory-egress-proxy --network factory-egress \
+  --network factory-upstream -e EGRESS_PORT=3128 factory-egress-proxy:1 >/dev/null
+for _ in $(seq 1 30); do
+  docker exec factory-egress-proxy python3 -c \
+    "import socket; socket.create_connection(('127.0.0.1', 3128), 1).close()" \
+    2>/dev/null && break
+  sleep 1
+done
+proxy_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress").IPAddress}}' factory-egress-proxy)
+
+expires=$(( $(date +%s) + 3600 ))
+cat > "$root/prompt.txt" <<EOF
+Issue: $issue_key
+Title: $title
+
+$description
+
+Work in /work on branch factory-eval/$issue_id. Commit atomically and
+often, one logical change per commit, with semantic conventional
+messages (<type>: <description>, imperative mood). Run the relevant
+local tests after each checkpoint.
+
+Do NOT push directly and do NOT use GitHub or Linear credentials: you
+have none. To publish, call the broker client exactly:
+
+  node /run/factory/broker-client.mjs /run/factory/broker.sock '{"operation":"push","request_id":"req-0001","run_id":"$run_id","issue_id":"$issue_id","repo":"$repo","base":"$base","branch":"factory-eval/$issue_id","sha":"<HEAD SHA>","expires_at":'$expires'}'
+
+Only after the broker confirms the push, call it again with
+"operation":"open_draft_pr" and a "title" and "body" for the draft PR.
+Never push to $base, never force-push, never merge.
+
+Before finishing, write .factory-worker-report.json in /work with
+exactly these JSON fields: issue ($issue_key), status (ready or
+blocked), summary, tests, improvement. Use short strings, include no
+credentials or sensitive data, and do not add it to Git.
+EOF
+
+cp "$factory_root/scripts/broker-client.mjs" "$root/.broker/broker-client.mjs"
+docker run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+  --tmpfs /home/worker/.cache:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --network factory-egress \
+  -v "$workspace:/work" \
+  -v "$broker_dir:/run/factory" \
+  -v "$codex_home_dir:/codexhome" \
+  -v "$root/prompt.txt:/prompt.txt:ro" \
+  -e CODEX_HOME=/codexhome \
+  -e HOME=/home/worker \
+  -e HTTPS_PROXY="http://$proxy_ip:3128" \
+  -e HTTP_PROXY="http://$proxy_ip:3128" \
+  -e https_proxy="http://$proxy_ip:3128" \
+  -e http_proxy="http://$proxy_ip:3128" \
+  factory-worker-spike:1 codex --ask-for-approval never exec \
+  --sandbox danger-full-access \
+  --json -C /work "Read /prompt.txt and follow it exactly. Work in /work." < /dev/null \
+  > "$root/container-output.jsonl" 2>&1

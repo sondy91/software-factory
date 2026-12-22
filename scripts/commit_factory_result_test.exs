@@ -39,6 +39,23 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
+  test "container preview adopts worker commits on the issue branch", c do
+    git(c.root, ["add", "task.txt"])
+    git(c.root, ["commit", "-qm", "fix: update task value"])
+    head = String.trim(git(c.root, ["rev-parse", "HEAD"]))
+    diff = FactoryCommit.preview_container!(c.root, @issue, c.base)
+    assert diff =~ "after"
+
+    assert FactoryCommit.commit_container!(c.root, @issue, c.base, FactoryCommit.digest(diff)) ==
+             head
+  end
+
+  test "container preview rejects uncommitted work", c do
+    assert_raise RuntimeError, ~r/no commits/, fn ->
+      FactoryCommit.preview_container!(c.root, @issue, c.base)
+    end
+  end
+
   test "adopts atomic commits from a mirror clone", c do
     mirror =
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
