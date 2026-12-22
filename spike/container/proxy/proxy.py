@@ -18,7 +18,7 @@ ALLOWLIST = [
     for entry in os.environ.get(
         "EGRESS_ALLOWLIST",
         "chatgpt.com,api.openai.com,auth.openai.com,*.openai.com,"
-        "github.com,api.github.com,objects.githubusercontent.com,"
+        "github.com,api.github.com,objects.githubusercontent.com,registry.npmjs.org,"
         "host.docker.internal:8000,host.docker.internal:11434",
     ).split(",")
     if entry.strip()
