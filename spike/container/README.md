@@ -16,13 +16,18 @@ No secrets in the image or build args. Non-root `worker` user.
 Spike runs used `--cap-drop ALL --security-opt no-new-privileges`;
 read-only root fs was verified for `codex --version` only.
 
-## Not yet proven
+## Hardening results
 
-- Egress allowlist (spike used default bridge network; Codex cloud
-  auth was mounted from a disposable copy of the host `CODEX_HOME`).
-- Per-run scoped push credential via broker (ADR 0002, ADR 0006).
-- Model endpoint inside the container (local mtplx was stopped).
-- Full factory dispatch through a container runner.
+`run.sh`: read-only root fs, tmpfs only for `/tmp` and `.cache`,
+`--cap-drop ALL`, `no-new-privileges`, `--network none`, workspace +
+bare + disposable `CODEX_HOME` mounts only.
+
+- Git layer passes under full hardening (commit + push to mounted bare,
+  `--network none`).
+- Codex under `--network none` fails at model transport
+  (`workspace routing discovery failed`): egress allowlisting is the
+  remaining gate, not a container problem. Next: allowlist proxy
+  sidecar permitting only the model endpoint and assigned repo.
 
 ## Next
 
