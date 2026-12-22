@@ -75,7 +75,10 @@ Find Linear IDs from your workspace: the project slug ID is the segment
 after the project name in its URL, and user/team/project IDs can be
 fetched with a personal API key against `https://api.linear.app/graphql`.
 Then run `npm test` and `npm run qa:elixir` — the fixtures encode the
-expected identity, so update them together with the constants.
+same identity, so update them together with the constants:
+`scripts/factory-preflight.test.mjs`, `scripts/review-loop.test.mjs`,
+and `scripts/factory_cleanup_test.exs` (plus the other `*_test.exs`
+files that embed the repository or owner IDs).
 
 Until that work is done, this repository only dispatches issues in the
 original owner's project. Forking the code alone does not re-target it.
@@ -127,8 +130,9 @@ gh auth status
 An issue is dispatchable only when **all** of these hold at dispatch time
 (the controller re-checks them; a stale ticket will be skipped):
 
-1. State is **Todo** (queue mode also accepts a claimed issue in
-   **In Progress** — see `docs/AS-56-PREFLIGHT.md`).
+1. State is **Todo** (the patched Symphony adapter also accepts a
+   claimed queue issue in **In Progress** — see
+   `docs/AS-56-PREFLIGHT.md`).
 2. Assigned to the **operator** (the configured owner ID).
 3. In the configured **project and team**.
 4. Carries the opt-in label:
