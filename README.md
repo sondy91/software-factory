@@ -102,7 +102,7 @@ to promote a release whose Symphony pin or patch does not match.
 
 ```sh
 export LINEAR_API_KEY='<your-linear-api-key>'
-export CODEX_HOME="$HOME/.software-factory-eval/codex"   # dedicated, absolute path
+export CODEX_HOME="$HOME/.software-factory-eval/codex"   # optional: this is the default when unset
 gh auth status
 ```
 
