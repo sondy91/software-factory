@@ -125,7 +125,6 @@ defmodule PushBroker do
         mode: :binary,
         packet: :line,
         active: false,
-        reuse_address: true,
         ip: {:local, String.to_charlist(socket_path)}
       )
 
@@ -197,6 +196,5 @@ if System.get_env("PUSH_BROKER_TEST") != "1" do
     base: options[:base]
   }
 
-  File.chmod!(Path.dirname(options[:socket]), 0o700, fn _path, _mode -> :ok end)
   PushBroker.serve!(options[:socket], policy, PushBroker.host_runner(options[:workspace]))
 end
