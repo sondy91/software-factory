@@ -26,8 +26,18 @@ bare + disposable `CODEX_HOME` mounts only.
   `--network none`).
 - Codex under `--network none` fails at model transport
   (`workspace routing discovery failed`): egress allowlisting is the
-  remaining gate, not a container problem. Next: allowlist proxy
-  sidecar permitting only the model endpoint and assigned repo.
+  remaining gate, not a container problem.
+
+## Egress proxy results
+
+`proxy/proxy.py` + `run-egress.sh`: worker on an `--internal` network,
+proxy sidecar on the internal network plus a second user-defined
+upstream network. Worker can only reach the proxy.
+
+- Codex model call, commit, and push all succeeded through the proxy.
+- Direct denial test: `example.com` refused with `403 Forbidden`
+  (`DENY CONNECT example.com`); `api.openai.com` allowed and reached
+  upstream (`ALLOW CONNECT`, HTTP 401 unauthenticated as expected).
 
 ## Next
 

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Allowlist forward proxy for the container worker spike.
+
+CONNECT-only tunneling plus absolute-form HTTP. Hosts not on the
+allowlist are refused before any upstream connection is made.
+Allowlist via EGRESS_ALLOWLIST: comma-separated exact hosts or
+*.suffix entries (e.g. *.openai.com).
+"""
+import os
+import socket
+import socketserver
+import sys
+import threading
+
+PORT = int(os.environ.get("EGRESS_PORT", "3128"))
+ALLOWLIST = [
+    entry.strip().lower()
+    for entry in os.environ.get(
+        "EGRESS_ALLOWLIST",
+        "chatgpt.com,api.openai.com,auth.openai.com,*.openai.com,"
+        "github.com,api.github.com,objects.githubusercontent.com",
+    ).split(",")
+    if entry.strip()
+]
+
+
+def allowed(host: str) -> bool:
+    host = host.lower()
+    for entry in ALLOWLIST:
+        if entry.startswith("*."):
+            if host.endswith(entry[1:]):
+                return True
+        elif host == entry:
+            return True
+    return False
+
+
+def log(message: str) -> None:
+    print(f"egress-proxy: {message}", flush=True)
+
+
+def pipe(src, dst):
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+class ProxyHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            request = self.request.recv(65536)
+        except OSError:
+            return
+        if not request:
+            return
+        head, _, rest = request.partition(b"\r\n\r\n")
+        lines = head.split(b"\r\n")
+        try:
+            method, target, _version = lines[0].decode("latin-1").split(" ", 2)
+        except (ValueError, IndexError):
+            self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            return
+
+        if method.upper() == "CONNECT":
+            host, _, port = target.rpartition(":")
+            port = int(port or 443)
+        elif "://" in target:
+            host = target.split("/")[2].split(":", 1)[0]
+            port = 443
+        else:
+            self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            return
+
+        if not allowed(host):
+            log(f"DENY {method} {host}")
+            self.request.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+
+        log(f"ALLOW {method} {host}:{port}")
+        try:
+            upstream = socket.create_connection((host, port), timeout=10)
+        except OSError as exc:
+            log(f"UPSTREAM-FAIL {host}: {exc}")
+            self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+
+        if method.upper() == "CONNECT":
+            self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        else:
+            upstream.sendall(request)
+
+        threads = [
+            threading.Thread(target=pipe, args=(self.request, upstream), daemon=True),
+            threading.Thread(target=pipe, args=(upstream, self.request), daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+
+class ThreadingProxy(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+if __name__ == "__main__":
+    log(f"listening on {PORT} allowlist={ALLOWLIST}")
+    ThreadingProxy(("0.0.0.0", PORT), ProxyHandler).serve_forever()
