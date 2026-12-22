@@ -2,9 +2,9 @@
 # Container dispatch: one Codex attempt behind the egress proxy, with
 # push access only through the host-side broker.
 # Usage: container_dispatch.sh <root> <workspace> <issue-id> <issue-key> \
-#        <repo> <base> <base-sha> <model:cloud|mtplx> [mtplx-model]
+#        <repo> <base> <base-sha> <model:cloud|mtplx|ollama> [mtplx-model] [ollama-model]
 set -euo pipefail
-root=$1 workspace=$2 issue_id=$3 issue_key=$4 repo=$5 base=$6 base_sha=$7 model=${8:-cloud} mtplx_model=${9:-}
+root=$1 workspace=$2 issue_id=$3 issue_key=$4 repo=$5 base=$6 base_sha=$7 model=${8:-cloud} mtplx_model=${9:-} ollama_model=${10:-}
 factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 run_id=$(printf '%s' "$root" | shasum -a 256 | cut -d ' ' -f 1)
 broker_dir="$root/.broker"
@@ -19,23 +19,25 @@ title=$(node -e 'console.log(JSON.parse(process.argv[1]).title)' "$issue_json")
 description=$(node -e 'console.log(JSON.parse(process.argv[1]).description)' "$issue_json")
 
 # Model config inside the container only. Cloud: copy auth from the
-# dedicated host profile. Local: point Codex at the host endpoint;
-# the model itself never runs in the container.
-if [[ $model == mtplx ]]; then
-  [[ -n $mtplx_model ]] || { echo "FACTORY_MTPLX_MODEL is required for mtplx dispatch" >&2; exit 2; }
-  cat > "$codex_home_dir/config.toml" <<EOF
-model = "$mtplx_model"
-model_provider = "mtplx"
-
-[model_providers.mtplx]
-name = "MTPLX (host)"
-base_url = "http://host.docker.internal:8000/v1"
-wire_api = "chat"
-EOF
-else
+# dedicated host profile. Local backends: point Codex at the host
+# endpoint; the model itself never runs in the container. Fail before
+# starting the container if the selected local model is not loaded.
+if [[ $model == mtplx || $model == ollama ]]; then
+  case "$model" in
+    mtplx) slug=$mtplx_model; port=8000; check_url="http://127.0.0.1:8000/v1/models" ;;
+    ollama) slug=$ollama_model; port=11434; check_url="http://127.0.0.1:11434/api/ps" ;;
+  esac
+  [[ -n $slug ]] || { echo "A model slug is required for $model dispatch" >&2; exit 2; }
+  curl -fs -m 5 "$check_url" | grep -qF "$slug" ||
+    { echo "$model model '$slug' is not loaded on port $port" >&2; exit 1; }
+  "$factory_root/scripts/write_codex_config.sh" "$codex_home_dir" "$model" "$slug"
+elif [[ $model == cloud ]]; then
   cp "${CODEX_HOME:-$HOME/.software-factory/codex}/auth.json" "$codex_home_dir/auth.json"
   [[ -f "${CODEX_HOME:-$HOME/.software-factory/codex}/config.toml" ]] &&
     cp "${CODEX_HOME:-$HOME/.software-factory/codex}/config.toml" "$codex_home_dir/config.toml" || true
+else
+  echo "Unknown model backend: $model" >&2
+  exit 2
 fi
 
 # Broker: host-side push authority, one run per process.

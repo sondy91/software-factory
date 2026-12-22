@@ -286,7 +286,8 @@ defmodule FactoryRun do
           base,
           prepared.commit,
           System.get_env("FACTORY_MODEL") || "cloud",
-          System.get_env("FACTORY_MTPLX_MODEL") || ""
+          System.get_env("FACTORY_MTPLX_MODEL") || "",
+          System.get_env("FACTORY_OLLAMA_MODEL") || ""
         ],
         timeout * 1000,
         Path.join(root, "controller-output.log")

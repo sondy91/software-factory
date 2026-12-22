@@ -21,7 +21,7 @@ ALLOWLIST = [
         "EGRESS_ALLOWLIST",
         "chatgpt.com,api.openai.com,auth.openai.com,*.openai.com,"
         "github.com,api.github.com,objects.githubusercontent.com,"
-        "host.docker.internal:8000",
+        "host.docker.internal:8000,host.docker.internal:11434",
     ).split(",")
     if entry.strip()
 ]
