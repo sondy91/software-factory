@@ -47,7 +47,21 @@ defmodule FactoryRun do
              )
 
     if System.get_env("LINEAR_API_KEY") in [nil, ""], do: raise("LINEAR_API_KEY is required")
-    if System.get_env("CODEX_HOME") in [nil, ""], do: raise("A dedicated CODEX_HOME is required")
+
+    codex_home =
+      case System.get_env("CODEX_HOME") do
+        nil -> Path.join(System.user_home!(), ".software-factory-eval/codex")
+        "" -> Path.join(System.user_home!(), ".software-factory-eval/codex")
+        value -> value
+      end
+
+    unless Path.type(codex_home) == :absolute and File.dir?(codex_home),
+      do:
+        raise(
+          "Use an existing absolute CODEX_HOME directory (default: ~/.software-factory-eval/codex). Authenticate it first."
+        )
+
+    System.put_env("CODEX_HOME", codex_home)
     expected_issue = Enum.at(issue, 1)
 
     mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []

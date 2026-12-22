@@ -30,7 +30,7 @@ Observe the run and capture a controlled restart with the same work root and att
 
 ### Coordinated single-issue run
 
-The host coordinator joins the existing preparation, worker, snapshot, commit, and publisher steps. It still requires an explicitly selected eligible issue and a separately approved push. Set `LINEAR_API_KEY` and the dedicated `CODEX_HOME`, then start with a new absolute run root outside the checkouts:
+The host coordinator joins the existing preparation, worker, snapshot, commit, and publisher steps. It still requires an explicitly selected eligible issue and a separately approved push. Set `LINEAR_API_KEY` and the dedicated `CODEX_HOME` (default `~/.software-factory-eval/codex` when unset; authenticate it first), then start with a new absolute run root outside the checkouts:
 
 ```sh
 elixir scripts/factory_run.exs start --repo owner/repository --base main \

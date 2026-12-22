@@ -40,9 +40,9 @@ fi
 done
 cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
 
-: "${CODEX_HOME:?Set CODEX_HOME to a dedicated evaluation profile and authenticate it first.}"
+CODEX_HOME="${CODEX_HOME:-$HOME/.software-factory-eval/codex}"
 if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" ]]; then
-  echo "Use an existing absolute CODEX_HOME directory." >&2
+  echo "Use an existing absolute CODEX_HOME directory (default: \$HOME/.software-factory-eval/codex). Authenticate it first." >&2
   exit 2
 fi
 
