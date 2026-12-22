@@ -85,8 +85,9 @@ class ProxyHandler(socketserver.BaseRequestHandler):
             host, _, port = target.rpartition(":")
             port = int(port or 443)
         elif "://" in target:
-            host = target.split("/")[2].split(":", 1)[0]
-            port = 443
+            authority = target.split("/")[2]
+            host, sep, port_str = authority.rpartition(":")
+            port = int(port_str) if sep and port_str.isdigit() else 80
         else:
             self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
             return
