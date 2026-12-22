@@ -116,19 +116,73 @@ defmodule PushBroker do
     end
   end
 
-  @doc "Serve one run over a Unix socket. Blocks until the socket is removed."
-  def serve!(socket_path, policy, runner) do
-    File.rm(socket_path)
+  @doc """
+  Token-authenticated runner for the broker sidecar. The per-run
+  GitHub token lives only in the sidecar's secret file and is used
+  to build an https remote URL and the `gh` environment. The token
+  is never logged or returned.
+  """
+  def token_runner(workspace, repo, token_path) do
+    token = fn -> String.trim(File.read!(token_path)) end
 
+    fn
+      {:push, request} ->
+        url = "https://x-access-token:#{token.()}@github.com/#{repo}.git"
+
+        case System.cmd("git", ["-C", workspace, "push", url, "HEAD:#{request["branch"]}"],
+               stderr_to_stdout: true,
+               env: [{"GIT_TERMINAL_PROMPT", "0"}]
+             ) do
+          {_, 0} -> {:ok, %{"branch" => request["branch"], "sha" => request["sha"]}}
+          {output, _} -> {:error, "push failed: #{String.slice(output, 0, 200)}"}
+        end
+
+      {:open_draft_pr, request} ->
+        case System.cmd(
+               "gh",
+               [
+                 "pr",
+                 "create",
+                 "--draft",
+                 "--base",
+                 request["base"],
+                 "--head",
+                 request["branch"],
+                 "--title",
+                 request["title"],
+                 "--body",
+                 request["body"]
+               ],
+               stderr_to_stdout: true,
+               env: [{"GH_TOKEN", token.()}]
+             ) do
+          {url, 0} ->
+            {:ok,
+             %{
+               "branch" => request["branch"],
+               "sha" => request["sha"],
+               "pr_url" => String.trim(url)
+             }}
+
+          {output, _} ->
+            {:error, "pr create failed: #{String.slice(output, 0, 200)}"}
+        end
+    end
+  end
+
+  @doc """
+  Serve one run over TCP on the container network. Requests carry a
+  per-run token; a wrong token is rejected before validation. Blocks
+  until killed.
+  """
+  def serve_tcp!(port, policy, runner, token) do
     {:ok, listen} =
-      :gen_tcp.listen(0,
+      :gen_tcp.listen(port,
         mode: :binary,
         packet: :line,
         active: false,
-        ip: {:local, String.to_charlist(socket_path)}
+        ip: {0, 0, 0, 0}
       )
-
-    seen = MapSet.new()
 
     loop = fn loop, seen ->
       case :gen_tcp.accept(listen) do
@@ -136,7 +190,17 @@ defmodule PushBroker do
           result =
             case :gen_tcp.recv(socket, 0, 10_000) do
               {:ok, line} ->
-                handle(JSON.decode!(line), policy, seen, runner)
+                case JSON.decode(line) do
+                  {:ok, request} ->
+                    if request["token"] == token do
+                      handle(request, policy, seen, runner)
+                    else
+                      {:error, "unauthorized", seen}
+                    end
+
+                  _ ->
+                    {:error, "invalid JSON", seen}
+                end
 
               _ ->
                 {:error, "unreadable request", seen}
@@ -160,7 +224,7 @@ defmodule PushBroker do
       end
     end
 
-    loop.(loop, seen)
+    loop.(loop, MapSet.new())
   end
 end
 
@@ -168,33 +232,39 @@ if System.get_env("PUSH_BROKER_TEST") != "1" do
   {options, _rest, invalid} =
     OptionParser.parse(System.argv(),
       strict: [
-        socket: :string,
+        port: :integer,
         repo: :string,
         run_id: :string,
         issue_id: :string,
         base: :string,
-        workspace: :string
+        workspace: :string,
+        token_file: :string,
+        gh_token_file: :string
       ]
     )
 
-  if invalid != [] or is_nil(options[:socket]) or is_nil(options[:repo]) or
-       is_nil(options[:run_id]) or
-       is_nil(options[:issue_id]) or is_nil(options[:base]) or is_nil(options[:workspace]) do
+  if invalid != [] or is_nil(options[:port]) or is_nil(options[:repo]) or is_nil(options[:run_id]) or
+       is_nil(options[:issue_id]) or is_nil(options[:base]) or is_nil(options[:workspace]) or
+       is_nil(options[:token_file]) or is_nil(options[:gh_token_file]) do
     IO.puts(
       :stderr,
-      "Usage: elixir scripts/push_broker.exs --socket PATH --repo owner/repo --run-id ID --issue-id UUID --base main --workspace PATH"
+      "Usage: elixir scripts/push_broker.exs --port PORT --repo owner/repo --run-id ID --issue-id UUID --base main --workspace PATH --token-file PATH --gh-token-file PATH"
     )
 
     System.halt(2)
   end
 
   policy = %{
-    socket: options[:socket],
     repo: options[:repo],
     run_id: options[:run_id],
     issue_id: options[:issue_id],
     base: options[:base]
   }
 
-  PushBroker.serve!(options[:socket], policy, PushBroker.host_runner(options[:workspace]))
+  PushBroker.serve_tcp!(
+    options[:port],
+    policy,
+    PushBroker.token_runner(options[:workspace], options[:repo], options[:gh_token_file]),
+    String.trim(File.read!(options[:token_file]))
+  )
 end

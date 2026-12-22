@@ -40,22 +40,13 @@ else
   exit 2
 fi
 
-# Broker: host-side push authority, one run per process.
-elixir "$factory_root/scripts/push_broker.exs" \
-  --socket "$broker_dir/broker.sock" \
-  --repo "$repo" --run-id "$run_id" --issue-id "$issue_id" \
-  --base "$base" --workspace "$workspace" &
-broker_pid=$!
-trap 'kill "$broker_pid" 2>/dev/null || true; docker rm -f factory-egress-proxy >/dev/null 2>&1 || true' EXIT
-for _ in $(seq 1 30); do [[ -S $broker_dir/broker.sock ]] && break; sleep 1; done
-[[ -S $broker_dir/broker.sock ]] || { echo "Broker socket did not appear" >&2; exit 1; }
-
 # Egress proxy on an internal network plus an upstream network.
 docker network inspect factory-egress >/dev/null 2>&1 ||
   docker network create --internal factory-egress >/dev/null
 docker network inspect factory-upstream >/dev/null 2>&1 ||
   docker network create factory-upstream >/dev/null
-docker rm -f factory-egress-proxy >/dev/null 2>&1 || true
+docker rm -f factory-egress-proxy factory-broker >/dev/null 2>&1 || true
+trap 'docker rm -f factory-egress-proxy factory-broker >/dev/null 2>&1 || true' EXIT
 docker run -d --name factory-egress-proxy --network factory-egress \
   --network factory-upstream -e EGRESS_PORT=3128 factory-egress-proxy:1 >/dev/null
 for _ in $(seq 1 30); do
@@ -65,6 +56,27 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 proxy_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress").IPAddress}}' factory-egress-proxy)
+
+# Broker sidecar: holds the per-run GitHub token (FACTORY_GH_TOKEN),
+# validates push requests, and pushes through the proxy. The worker
+# never sees the token; it only gets a per-run broker token.
+[[ -n ${FACTORY_GH_TOKEN:-} ]] || { echo "FACTORY_GH_TOKEN is required for container dispatch" >&2; exit 2; }
+umask 077
+printf '%s' "$FACTORY_GH_TOKEN" > "$broker_dir/token"
+printf '%s' "$(openssl rand -hex 32)" > "$broker_dir/broker-token"
+broker_token=$(cat "$broker_dir/broker-token")
+docker run -d --name factory-broker --network factory-egress \
+  -v "$workspace:/work" \
+  -v "$broker_dir/token:/run/secret/gh-token:ro" \
+  -v "$broker_dir/broker-token:/run/secret/broker-token:ro" \
+  -e HTTPS_PROXY="http://$proxy_ip:3128" \
+  -e HTTP_PROXY="http://$proxy_ip:3128" \
+  -e https_proxy="http://$proxy_ip:3128" \
+  -e http_proxy="http://$proxy_ip:3128" \
+  factory-broker-spike:1 \
+  --port 8787 --repo "$repo" --run-id "$run_id" --issue-id "$issue_id" \
+  --base "$base" --workspace /work --token-file /run/secret/broker-token --gh-token-file /run/secret/gh-token >/dev/null
+broker_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress").IPAddress}}' factory-broker)
 
 expires=$(( $(date +%s) + 3600 ))
 cat > "$root/prompt.txt" <<EOF
@@ -81,7 +93,7 @@ local tests after each checkpoint.
 Do NOT push directly and do NOT use GitHub or Linear credentials: you
 have none. To publish, call the broker client exactly:
 
-  node /run/factory/broker-client.mjs /run/factory/broker.sock '{"operation":"push","request_id":"req-0001","run_id":"$run_id","issue_id":"$issue_id","repo":"$repo","base":"$base","branch":"factory-eval/$issue_id","sha":"<HEAD SHA>","expires_at":'$expires'}'
+  node /opt/factory/broker-client.mjs '{"operation":"push","request_id":"req-0001","run_id":"$run_id","issue_id":"$issue_id","repo":"$repo","base":"$base","branch":"factory-eval/$issue_id","sha":"<HEAD SHA>","expires_at":'$expires'}'
 
 Only after the broker confirms the push, call it again with
 "operation":"open_draft_pr" and a "title" and "body" for the draft PR.
@@ -103,10 +115,14 @@ docker run --rm \
   --network factory-egress \
   -v "$workspace:/work" \
   -v "$broker_dir:/run/factory" \
+  -v "$factory_root/scripts/broker-client.mjs:/opt/factory/broker-client.mjs:ro" \
   -v "$codex_home_dir:/codexhome" \
   -v "$root/prompt.txt:/prompt.txt:ro" \
   -e CODEX_HOME=/codexhome \
   -e HOME=/home/worker \
+  -e FACTORY_BROKER_HOST="$broker_ip" \
+  -e FACTORY_BROKER_PORT=8787 \
+  -e FACTORY_BROKER_TOKEN="$broker_token" \
   -e HTTPS_PROXY="http://$proxy_ip:3128" \
   -e HTTP_PROXY="http://$proxy_ip:3128" \
   -e https_proxy="http://$proxy_ip:3128" \
