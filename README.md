@@ -1,83 +1,313 @@
 # Software Factory
 
-A personal software factory that turns opted-in Linear issues into reviewable GitHub pull requests with evidence from tests and CI.
+A local software factory that turns opted-in Linear issues into reviewable
+GitHub draft pull requests, with test evidence from the worker run and CI.
+A controller — not the worker — decides eligibility, claims issues, and
+records state transitions. Workers leave changes uncommitted; an operator
+reviews a snapshot, commits it, publishes a draft PR, and only then moves
+the issue toward review.
 
-**Status:** a pinned, patched Symphony evaluation has run selected issues on macOS. Operators have reviewed and committed worker results, and the Elixir publisher has pushed a branch and opened a draft PR using the real GitHub CLI. The local coordinator connects these steps with explicit review and publication gates. Worker proposals can be preserved in a private operator review record; see the [review boundaries](docs/AS-56-PREFLIGHT.md#worker-proposals-for-austins-review). A local Phoenix/LiveView foundation serves a placeholder for the synthetic operator console. The project name is provisional.
+**Status:** the current implementation runs on macOS with a pinned, patched
+upstream [OpenAI Symphony](https://github.com/openai/symphony) checkout,
+Codex, one controller, and one target repository at a time. The local
+queue and a macOS LaunchAgent service can pick up opted-in issues. The
+operator console is a read-only Phoenix/LiveView foundation. Automatic
+merging is not enabled.
 
-Follow the [independent review procedure](docs/INDEPENDENT-REVIEW.md) before handing a candidate to Austin.
+## Before you start
 
-## Direction
+- This is a **personal, single-operator** factory. It is not yet
+  multi-tenant, and it is not a security sandbox: the Codex workspace
+  sandbox is the worker boundary. Verify the sandbox on your machine
+  before giving a worker credentials or network access (see
+  [docs/AS-56-PREFLIGHT.md](docs/AS-56-PREFLIGHT.md)).
+- The worker never pushes, opens PRs, or writes to Linear. Publishing
+  always requires an explicit operator approval of a reviewed plan.
+- A run root, worker workspace, and logs may contain sensitive data. Keep
+  them private and outside version control.
 
-- Evaluate upstream OpenAI Symphony before deciding whether to adapt it or build a custom Elixir service.
-- Use Elixir/OTP for orchestration and Phoenix/LiveView for browser controls.
-- Begin with Codex, one controller, a dedicated scratch workspace on the current Mac, and one sandbox repository.
-- Add a Go CLI and Charm terminal interface when operational needs justify them.
-- Introduce remote workers and gRPC through a measured protocol evaluation.
-- Hand off at a draft PR with passing required checks and evidence for human review. Automatic merging is a later, separately authorized policy.
+## Prerequisites
 
-These are proposed architectural choices, not claims about completed functionality. See [the initial decision record](docs/decisions/0001-factory-boundaries.md).
+| Tool                    | Version / notes                                                                                                                                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS                   | The runtime paths (LaunchAgent, Keychain, `~/Library/Application Support`) are macOS-specific.                                                                                                                                                          |
+| Git + GitHub CLI (`gh`) | Authenticated `gh`, plus SSH access to the target repository.                                                                                                                                                                                           |
+| Node.js                 | 24 or later (repository checks only).                                                                                                                                                                                                                   |
+| Elixir / Erlang         | Elixir 1.19.5 on Erlang/OTP 28 via [mise](https://mise.jdx.dev/) for the Symphony checkout (`elixir/mise.toml`). The factory's own scripts run on the system `elixir`; the LaunchAgent service invokes the pinned toolchain explicitly via `mise exec`. |
+| Codex CLI               | Installed on `PATH`, with a dedicated `CODEX_HOME` (see below).                                                                                                                                                                                         |
+| Linear API key          | Read-only for preflight; read + write to the team for queue/service runs.                                                                                                                                                                               |
+| Upstream Symphony       | A separate checkout at the pinned commit (see [Prepare the patched Symphony checkout](#3-prepare-the-patched-symphony-checkout)).                                                                                                                       |
+| pre-commit              | For repository quality checks (`brew install pre-commit` on macOS).                                                                                                                                                                                     |
 
-## Start here
+## 1. Clone and verify the repository tooling
 
-1. Review the [architecture and run lifecycle](docs/ARCHITECTURE.md).
-2. Read the [phased delivery plan](docs/PLAN.md) and [evaluation instructions](docs/AS-56-PREFLIGHT.md).
-3. Use the compact workflow in [AGENTS.md](AGENTS.md) and the [transition gates](docs/WORKFLOW.md) for Linear operations.
-4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) when making changes.
+```sh
+git clone <your-fork-or-this-repo>.git software-factory
+cd software-factory
+npm ci --ignore-scripts
+pre-commit install
+npm run qa
+npm run qa:elixir
+```
 
-Use the [local queue](docs/AS-56-PREFLIGHT.md#automatic-pickup) to pick up `factory-run` issues in Todo and hand their results to an operator for review. The [macOS service](docs/FACTORY-SERVICE.md) can poll the queue at login and adopt passing releases from `main` between runs.
+`npm run qa` covers formatting, Markdown lint, documentation link/diagram
+checks, and the Node test suites. `npm run qa:elixir` checks formatting,
+compilation, and the standalone Elixir scripts. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full quality setup.
 
-The proposed [operator console and authorization plan](docs/OPERATOR-CONSOLE-PLAN.md) covers UI inspiration, a read-only first slice, and later approval and broker boundaries.
+## 2. Make it yours: the hardcoded identity
 
-The [scoped access handoff](docs/SCOPED-ACCESS.md) preserves bounded worker requests and separates operator decisions for a fixed read of the approved base revision. It also supports one explicitly approved fresh-session worker continuation with preserved lineage and no automatic retry. It requires an isolated operator runtime and is not a credential broker.
+> **Important.** The scripts are currently configured for one operator,
+> one Linear team/project, and one GitHub repository. They do **not**
+> read this identity from environment variables yet. To use your own
+> board, update the constants below and re-run the tests. Treat this as
+> configuration work, not a drop-in setup.
 
-Use [public Hex dependency intake](docs/HEX-DEPENDENCY-INTAKE.md) to stage a checked lockfile through the local Nexus cache for offline installation in a worker.
+| Constant                                            | Where                                                                                                            | What to change                                                             |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `PROJECT_SLUG`, `PROJECT_ID`, `TEAM_ID`, `OWNER_ID` | `scripts/factory-preflight.mjs`                                                                                  | Your Linear project's slug ID, project ID, team ID, and your user ID.      |
+| `repo` (`owner/repository`) and `issue_url` prefix  | `scripts/factory_queue.exs`, `scripts/factory_run.exs`, `scripts/factory_cleanup.exs`, `scripts/review-loop.mjs` | Your target GitHub repository and your Linear workspace slug.              |
+| Issue key pattern (`AS-…`) and issue URL regex      | `scripts/factory-preflight.mjs`, `scripts/factory_run.exs`                                                       | Your team's issue-key prefix (e.g. `TEAM-123`).                            |
+| Merged-by owner check                               | `scripts/factory-preflight.mjs` (`verifyCleanup`)                                                                | Your GitHub user ID and login, if you rely on the solo-merge cleanup path. |
+| `service.json` and LaunchAgent label                | `docs/FACTORY-SERVICE.md`                                                                                        | Absolute paths and a label under your account.                             |
 
-## Tracking
+Find Linear IDs from your workspace: the project slug ID is the segment
+after the project name in its URL, and user/team/project IDs can be
+fetched with a personal API key against `https://api.linear.app/graphql`.
+Then run `npm test` and `npm run qa:elixir` — the fixtures encode the
+same identity, so update them together with the constants:
+`scripts/factory-preflight.test.mjs`, `scripts/review-loop.test.mjs`,
+and `scripts/factory_cleanup_test.exs` (plus the other `*_test.exs`
+files that embed the repository or owner IDs).
 
-- [Linear project: Software Factory](https://linear.app/austins-personal-workspace/project/software-factory-e5edc669c648)
-- [AS-55: architecture and planning foundation](https://linear.app/austins-personal-workspace/issue/AS-55/define-the-software-factory-architecture-and-phased-delivery-plan)
-- [AS-56: first macOS evaluation](https://linear.app/austins-personal-workspace/issue/AS-56/evaluate-pinned-symphony-on-macos-with-one-issue-to-pr-run)
-- [Original design conversation](https://chatgpt.com/share/6ae94710-6a2c-83ea-923b-309cedd4998d)
+Until that work is done, this repository only dispatches issues in the
+original owner's project. Forking the code alone does not re-target it.
 
-The repository is private on [GitHub](https://github.com/sondy91/software-factory). Planning work uses the branch named by AS-55, which tracks the planning PR. Team AS currently has no cycles configured; both issues have Medium priority and no cycle.
+## 3. Prepare the patched Symphony checkout
 
-## First milestone
+Keep the upstream checkout separate from the factory checkout:
 
-Prove one explicitly selected issue can reach a draft PR with passing required CI, reproducible setup, logs, measured resource use, and an honest restart/recovery report. Record the upstream commit and choose reuse versus custom implementation from that evidence.
+```sh
+git clone https://github.com/openai/symphony.git software-factory-symphony
+cd software-factory-symphony
+git checkout be10a1b79df723d6d7612b5651c8522704dafb2e
+git apply /path/to/software-factory/eval/symphony-single-issue.patch
+cd elixir
+mise install
+mise exec -- mix setup
+mise exec -- mix test test/symphony_elixir/factory_evaluation_test.exs
+```
+
+The pin and patch are part of the runtime contract: the service refuses
+to promote a release whose Symphony pin or patch does not match.
+
+## 4. Credentials and the worker profile
+
+```sh
+export LINEAR_API_KEY='<your-linear-api-key>'
+export CODEX_HOME="$HOME/.software-factory/codex"   # optional: this is the default when unset
+gh auth status
+```
+
+- Create the dedicated `CODEX_HOME` directory, then authenticate Codex
+  inside it (`CODEX_HOME=… codex login`), and keep it free of publishing
+  credentials and external tools. The worker starts with Linear
+  credentials removed.
+- Keep the key file private (mode `600`), for example
+  `~/.software-factory/linear-key`, and export it into the shell
+  that runs the factory commands. The scripts read `LINEAR_API_KEY`
+  from the environment only; a stored file is not picked up
+  automatically.
+- For queue/service runs the key needs read **and** write access to the
+  team. Optionally keep a separate writer key in the macOS login
+  Keychain as `software-factory-linear-write` (account: your macOS short
+  username); the controller prefers it when present. Check availability
+  with `node scripts/factory-preflight.mjs --require-writer`.
+- Never put API keys in the repository, a run root, or an issue.
+
+## 5. Tag a ticket for an agent
+
+An issue is dispatchable only when **all** of these hold at dispatch time
+(the controller re-checks them; a stale ticket will be skipped):
+
+1. State is **Todo** (the patched Symphony adapter also accepts a
+   claimed queue issue in **In Progress** — see
+   `docs/AS-56-PREFLIGHT.md`).
+2. Assigned to the **operator** (the configured owner ID).
+3. In the configured **project and team**.
+4. Carries the opt-in label:
+   - `factory-run` — picked up automatically by the queue/service.
+   - `factory-eval` — selected individually for a manual run.
+5. Has a description with an **Acceptance criteria** heading, at most
+   **8,000 bytes** (queue mode).
+6. Has no unresolved blockers: every blocking relation must be in a
+   terminal state (Done, Canceled, Duplicate).
+
+Use a bounded, checkable description, for example:
+
+```md
+## Summary
+
+One paragraph: what should change and why.
+
+## Acceptance criteria
+
+- [ ] The named behaviour works for the described input.
+- [ ] The relevant test suite passes (`npm run qa`).
+- [ ] No change to unrelated modules.
+
+## Notes
+
+Links, constraints, and anything the worker must not do.
+```
+
+Then set the state to **Todo**, assign the operator, add the label, and
+resolve blockers. `Backlog` is never dispatchable, however ready it looks.
+Full transition rules (Todo → In Progress → In Review → Done, rework,
+deferral) are in [docs/WORKFLOW.md](docs/WORKFLOW.md).
+
+Check eligibility before dispatching:
+
+```sh
+node scripts/factory-preflight.mjs '<issue-uuid>'            # manual (factory-eval)
+node scripts/factory-preflight.mjs --queue-mode '<issue-uuid>'  # queue (factory-run)
+```
+
+Exit `0` = eligible at that moment, `1` = ineligible, `2` = check could
+not complete. Eligibility is point-in-time; dispatch re-validates.
+
+## 6a. Run one selected issue manually
+
+Prepare a fresh scratch checkout from the target repository (the path
+must not already exist), then run the patched evaluation:
+
+```sh
+elixir scripts/prepare_factory_run.exs --repo '<owner/repository>' --base main \
+  --issue-id '<issue-uuid>' --scratch /absolute/path/to/new-scratch
+
+bash scripts/run-symphony-eval.sh /path/to/software-factory-symphony /path/to/new-scratch \
+  /path/to/new-run-root '<issue-uuid>' \
+  --i-understand-that-this-will-be-running-without-the-usual-guardrails
+```
+
+Or drive the whole lifecycle through the coordinator (preparation,
+worker, snapshot, commit, publish plan):
+
+```sh
+elixir scripts/factory_run.exs start --repo '<owner/repository>' --base main \
+  --issue-id '<issue-uuid>' --issue-url '<linear-issue-url>' \
+  --upstream /path/to/software-factory-symphony --root /path/to/new-run --timeout 900
+```
+
+The run root and worker workspace may contain sensitive data. If a run
+fails or times out, confirm controller and worker processes have stopped
+before any recovery; never delete the attempt marker or blindly retry.
+Details and claim reconciliation: [docs/AS-56-PREFLIGHT.md](docs/AS-56-PREFLIGHT.md).
+
+## 6b. Automatic pickup (queue)
+
+With a read/write `LINEAR_API_KEY` and the patched Symphony checkout:
+
+```sh
+elixir scripts/factory_queue.exs dry-run
+elixir scripts/factory_queue.exs run-once /path/to/software-factory-symphony
+elixir scripts/factory_queue.exs watch /path/to/software-factory-symphony
+```
+
+`dry-run` lists the next candidate and the reasons other issues are
+skipped. Selection is by priority, then oldest creation, then UUID.
+Each dispatch starts from the current `origin/main` and rechecks
+eligibility. `watch` polls every 60 seconds. One active dispatch is
+allowed per macOS account/home.
+
+## 6c. Run it as a login service
+
+Install the LaunchAgent and supervisor, write a private `service.json`
+(absolute paths, mode `600`), and start paused:
+
+```sh
+service="$HOME/Library/Application Support/SoftwareFactory/service"
+install -d -m 700 "$service" "$service/bin"
+install -m 700 scripts/factory_service.sh "$service/bin/factory_service.sh"
+install -m 600 scripts/factory_service.exs "$service/bin/factory_service.exs"
+"$service/bin/factory_service.sh" pause
+"$service/bin/factory_service.sh" update
+"$service/bin/factory_service.sh" status
+```
+
+Then install the plist from
+[docs/FACTORY-SERVICE.md](docs/FACTORY-SERVICE.md), load it, and
+`resume`. The service polls roughly every minute, only promotes a
+release whose main SHA matches a merged PR with passing required CI,
+and keeps the previous release if a candidate fails validation.
+Operate with `status`, `pause`, `resume`, `update`, and `rollback`.
+
+## 7. Review and publish the result
+
+1. When a run prints `ready_for_review`, review the worker's diff and
+   test evidence in its run root. Workers leave changes uncommitted.
+2. Preview and commit only the reviewed snapshot:
+
+   ```sh
+   elixir scripts/factory_run.exs snapshot --root /path/to/new-run
+   elixir scripts/factory_run.exs commit --root /path/to/new-run \
+     --snapshot-sha '<reviewed-sha256>' --message '<type>: <description>'
+   elixir scripts/factory_run.exs plan --root /path/to/new-run --evidence '<evidence>'
+   ```
+
+3. Publish only after explicit approval of the plan:
+
+   ```sh
+   elixir scripts/factory_run.exs publish --root /path/to/new-run \
+     --approve '<approval-sha256>'
+   ```
+
+   This pushes the reviewed commit and opens a **draft** PR. CI and
+   human review are separate gates; drafts stay In Progress until an
+   independent review passes and required checks are green, then
+   `factory_run.exs sync-review` promotes the draft and moves the issue
+   to In Review. An observed approved merge is what moves it to Done.
+
+4. A confirmed worker blocker is recorded on the run; resolve it on the
+   host, then use `factory_run.exs resolve --root … --evidence '…'`
+   before continuing. Do not retry an uncertain attempt before
+   reconciling it.
+
+The step-by-step gates are in [docs/INDEPENDENT-REVIEW.md](docs/INDEPENDENT-REVIEW.md)
+and [docs/WORKFLOW.md](docs/WORKFLOW.md). Cleanup of merged runs is
+preview-first and opt-in: see
+[docs/FACTORY-SERVICE.md#completed-queue-runs](docs/FACTORY-SERVICE.md#completed-queue-runs).
 
 ## Repository layout
 
 ```text
-docs/
-  ARCHITECTURE.md       Initial deployment, future boundaries, and run lifecycle
-  PLAN.md               Phase gates and first evaluation checklist
-  WORKFLOW.md           Linear transition gates and context policy
-  decisions/            Architectural decision records
-  diagrams/             Standalone Mermaid sources
-scripts/                Evaluation handoff and development checks
-console/                Local Phoenix/LiveView foundation and synthetic run snapshots
+docs/        Architecture, plan, workflow gates, runbooks, decisions
+eval/        Single-issue Symphony adapter patch (applied to upstream)
+scripts/     Preflight, queue, run coordinator, publisher, service, checks
+console/     Read-only Phoenix/LiveView operator console foundation
+ui/          Console assets and related workspace material
 ```
 
-See the [console setup](console/README.md) for local serving and checks. Set up the repository quality tooling with:
+## Further reading
 
-```sh
-npm ci --ignore-scripts
-pre-commit install
-npm run qa
-```
-
-Node.js 24+, Go (for managed security/workflow hooks), and pre-commit are development dependencies, not the factory application stack. Gitleaks staged scanning, actionlint, formatting, Markdown lint, local links, Mermaid syntax/source consistency, and checker regression tests run locally and through the `Repository quality` CI check. CI also runs standalone Elixir formatting, compiler warning checks, and preparation/handoff/publisher ExUnit tests (`npm run qa:elixir`), and scans full reachable Git history with Gitleaks. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and limits. Every factory issue is assigned to Austin; the existing project issues have been verified.
+- [Architecture and run lifecycle](docs/ARCHITECTURE.md)
+- [Phased delivery plan](docs/PLAN.md)
+- [Evaluation runbook](docs/AS-56-PREFLIGHT.md)
+- [Factory service](docs/FACTORY-SERVICE.md)
+- [Operator console plan](docs/OPERATOR-CONSOLE-PLAN.md)
+- [Local console setup](console/README.md)
+- [Contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) (operator
+  policy for this instance)
 
 ## References
 
-- [Symphony specification](https://github.com/openai/symphony/blob/main/SPEC.md) and [Elixir implementation](https://github.com/openai/symphony/tree/main/elixir)
-- [Phoenix releases](https://phoenix.hexdocs.pm/releases.html) and [LiveView](https://phoenix-live-view.hexdocs.pm/welcome.html)
-- [Charm Bubble Tea](https://github.com/charmbracelet/bubbletea)
-- [gRPC concepts](https://grpc.io/docs/what-is-grpc/core-concepts/)
-- [OpenHands agent SDK](https://github.com/OpenHands/software-agent-sdk)
+- [Symphony specification](https://github.com/openai/symphony/blob/main/SPEC.md)
+  and [Elixir implementation](https://github.com/openai/symphony/tree/main/elixir)
+- [Phoenix releases](https://phoenix.hexdocs.pm/releases.html) and
+  [LiveView](https://phoenix-live-view.hexdocs.pm/welcome.html)
+- [Charm Bubble Tea](https://charmbracelet/bubbletea)
 
-References point to moving upstream documents. The evaluation pins the code actually executed. This project is licensed under [Apache-2.0](LICENSE). The Symphony evaluation patch contains upstream code context; see [NOTICE](NOTICE) for the pinned source and attribution. The full upstream checkout remains separate.
-
-## Local Codex handoff
-
-Use the [operator handoff](docs/LOCAL-HANDOFF.md) to checkpoint a stopped task and continue on the same branch with the loaded MTPLX model. Other providers are disabled for this handoff.
+This project is licensed under [Apache-2.0](LICENSE). The Symphony
+evaluation patch contains upstream code context; see [NOTICE](NOTICE)
+for the pinned source and attribution. The full upstream checkout
+remains separate.
