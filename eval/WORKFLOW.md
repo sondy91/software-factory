@@ -44,7 +44,7 @@ Implement the selected scratch task in this workspace.
 - Title: {{ issue.title }}
 - Description: {{ issue.description }}
 
-Run the relevant local tests and report the results. Leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit. Leave all Linear state and GitHub operations to the host operator. If the issue asks you to commit, explain that the evaluation uses this operator handoff instead.
+Run the relevant local tests and report the results. Edit this workspace normally. The sandbox protects this workspace's `.git`, so commit atomically and often in the mirror clone at `$FACTORY_EVAL_MIRROR` instead: after each logical checkpoint that works and passes its tests, sync the workspace into the mirror with `rsync -a --delete --exclude='.git' --exclude='.factory-*.json' ./ "$FACTORY_EVAL_MIRROR"/`, then `git -C "$FACTORY_EVAL_MIRROR" add -A` and commit with a semantic conventional message (`<type>: <description>`, imperative mood). One logical change per commit. Do not push and do not change Linear or GitHub state. At the end, the workspace tree must match the mirror HEAD. If `$FACTORY_EVAL_MIRROR` is unset, leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit.
 
 When the factory provides a Hex bundle, run the verified installer inside the sandbox from the selected project directory:
 

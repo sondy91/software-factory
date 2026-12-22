@@ -108,6 +108,39 @@ defmodule FactoryRun do
     prepared =
       FactoryPrepare.prepare!(repo, base, issue_id, scratch, "git@github.com:#{repo}.git")
 
+    # Atomic checkpoint mirror: the sandbox protects the workspace .git,
+    # so the worker commits into this clone and the controller adopts it.
+    mirror =
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-" <> (:crypto.hash(:sha256, root) |> Base.encode16(case: :lower))
+      )
+
+    unless File.lstat(mirror) == {:error, :enoent},
+      do: raise("Mirror path already exists; preserve and reconcile it")
+
+    System.cmd(
+      "git",
+      [
+        "clone",
+        "--no-local",
+        "--quiet",
+        "--branch",
+        "factory-eval/#{Enum.at(issue, 1)}",
+        Path.join(work, Enum.at(issue, 1)),
+        mirror
+      ],
+      stderr_to_stdout: true
+    )
+    |> case do
+      {_, 0} -> :ok
+      _ -> raise("Mirror clone failed; reconcile the run")
+    end
+
+    File.chmod!(mirror, 0o700)
+    System.cmd("git", ["-C", mirror, "config", "user.name", "Factory Worker"])
+    System.cmd("git", ["-C", mirror, "config", "user.email", "factory@localhost"])
+
     state = %{
       "issue_id" => issue_id,
       "issue_key" => Enum.at(issue, 1),
@@ -117,11 +150,18 @@ defmodule FactoryRun do
       "base_sha" => prepared.commit,
       "scratch" => scratch,
       "work" => work,
-      "workspace" => Path.join(work, Enum.at(issue, 1))
+      "workspace" => Path.join(work, Enum.at(issue, 1)),
+      "mirror" => mirror
     }
 
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
-    hex_env = FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
+
+    hex_env =
+      [
+        {~c"FACTORY_EVAL_MIRROR", String.to_charlist(mirror)}
+        | FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
+      ]
+
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
 
@@ -374,7 +414,15 @@ defmodule FactoryRun do
 
   def snapshot!(root) do
     {state, report} = validate_run!(root)
-    diff = FactoryCommit.preview!(state["workspace"], state["issue_id"], state["base_sha"])
+
+    diff =
+      FactoryCommit.preview!(
+        state["workspace"],
+        state["issue_id"],
+        state["base_sha"],
+        state["mirror"]
+      )
+
     if diff == "", do: raise("Worker produced no reviewable changes")
     digest = FactoryCommit.digest(diff)
 
@@ -407,7 +455,15 @@ defmodule FactoryRun do
       )
 
     unless status == 0, do: raise("Operator quality checks failed; blocker remains")
-    diff = FactoryCommit.preview!(state["workspace"], state["issue_id"], state["base_sha"])
+
+    diff =
+      FactoryCommit.preview!(
+        state["workspace"],
+        state["issue_id"],
+        state["base_sha"],
+        state["mirror"]
+      )
+
     if diff == "", do: raise("Worker produced no reviewable changes")
 
     resolution = %{
@@ -435,7 +491,8 @@ defmodule FactoryRun do
         state["issue_id"],
         state["base_sha"],
         digest,
-        message
+        message,
+        state["mirror"]
       )
 
     write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))

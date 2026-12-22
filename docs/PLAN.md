@@ -77,7 +77,9 @@ Phase 2 chooses persistent storage based on demonstrated requirements. SQLite is
 
 Phase 3 starts with status and logs. API commands and the web UI call the same domain operations. The Go client does not directly edit the run database. Add Bubble Tea/Bubbles/Lip Gloss when interactive operations improve the workflow; retain scriptable commands and machine-readable output.
 
-Phase 4 begins with one controller and one remote runner. A Kubernetes Job per attempt is a candidate execution backend, not an initial deployment requirement. gRPC adoption requires a short ADR and evidence on cross-language code generation, event streaming, deadlines, cancellation, reconnection/replay, and deployment complexity. Decide separately whether multiple controllers are needed; that requires ownership/fencing design.
+Phase 4 begins with one controller and one remote runner. A Kubernetes Job per attempt is a candidate execution backend, not an initial deployment requirement. gRPC adoption requires a short ADR and evidence on cross-language code generation, event streaming, deadlines, cancellation, reconnection/replay, and deployment complexity. Decide separately whether multiple controllers are needed; this requires ownership/fencing design.
+
+Container spike (2026-12-22, pulled forward from Phase 4): Codex in a container with `danger-full-access` commits and pushes, where host `workspace-write` cannot. See [spike/container/README.md](../spike/container/README.md) and [ADR 0006](decisions/0006-worker-draft-publication.md). The spike does not prove egress control, scoped credentials, or a full container dispatch.
 
 Phase 5 adds bounded review/repair behavior before broader autonomy. Human review is the default. Any automatic merge policy requires separate explicit approval, GitHub-enforced checks and review rules, and evidence from the earlier phases. OpenCode, pi, OpenHands, multiple repositories, learning systems, and proactive task creation remain optional extensions.
 

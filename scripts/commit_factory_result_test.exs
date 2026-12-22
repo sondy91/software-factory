@@ -39,6 +39,62 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
+  test "adopts atomic commits from a mirror clone", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+    expected = String.trim(git(mirror, ["rev-parse", "HEAD"]))
+
+    assert FactoryCommit.digest(FactoryCommit.preview!(c.root, @issue, c.base, mirror)) ==
+             c.digest
+
+    commit =
+      FactoryCommit.commit!(
+        c.root,
+        @issue,
+        c.base,
+        c.digest,
+        "docs: improve instructions",
+        mirror
+      )
+
+    assert commit == expected
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == expected
+    assert String.trim(git(c.root, ["rev-parse", "HEAD^"])) == c.base
+  end
+
+  test "rejects a mirror whose tree differs from the workspace", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    File.write!(Path.join(mirror, "task.txt"), "different\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+
+    assert_raise RuntimeError, ~r/differs from mirror HEAD/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
+  test "rejects an empty mirror", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+
+    assert_raise RuntimeError, ~r/no worker commits/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
   test "rejects a changed snapshot including a newly added file", c do
     assert_raise RuntimeError, ~r/reviewed hash/, fn ->
       FactoryCommit.commit!(

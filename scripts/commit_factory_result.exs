@@ -4,38 +4,108 @@ defmodule FactoryCommit do
   @digest ~r/\A[0-9a-f]{64}\z/
   @message ~r/\A(feat|fix|chore|docs|style|refactor|perf|test): [^\n]+\z/
 
-  def preview!(workspace, issue, base) do
+  def preview!(workspace, issue, base, mirror \\ nil) do
     unless is_binary(workspace) and valid?(@uuid, issue) and valid?(@sha, base),
       do: raise("Provide a workspace, issue UUID and full base SHA")
 
+    unless is_nil(mirror) or (is_binary(mirror) and Path.type(mirror) == :absolute),
+      do: raise("Mirror path must be absolute")
+
     verify_identity!(workspace, issue, base)
     verify_clean_index!(workspace)
-    snapshot!(workspace)
+
+    if mirror, do: mirror_preview!(workspace, issue, base, mirror), else: snapshot!(workspace)
   end
 
-  def commit!(workspace, issue, base, digest, message) do
+  def commit!(workspace, issue, base, digest, message, mirror \\ nil) do
     unless valid?(@digest, digest) and valid?(@message, message),
       do: raise("Provide a reviewed SHA-256 and conventional commit message")
 
-    verify_digest!(preview!(workspace, issue, base), digest)
+    verify_digest!(preview!(workspace, issue, base, mirror), digest)
     run!("npm", ["run", "qa"], cd: workspace, into: IO.stream(:stdio, :line))
-    verify_digest!(preview!(workspace, issue, base), digest)
-    git!(workspace, ["add", "-A", "--", "."])
-    # If anything changes between verification and staging, retain the index for inspection.
-    staged =
-      git!(workspace, [
+    verify_digest!(preview!(workspace, issue, base, mirror), digest)
+
+    if mirror do
+      adopt_mirror!(workspace, issue, base, mirror)
+    else
+      git!(workspace, ["add", "-A", "--", "."])
+      # If anything changes between verification and staging, retain the index for inspection.
+      staged =
+        git!(workspace, [
+          "diff",
+          "--cached",
+          "--binary",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "HEAD",
+          "--"
+        ])
+
+      verify_digest!(staged, digest)
+      git!(workspace, ["commit", "-m", message])
+      String.trim(git!(workspace, ["rev-parse", "HEAD"]))
+    end
+  end
+
+  # Worker commits atomically into a controller-provisioned mirror clone
+  # (the workspace .git is protected by the sandbox). The reviewed object
+  # is the total diff base..mirror-HEAD; the workspace tree must match it.
+  defp mirror_preview!(workspace, issue, base, mirror) do
+    unless File.dir?(Path.join(mirror, ".git")),
+      do: raise("Worker mirror is missing; reconcile the run")
+
+    unless String.trim(git!(mirror, ["branch", "--show-current"])) ==
+             "factory-eval/#{issue}",
+           do: raise("Mirror branch does not match")
+
+    head = String.trim(git!(mirror, ["rev-parse", "HEAD"]))
+
+    if head == base do
+      raise("Mirror has no worker commits; commit checkpoints in the mirror")
+    end
+
+    try do
+      git!(mirror, ["merge-base", "--is-ancestor", base, "HEAD"])
+    rescue
+      RuntimeError -> raise("Mirror base does not match the recorded base")
+    end
+
+    subjects =
+      String.split(String.trim(git!(mirror, ["log", "--format=%s", "#{base}..HEAD"])), "\n")
+
+    unless Enum.all?(subjects, &Regex.match?(@message, &1)),
+      do: raise("Every mirror commit needs a semantic conventional message")
+
+    parents =
+      String.split(String.trim(git!(mirror, ["log", "--format=%P", "#{base}..HEAD"])), "\n")
+
+    unless Enum.all?(parents, &(String.split(&1, " ") |> length() == 1)),
+      do: raise("Merge commits are not allowed in a worker run")
+
+    workspace_diff = snapshot!(workspace)
+
+    mirror_diff =
+      git!(mirror, [
         "diff",
-        "--cached",
         "--binary",
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
+        base,
         "HEAD",
         "--"
       ])
 
-    verify_digest!(staged, digest)
-    git!(workspace, ["commit", "-m", message])
+    unless digest(workspace_diff) == digest(mirror_diff),
+      do: raise("Workspace tree differs from mirror HEAD; sync the mirror before handoff")
+
+    mirror_diff
+  end
+
+  defp adopt_mirror!(workspace, _issue, _base, mirror) do
+    git!(workspace, ["fetch", "--no-tags", mirror, "HEAD"])
+    git!(workspace, ["reset", "--hard", "FETCH_HEAD"])
     String.trim(git!(workspace, ["rev-parse", "HEAD"]))
   end
 
