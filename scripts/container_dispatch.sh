@@ -103,6 +103,9 @@ Before finishing, write .factory-worker-report.json in /work with
 exactly these JSON fields: issue ($issue_key), status (ready or
 blocked), summary, tests, improvement. Use short strings, include no
 credentials or sensitive data, and do not add it to Git.
+
+Also write .factory-outcome.json in /work with exactly:
+{"issue_id": "$issue_id", "outcome": "finished"}
 EOF
 
 cp "$factory_root/scripts/broker-client.mjs" "$root/.broker/broker-client.mjs"
@@ -131,3 +134,7 @@ docker run --rm \
   --sandbox danger-full-access \
   --json -C /work "Read /prompt.txt and follow it exactly. Work in /work." < /dev/null \
   > "$root/container-output.jsonl" 2>&1
+
+# Outcome is validated at the work root, outside the workspace mount.
+[[ -f "$workspace/.factory-outcome.json" ]] &&
+  mv "$workspace/.factory-outcome.json" "$(dirname "$workspace")/.factory-outcome.json" || true
