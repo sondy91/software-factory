@@ -66,7 +66,7 @@ defmodule PushBrokerTest do
     assert {:error, "replay", _} = PushBroker.handle(request(), c.policy, seen, runner)
   end
 
-  test "host runner pushes a local branch to a local bare remote", c do
+  test "host runner pushes a local branch to a local bare remote" do
     root = Path.join(System.tmp_dir!(), "broker-push-#{System.unique_integer([:positive])}")
     File.mkdir_p!(root)
     on_exit(fn -> File.rm_rf!(root) end)

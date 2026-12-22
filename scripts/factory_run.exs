@@ -215,6 +215,109 @@ defmodule FactoryRun do
     end
   end
 
+  # Container dispatch: prepare a workspace directly (no mirror, no
+  # Symphony), then run one Codex attempt in an ephemeral container
+  # behind the egress proxy and push broker. The worker commits on the
+  # issue branch and publishes only through the broker.
+  def start_container!(opts) do
+    %{
+      issue_id: issue_id,
+      issue_url: url,
+      repo: repo,
+      base: base,
+      root: root,
+      timeout: timeout
+    } = opts
+
+    issue = if is_binary(url), do: Regex.run(@issue_url, url)
+
+    unless is_binary(issue_id) and Regex.match?(@uuid, issue_id) and not is_nil(issue) and
+             is_binary(root) and Path.type(root) == :absolute and is_integer(timeout) and
+             timeout in 10..3600,
+           do:
+             raise(
+               "Provide an issue UUID and URL, an absolute new run path, and timeout of 10–3600 seconds"
+             )
+
+    if System.get_env("LINEAR_API_KEY") in [nil, ""], do: raise("LINEAR_API_KEY is required")
+
+    case File.lstat(root) do
+      {:error, :enoent} -> :ok
+      _ -> raise("Run path already exists; preserve and reconcile it")
+    end
+
+    unless File.dir?(Path.dirname(root)), do: raise("Run parent directory does not exist")
+
+    File.mkdir!(root)
+    File.chmod!(root, 0o700)
+    scratch = Path.join(root, "scratch")
+    work = Path.join(root, "work")
+    File.mkdir!(work)
+
+    prepared =
+      FactoryPrepare.prepare!(repo, base, issue_id, scratch, "git@github.com:#{repo}.git")
+
+    workspace = Path.join(work, Enum.at(issue, 1))
+
+    {_, 0} =
+      System.cmd("git", ["clone", "--no-local", "--quiet", scratch, workspace],
+        stderr_to_stdout: true
+      )
+
+    {_, 0} =
+      System.cmd(
+        "git",
+        ["-C", workspace, "checkout", "-q", "-b", "factory-eval/#{issue_id}", prepared.commit],
+        stderr_to_stdout: true
+      )
+
+    state = %{
+      "issue_id" => issue_id,
+      "issue_key" => Enum.at(issue, 1),
+      "issue_url" => url,
+      "repo" => repo,
+      "base" => base,
+      "base_sha" => prepared.commit,
+      "scratch" => scratch,
+      "work" => work,
+      "workspace" => workspace,
+      "container" => true
+    }
+
+    write_new!(Path.join(root, "run.json"), JSON.encode!(state))
+
+    script = Path.join(@factory_root, "scripts/container_dispatch.sh")
+
+    result =
+      supervise!(
+        System.find_executable("bash"),
+        [
+          script,
+          root,
+          workspace,
+          issue_id,
+          Enum.at(issue, 1),
+          repo,
+          base,
+          prepared.commit,
+          System.get_env("FACTORY_MODEL") || "cloud",
+          System.get_env("FACTORY_MTPLX_MODEL") || ""
+        ],
+        timeout * 1000,
+        Path.join(root, "controller-output.log")
+      )
+
+    unless result == 0,
+      do:
+        raise(
+          "Container dispatch exited with status #{result}; preserve the run and reconcile processes and logs"
+        )
+
+    {_, _report} = validate_run!(root)
+    show_review!(root)
+    state
+  end
+
   defp show_review!(root) do
     IO.puts("Worker finished. Austin: review #{Path.join(root, "operator-review.json")}")
 
@@ -427,16 +530,23 @@ defmodule FactoryRun do
 
   defp valid_proposal?(_), do: false
 
-  def snapshot!(root) do
-    {state, report} = validate_run!(root)
-
-    diff =
+  defp preview_diff!(state) do
+    if state["container"] do
+      FactoryCommit.preview_container!(state["workspace"], state["issue_id"], state["base_sha"])
+    else
       FactoryCommit.preview!(
         state["workspace"],
         state["issue_id"],
         state["base_sha"],
         state["mirror"]
       )
+    end
+  end
+
+  def snapshot!(root) do
+    {state, report} = validate_run!(root)
+
+    diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
     digest = FactoryCommit.digest(diff)
@@ -471,13 +581,7 @@ defmodule FactoryRun do
 
     unless status == 0, do: raise("Operator quality checks failed; blocker remains")
 
-    diff =
-      FactoryCommit.preview!(
-        state["workspace"],
-        state["issue_id"],
-        state["base_sha"],
-        state["mirror"]
-      )
+    diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
 
@@ -501,14 +605,23 @@ defmodule FactoryRun do
       do: raise("Commit requires the reviewed hash of the current snapshot")
 
     commit =
-      FactoryCommit.commit!(
-        state["workspace"],
-        state["issue_id"],
-        state["base_sha"],
-        digest,
-        message,
-        state["mirror"]
-      )
+      if state["container"] do
+        FactoryCommit.commit_container!(
+          state["workspace"],
+          state["issue_id"],
+          state["base_sha"],
+          digest
+        )
+      else
+        FactoryCommit.commit!(
+          state["workspace"],
+          state["issue_id"],
+          state["base_sha"],
+          digest,
+          message,
+          state["mirror"]
+        )
+      end
 
     write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
     commit
@@ -761,12 +874,22 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         if plan.repo == "sondy91/software-factory" and plan.base == "main",
           do: FactoryRun.sync_review!(options[:root], plan, 24, options[:approve])
 
+      ["container"] ->
+        FactoryRun.start_container!(%{
+          issue_id: options[:issue_id],
+          issue_url: options[:issue_url],
+          repo: options[:repo],
+          base: options[:base] || "main",
+          root: options[:root],
+          timeout: options[:timeout] || 900
+        })
+
       ["sync-review"] ->
         {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
         FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
 
       _ ->
-        raise "Use start, review, resolve, snapshot, commit, plan, publish, or sync-review"
+        raise "Use start, container, review, resolve, snapshot, commit, plan, publish, or sync-review"
     end
   rescue
     e ->
