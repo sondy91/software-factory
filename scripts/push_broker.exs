@@ -152,7 +152,7 @@ defmodule PushBroker do
                 {JSON.encode!(%{"status" => "error", "error" => reason}), unchanged}
             end
 
-          :gen_tcp.send(socket, response <> "\n")
+          :gen_tcp.send(socket, elem(response, 0) <> "\n")
           :gen_tcp.close(socket)
           loop.(loop, elem(response, 1))
 

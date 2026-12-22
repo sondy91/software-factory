@@ -119,6 +119,69 @@ defmodule FactoryCommit do
     {mirror_diff, head}
   end
 
+  # Container workers commit directly on the issue branch. The reviewed
+  # object is the total diff base..HEAD; the tree must be clean except
+  # untracked .factory-* handoff files.
+  def preview_container!(workspace, issue, base) do
+    unless is_binary(workspace) and valid?(@uuid, issue) and valid?(@sha, base),
+      do: raise("Provide a workspace, issue UUID and full base SHA")
+
+    unless String.trim(git!(workspace, ["branch", "--show-current"])) ==
+             "factory-eval/#{issue}",
+           do: raise("Worker branch does not match")
+
+    head = String.trim(git!(workspace, ["rev-parse", "HEAD"]))
+
+    if head == base do
+      raise("Worker branch has no commits past the recorded base")
+    end
+
+    try do
+      git!(workspace, ["merge-base", "--is-ancestor", base, "HEAD"])
+    rescue
+      RuntimeError -> raise("Worker branch or base does not match")
+    end
+
+    subjects =
+      String.split(String.trim(git!(workspace, ["log", "--format=%s", "#{base}..HEAD"])), "\n")
+
+    unless Enum.all?(subjects, &Regex.match?(@message, &1)),
+      do: raise("Every worker commit needs a semantic conventional message")
+
+    parents =
+      String.split(String.trim(git!(workspace, ["log", "--format=%P", "#{base}..HEAD"])), "\n")
+
+    unless Enum.all?(parents, &(String.split(&1, " ") |> length() == 1)),
+      do: raise("Merge commits are not allowed in a worker run")
+
+    status = git!(workspace, ["status", "--porcelain", "-z"])
+
+    unless Enum.all?(
+             String.split(status, <<0>>, trim: true),
+             &String.starts_with?(&1, "?? .factory-")
+           ),
+           do: raise("Worker must leave the tree clean except untracked .factory-* handoff files")
+
+    git!(workspace, [
+      "diff",
+      "--binary",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      base,
+      "HEAD",
+      "--"
+    ])
+  end
+
+  def commit_container!(workspace, issue, base, digest) do
+    unless valid?(@digest, digest), do: raise("Provide a reviewed SHA-256")
+    verify_digest!(preview_container!(workspace, issue, base), digest)
+    run!("npm", ["run", "qa"], cd: workspace, into: IO.stream(:stdio, :line))
+    verify_digest!(preview_container!(workspace, issue, base), digest)
+    String.trim(git!(workspace, ["rev-parse", "HEAD"]))
+  end
+
   def digest(diff), do: :crypto.hash(:sha256, diff) |> Base.encode16(case: :lower)
 
   defp verify_digest!(diff, digest) do
