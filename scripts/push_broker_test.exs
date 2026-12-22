@@ -24,7 +24,7 @@ defmodule PushBrokerTest do
     Map.merge(
       %{
         "operation" => "push",
-        "request_id" => "req-1",
+        "request_id" => "req-0001",
         "run_id" => "run-1",
         "issue_id" => @issue,
         "repo" => "owner/repo",
