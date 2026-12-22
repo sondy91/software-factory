@@ -54,6 +54,60 @@ defmodule FactoryRunTest do
     %{root: root, workspace: workspace, report: report}
   end
 
+  test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
+    home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
+    default = Path.join([home, ".software-factory", "codex"])
+    custom = Path.join([home, "custom-codex"])
+    File.mkdir_p!(default)
+    File.mkdir_p!(custom)
+    on_exit(fn -> File.rm_rf!(home) end)
+
+    with_env([{"HOME", home}, {"CODEX_HOME", nil}], fn ->
+      assert FactoryRun.codex_home!() == default
+      assert System.get_env("CODEX_HOME") == default
+    end)
+
+    with_env([{"HOME", home}, {"CODEX_HOME", custom}], fn ->
+      assert FactoryRun.codex_home!() == custom
+    end)
+  end
+
+  test "codex_home! rejects ~/.codex, missing homes, and missing HOME" do
+    home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(home, ".codex"))
+    on_exit(fn -> File.rm_rf!(home) end)
+
+    with_env([{"HOME", home}, {"CODEX_HOME", Path.join(home, ".codex")}], fn ->
+      assert_raise RuntimeError, ~r/Do not use ~\/\.codex/, fn -> FactoryRun.codex_home!() end
+    end)
+
+    with_env([{"HOME", home}, {"CODEX_HOME", nil}], fn ->
+      assert_raise RuntimeError, ~r/dedicated CODEX_HOME/, fn -> FactoryRun.codex_home!() end
+    end)
+
+    with_env([{"HOME", nil}, {"CODEX_HOME", nil}], fn ->
+      assert_raise RuntimeError, ~r/HOME is required/, fn -> FactoryRun.codex_home!() end
+    end)
+  end
+
+  defp with_env(pairs, fun) do
+    saved = Map.new(pairs, fn {key, _} -> {key, System.get_env(key)} end)
+
+    Enum.each(pairs, fn
+      {key, nil} -> System.delete_env(key)
+      {key, value} -> System.put_env(key, value)
+    end)
+
+    try do
+      fun.()
+    after
+      Enum.each(saved, fn
+        {key, nil} -> System.delete_env(key)
+        {key, value} -> System.put_env(key, value)
+      end)
+    end
+  end
+
   test "actual handoff preserves exact access request and opens operator session", c do
     run = :crypto.hash(:sha256, c.root) |> Base.encode16(case: :lower)
 

@@ -7,6 +7,12 @@ if [[ ( $# -ne 5 && $# -ne 6 ) || "${5:-}" != "$ack" || ( $# -eq 6 && "$6" != --
   exit 2
 fi
 
+CODEX_HOME="${CODEX_HOME:-$HOME/.software-factory/codex}"
+if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" || "$CODEX_HOME" == "$HOME/.codex" ]]; then
+  echo "Use an existing absolute, dedicated CODEX_HOME directory (default: \$HOME/.software-factory/codex). Do not use ~/.codex; authenticate the dedicated profile first." >&2
+  exit 2
+fi
+
 factory_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 upstream="$(cd -- "$1" && pwd -P)"
 scratch="$(cd -- "$2" && pwd -P)"
@@ -39,12 +45,6 @@ fi
   fi
 done
 cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
-
-: "${CODEX_HOME:?Set CODEX_HOME to a dedicated evaluation profile and authenticate it first.}"
-if [[ "$CODEX_HOME" != /* || ! -d "$CODEX_HOME" ]]; then
-  echo "Use an existing absolute CODEX_HOME directory." >&2
-  exit 2
-fi
 
 export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"

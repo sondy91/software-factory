@@ -1,0 +1,79 @@
+# ADR 0005: harness adapters and a default Codex home
+
+Date: 2026-12-21
+
+Status: proposed. Codex is the only implemented harness; pi and Hermes
+are future adapters, not supported today.
+
+## Context
+
+The factory currently runs one harness: Codex, launched by pinned
+upstream Symphony through `codex app-server` and, for continuations,
+the `codex` CLI directly. `CODEX_HOME` is Codex's own state directory
+(authentication, configuration, sessions, skills); its upstream
+default is `~/.codex`. The factory required an explicitly set,
+dedicated `CODEX_HOME` at every entry point, which made first setup
+depend on remembering an undocumented convention.
+
+Other harnesses are plausible later: pi (RPC-style session protocol)
+and Hermes (agent runtime). Each differs in launch, sandboxing,
+session lifecycle, and event reporting. Upstream Symphony is
+Codex-only, so a second harness cannot be added by configuration
+alone.
+
+## Decisions
+
+1. **Default Codex home, still overridable.** When `CODEX_HOME` is
+   unset or empty, entry points default to
+   `~/.software-factory/codex`. An explicitly set absolute
+   `CODEX_HOME` always wins. The default directory must exist and be
+   authenticated before dispatch; the factory never creates or
+   authenticates it silently. The personal default `~/.codex` is
+   never used: a dedicated home keeps worker authentication,
+   configuration, MCP servers, and skills separate from interactive
+   use. The LaunchAgent service keeps `codex_home` as an explicit
+   `service.json` setting, since the service is configured once.
+2. **One harness per dispatch.** A run records which harness executed
+   it. Harness selection is an operator/controller decision made at
+   dispatch, never a worker choice.
+3. **Harness adapters, not a universal agent API.** Introduce a
+   narrow adapter boundary around the operations the factory actually
+   needs: launch in an isolated workspace, apply sandbox/network
+   policy, stream or collect events, stop the session, and produce the
+   bounded worker report. Preserve harness-native events and
+   capabilities instead of normalizing them away (see ADR 0001,
+   decision 4).
+4. **Dedicated profile per harness.** Every harness gets its own
+   dedicated home/profile under `~/.software-factory/` (for
+   example `codex/`, `pi/`), authenticated by the operator, never the
+   personal default. Adapters must refuse a missing or non-dedicated
+   profile the same way Codex does today.
+5. **Hermes is operator-side for now.** Hermes is an interactive
+   agent runtime, not a headless worker session protocol. It remains
+   a tool for operators (including this work), not a dispatch
+   harness, until a headless, sandboxable invocation mode with a
+   report contract exists. Pi is the first candidate for a second
+   worker harness, gated on a spike that proves launch, sandbox, and
+   report collection on macOS.
+6. **No automatic fallback between harnesses.** A failed Codex run is
+   reconciled, not silently retried on pi or Hermes. Harness choice
+   is part of the run record and evidence.
+
+## Alternatives
+
+| Alternative                   | Benefit                     | Reason to defer or revisit                                                                                         |
+| ----------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Accept `~/.codex` as default  | Zero setup                  | Mixes personal auth, MCP servers, and skills into worker runs; removes the isolation the dedicated home exists for |
+| Support all harnesses at once | Broad coverage              | Each adapter is a distinct protocol and sandbox problem; Codex evidence does not transfer to pi or Hermes          |
+| Universal agent API           | One code path               | Forces the least-common-denominator and discards harness-native capabilities before any adapter exists             |
+| Hermes as worker harness now  | Reuses an installed runtime | No headless session/report contract or sandbox boundary has been demonstrated for dispatch                         |
+
+## Consequences
+
+- First-time setup needs only `LINEAR_API_KEY` and an authenticated
+  `~/.software-factory/codex`; the env var remains an override.
+- Adding pi is a spike plus an adapter, not a flag flip. It reuses
+  the existing eligibility, claim, snapshot, commit, and publish
+  gates, which are harness-agnostic.
+- Local model handoffs (MTPLX/Ollama) stay on the Codex CLI path:
+  they are providers behind Codex, not separate harnesses.

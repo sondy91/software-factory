@@ -33,8 +33,8 @@ Write `service.json` under that directory, using absolute paths. Set its mode to
 {
   "repo": "/Users/you/Projects/software-factory",
   "symphony": "/Users/you/Projects/software-factory-symphony",
-  "key_file": "/Users/you/.software-factory-eval/linear-key",
-  "codex_home": "/Users/you/.software-factory-eval/codex"
+  "key_file": "/Users/you/.software-factory/linear-key",
+  "codex_home": "/Users/you/.software-factory/codex"
 }
 ```
 
