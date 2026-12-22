@@ -102,7 +102,7 @@ to promote a release whose Symphony pin or patch does not match.
 
 ```sh
 export LINEAR_API_KEY='<your-linear-api-key>'
-export CODEX_HOME="$HOME/.software-factory-eval/codex"   # optional: this is the default when unset
+export CODEX_HOME="$HOME/.software-factory/codex"   # optional: this is the default when unset
 gh auth status
 ```
 
@@ -111,7 +111,7 @@ gh auth status
   credentials and external tools. The worker starts with Linear
   credentials removed.
 - Keep the key file private (mode `600`), for example
-  `~/.software-factory-eval/linear-key`, and export it into the shell
+  `~/.software-factory/linear-key`, and export it into the shell
   that runs the factory commands. The scripts read `LINEAR_API_KEY`
   from the environment only; a stored file is not picked up
   automatically.
