@@ -200,15 +200,15 @@ if System.get_env("FACTORY_QUEUE_TEST") != "1" do
 
         codex_home =
           case System.get_env("CODEX_HOME") do
-            nil -> Path.join(System.user_home!(), ".software-factory-eval/codex")
-            "" -> Path.join(System.user_home!(), ".software-factory-eval/codex")
+            nil -> Path.join(System.user_home!(), ".software-factory/codex")
+            "" -> Path.join(System.user_home!(), ".software-factory/codex")
             value -> value
           end
 
         unless Path.type(codex_home) == :absolute and File.dir?(codex_home),
           do:
             raise(
-              "Use an existing absolute CODEX_HOME directory (default: ~/.software-factory-eval/codex). Authenticate it first."
+              "Use an existing absolute CODEX_HOME directory (default: ~/.software-factory/codex). Authenticate it first."
             )
 
         System.put_env("CODEX_HOME", codex_home)

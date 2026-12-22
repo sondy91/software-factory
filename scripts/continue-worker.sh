@@ -2,8 +2,8 @@
 set -euo pipefail
 # Trusted operator launcher, never a worker-selected command.
 source "$(dirname -- "${BASH_SOURCE[0]}")/factory_claim.sh"
-CODEX_HOME="${CODEX_HOME:-$HOME/.software-factory-eval/codex}"
-[[ "$CODEX_HOME" == /* && -d "$CODEX_HOME" ]] || { echo "Use an existing absolute CODEX_HOME directory (default: \$HOME/.software-factory-eval/codex)." >&2; exit 2; }
+CODEX_HOME="${CODEX_HOME:-$HOME/.software-factory/codex}"
+[[ "$CODEX_HOME" == /* && -d "$CODEX_HOME" ]] || { echo "Use an existing absolute CODEX_HOME directory (default: \$HOME/.software-factory/codex)." >&2; exit 2; }
 registry="$HOME/Library/Application Support/SoftwareFactory/claims"
 factory_claim_acquire "$registry" "$3" "$2" "$$"
 claim="$registry/$3"

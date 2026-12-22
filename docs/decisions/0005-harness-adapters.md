@@ -25,7 +25,7 @@ alone.
 
 1. **Default Codex home, still overridable.** When `CODEX_HOME` is
    unset or empty, entry points default to
-   `~/.software-factory-eval/codex`. An explicitly set absolute
+   `~/.software-factory/codex`. An explicitly set absolute
    `CODEX_HOME` always wins. The default directory must exist and be
    authenticated before dispatch; the factory never creates or
    authenticates it silently. The personal default `~/.codex` is
@@ -44,7 +44,7 @@ alone.
    capabilities instead of normalizing them away (see ADR 0001,
    decision 4).
 4. **Dedicated profile per harness.** Every harness gets its own
-   dedicated home/profile under `~/.software-factory-eval/` (for
+   dedicated home/profile under `~/.software-factory/` (for
    example `codex/`, `pi/`), authenticated by the operator, never the
    personal default. Adapters must refuse a missing or non-dedicated
    profile the same way Codex does today.
@@ -71,7 +71,7 @@ alone.
 ## Consequences
 
 - First-time setup needs only `LINEAR_API_KEY` and an authenticated
-  `~/.software-factory-eval/codex`; the env var remains an override.
+  `~/.software-factory/codex`; the env var remains an override.
 - Adding pi is a spike plus an adapter, not a flag flip. It reuses
   the existing eligibility, claim, snapshot, commit, and publish
   gates, which are harness-agnostic.
