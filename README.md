@@ -28,16 +28,16 @@ merging is not enabled.
 
 ## Prerequisites
 
-| Tool                    | Version / notes                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| macOS                   | The runtime paths (LaunchAgent, Keychain, `~/Library/Application Support`) are macOS-specific.                                             |
-| Git + GitHub CLI (`gh`) | Authenticated `gh`, plus SSH access to the target repository.                                                                              |
-| Node.js                 | 24 or later (repository checks only).                                                                                                      |
-| Elixir / Erlang         | Elixir 1.19.5 on Erlang/OTP 28, via [mise](https://mise.jdx.dev/). The Symphony checkout pins the same toolchain in its own `mise` config. |
-| Codex CLI               | Installed on `PATH`, with a dedicated `CODEX_HOME` (see below).                                                                            |
-| Linear API key          | Read-only for preflight; read + write to the team for queue/service runs.                                                                  |
-| Upstream Symphony       | A separate checkout at the pinned commit (see [Prepare the patched Symphony checkout](#3-prepare-the-patched-symphony-checkout)).          |
-| pre-commit              | For repository quality checks (`brew install pre-commit` on macOS).                                                                        |
+| Tool                    | Version / notes                                                                                                                                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS                   | The runtime paths (LaunchAgent, Keychain, `~/Library/Application Support`) are macOS-specific.                                                                                                                                                          |
+| Git + GitHub CLI (`gh`) | Authenticated `gh`, plus SSH access to the target repository.                                                                                                                                                                                           |
+| Node.js                 | 24 or later (repository checks only).                                                                                                                                                                                                                   |
+| Elixir / Erlang         | Elixir 1.19.5 on Erlang/OTP 28 via [mise](https://mise.jdx.dev/) for the Symphony checkout (`elixir/mise.toml`). The factory's own scripts run on the system `elixir`; the LaunchAgent service invokes the pinned toolchain explicitly via `mise exec`. |
+| Codex CLI               | Installed on `PATH`, with a dedicated `CODEX_HOME` (see below).                                                                                                                                                                                         |
+| Linear API key          | Read-only for preflight; read + write to the team for queue/service runs.                                                                                                                                                                               |
+| Upstream Symphony       | A separate checkout at the pinned commit (see [Prepare the patched Symphony checkout](#3-prepare-the-patched-symphony-checkout)).                                                                                                                       |
+| pre-commit              | For repository quality checks (`brew install pre-commit` on macOS).                                                                                                                                                                                     |
 
 ## 1. Clone and verify the repository tooling
 
@@ -106,9 +106,15 @@ export CODEX_HOME="$HOME/.software-factory-eval/codex"   # dedicated, absolute p
 gh auth status
 ```
 
-- Create the dedicated `CODEX_HOME` directory, authenticate Codex inside
-  it, and keep it free of publishing credentials and external tools.
-  The worker starts with Linear credentials removed.
+- Create the dedicated `CODEX_HOME` directory, then authenticate Codex
+  inside it (`CODEX_HOME=… codex login`), and keep it free of publishing
+  credentials and external tools. The worker starts with Linear
+  credentials removed.
+- Keep the key file private (mode `600`), for example
+  `~/.software-factory-eval/linear-key`, and export it into the shell
+  that runs the factory commands. The scripts read `LINEAR_API_KEY`
+  from the environment only; a stored file is not picked up
+  automatically.
 - For queue/service runs the key needs read **and** write access to the
   team. Optionally keep a separate writer key in the macOS login
   Keychain as `software-factory-linear-write` (account: your macOS short
