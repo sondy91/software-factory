@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,7 +37,9 @@ const schema = object({
 });
 
 export async function reviewSession({ packet, timeout, model, record = () => {} }) {
-  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 240000)
+  // Local providers have no token cost; the cloud cap stays at 240s.
+  const maxTimeout = process.env.FACTORY_REVIEW_BASE_URL ? 900000 : 240000;
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > maxTimeout)
     throw Error("Invalid reviewer timeout");
   const deadline = performance.now() + timeout;
   const temp = mkdtempSync(join(tmpdir(), "factory-review-"));
@@ -151,9 +153,14 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         }
         if (
           !event?.type ||
-          (event.item && !["reasoning", "agent_message"].includes(event.item.type))
+          (event.item &&
+            !["reasoning", "agent_message"].includes(event.item.type) &&
+            // Codex emits warning-level error items for non-fatal notices
+            // (e.g. model metadata fallback). Only real errors are malformed.
+            !(event.item.type === "error" && event.item.severity === "warning"))
         )
           throw Error("Malformed reviewer event");
+        if (event.item?.type === "error" && event.item.severity === "warning") return;
         if (event.type.startsWith("item.")) {
           const id = event.item?.id;
           if (phase !== "turn.completed" || typeof id !== "string" || !id) uncertain = true;
@@ -193,6 +200,13 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       run.stdout.on("error", fail);
       run.stdout.setEncoding("utf8");
       run.stdout.on("data", (chunk) => {
+        if (process.env.FACTORY_REVIEW_DEBUG) {
+          try {
+            appendFileSync(process.env.FACTORY_REVIEW_DEBUG, chunk);
+          } catch {
+            /* debug dump is best-effort */
+          }
+        }
         if (failure) return;
         try {
           bytes += Buffer.byteLength(chunk);

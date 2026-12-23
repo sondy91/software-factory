@@ -648,7 +648,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   requireThat(remaining > 0, "Review paused. Deadline reached");
   const review = run({
     packet,
-    timeout: Math.min(240000, remaining),
+    timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 900000 : 240000, remaining),
     model: state.reviewer,
   });
   return review?.then ? review.then(complete) : complete(review);
@@ -1006,13 +1006,21 @@ function checkDraft(meta, base, head) {
     Array.isArray(rows) &&
       rows.length <= 1 &&
       rows.every(
-        (p) => p.isDraft === true && p.isCrossRepository === false && p.baseRefName === "main",
+        (p) =>
+          p.isDraft === true &&
+          p.isCrossRepository === false &&
+          p.baseRefName === (meta.base_branch || "main"),
       ),
     "Reconcile PR",
   );
   const currentBase = rows.length
     ? rows[0].baseRefOid
-    : github(["api", "repos/" + meta.repo + "/git/ref/heads/main", "--jq", ".object.sha"]).trim();
+    : github([
+        "api",
+        "repos/" + meta.repo + "/git/ref/heads/" + (meta.base_branch || "main"),
+        "--jq",
+        ".object.sha",
+      ]).trim();
   requireThat(currentBase === base, baseMismatch);
   requireThat(!rows.length || rows[0].headRefOid === head, draftMismatch);
 }
