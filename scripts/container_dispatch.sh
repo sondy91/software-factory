@@ -57,25 +57,33 @@ for _ in $(seq 1 30); do
 done
 proxy_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress").IPAddress}}' factory-egress-proxy)
 
-# Broker sidecar: holds the per-run GitHub token (FACTORY_GH_TOKEN),
+# Broker sidecar: holds the per-run deploy key and GitHub token,
 # validates push requests, and pushes through the proxy. The worker
-# never sees the token; it only gets a per-run broker token.
+# never sees either secret; it only gets a per-run broker token.
 [[ -n ${FACTORY_GH_TOKEN:-} ]] || { echo "FACTORY_GH_TOKEN is required for container dispatch" >&2; exit 2; }
 umask 077
-printf '%s' "$FACTORY_GH_TOKEN" > "$broker_dir/token"
+printf '%s' "$FACTORY_GH_TOKEN" > "$broker_dir/gh-token"
 printf '%s' "$(openssl rand -hex 32)" > "$broker_dir/broker-token"
 broker_token=$(cat "$broker_dir/broker-token")
+ssh-keygen -t ed25519 -N "" -C "factory-broker-$run_id" -f "$broker_dir/ssh-key" -q
+export GH_TOKEN="$FACTORY_GH_TOKEN"
+deploy_key_id=$(gh api "repos/$repo/keys" -X POST -f title="factory-broker-$run_id" -f key="$(cat "$broker_dir/ssh-key.pub")" --jq '.id') ||
+  { echo "Could not register per-run deploy key" >&2; exit 1; }
+trap 'docker rm -f factory-egress-proxy factory-broker >/dev/null 2>&1 || true; GH_TOKEN="$FACTORY_GH_TOKEN" gh api "repos/$repo/keys/$deploy_key_id" -X DELETE >/dev/null 2>&1 || true' EXIT
 docker run -d --name factory-broker --network factory-egress \
   -v "$workspace:/work" \
-  -v "$broker_dir/token:/run/secret/gh-token:ro" \
+  -v "$broker_dir/gh-token:/run/secret/gh-token:ro" \
   -v "$broker_dir/broker-token:/run/secret/broker-token:ro" \
+  -v "$broker_dir/ssh-key:/run/secret/ssh-key:ro" \
+  -e HOME=/tmp \
+  -e FACTORY_SSH_PROXY="http://$proxy_ip:3128" \
   -e HTTPS_PROXY="http://$proxy_ip:3128" \
   -e HTTP_PROXY="http://$proxy_ip:3128" \
   -e https_proxy="http://$proxy_ip:3128" \
   -e http_proxy="http://$proxy_ip:3128" \
   factory-broker-spike:1 \
   --port 8787 --repo "$repo" --run-id "$run_id" --issue-id "$issue_id" \
-  --base "$base" --workspace /work --token-file /run/secret/broker-token --gh-token-file /run/secret/gh-token >/dev/null
+  --base "$base" --workspace /work --token-file /run/secret/broker-token --gh-token-file /run/secret/gh-token --ssh-key-file /run/secret/ssh-key >/dev/null
 broker_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress").IPAddress}}' factory-broker)
 
 expires=$(( $(date +%s) + 3600 ))

@@ -117,6 +117,74 @@ defmodule PushBroker do
   end
 
   @doc """
+  SSH runner for the broker sidecar. The per-run deploy key is
+  registered on the repository for the run and deregistered by the
+  dispatch on exit. `gh` uses the host GitHub token for draft PRs.
+  Neither secret is logged or returned.
+  """
+  def ssh_runner(workspace, key_path, gh_token_path) do
+    proxy = System.get_env("FACTORY_SSH_PROXY") || ""
+
+    ssh_command =
+      "ssh -i #{key_path} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" <>
+        if proxy == "" do
+          ""
+        else
+          " -o ProxyCommand='nc -X connect -x #{String.trim_leading(proxy, "http://")} %h %p'"
+        end
+
+    fn
+      {:push, request} ->
+        case System.cmd(
+               "git",
+               [
+                 "-C",
+                 workspace,
+                 "push",
+                 "git@github.com:#{request["repo"]}.git",
+                 "HEAD:#{request["branch"]}"
+               ],
+               stderr_to_stdout: true,
+               env: [{"GIT_SSH_COMMAND", ssh_command}]
+             ) do
+          {_, 0} -> {:ok, %{"branch" => request["branch"], "sha" => request["sha"]}}
+          {output, _} -> {:error, "push failed: #{String.slice(output, 0, 200)}"}
+        end
+
+      {:open_draft_pr, request} ->
+        case System.cmd(
+               "gh",
+               [
+                 "pr",
+                 "create",
+                 "--draft",
+                 "--base",
+                 request["base"],
+                 "--head",
+                 request["branch"],
+                 "--title",
+                 request["title"],
+                 "--body",
+                 request["body"]
+               ],
+               stderr_to_stdout: true,
+               env: [{"GH_TOKEN", String.trim(File.read!(gh_token_path))}]
+             ) do
+          {url, 0} ->
+            {:ok,
+             %{
+               "branch" => request["branch"],
+               "sha" => request["sha"],
+               "pr_url" => String.trim(url)
+             }}
+
+          {output, _} ->
+            {:error, "pr create failed: #{String.slice(output, 0, 200)}"}
+        end
+    end
+  end
+
+  @doc """
   Token-authenticated runner for the broker sidecar. The per-run
   GitHub token lives only in the sidecar's secret file and is used
   to build an https remote URL and the `gh` environment. The token
@@ -239,16 +307,18 @@ if System.get_env("PUSH_BROKER_TEST") != "1" do
         base: :string,
         workspace: :string,
         token_file: :string,
-        gh_token_file: :string
+        gh_token_file: :string,
+        ssh_key_file: :string
       ]
     )
 
   if invalid != [] or is_nil(options[:port]) or is_nil(options[:repo]) or is_nil(options[:run_id]) or
        is_nil(options[:issue_id]) or is_nil(options[:base]) or is_nil(options[:workspace]) or
-       is_nil(options[:token_file]) or is_nil(options[:gh_token_file]) do
+       is_nil(options[:token_file]) or is_nil(options[:gh_token_file]) or
+       is_nil(options[:ssh_key_file]) do
     IO.puts(
       :stderr,
-      "Usage: elixir scripts/push_broker.exs --port PORT --repo owner/repo --run-id ID --issue-id UUID --base main --workspace PATH --token-file PATH --gh-token-file PATH"
+      "Usage: elixir scripts/push_broker.exs --port PORT --repo owner/repo --run-id ID --issue-id UUID --base main --workspace PATH --token-file PATH --gh-token-file PATH --ssh-key-file PATH"
     )
 
     System.halt(2)
@@ -264,7 +334,7 @@ if System.get_env("PUSH_BROKER_TEST") != "1" do
   PushBroker.serve_tcp!(
     options[:port],
     policy,
-    PushBroker.token_runner(options[:workspace], options[:repo], options[:gh_token_file]),
+    PushBroker.ssh_runner(options[:workspace], options[:ssh_key_file], options[:gh_token_file]),
     String.trim(File.read!(options[:token_file]))
   )
 end
