@@ -61,6 +61,10 @@ proxy_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "factory-egress
 # validates push requests, and pushes through the proxy. The worker
 # never sees either secret; it only gets a per-run broker token.
 [[ -n ${FACTORY_GH_TOKEN:-} ]] || { echo "FACTORY_GH_TOKEN is required for container dispatch" >&2; exit 2; }
+# Derive the gh token with ambient GH_TOKEN/GITHUB_TOKEN scrubbed so a
+# stale export cannot poison key registration or draft PR creation.
+FACTORY_GH_TOKEN=$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token) ||
+  { echo "Could not obtain a GitHub token from gh auth" >&2; exit 1; }
 umask 077
 printf '%s' "$FACTORY_GH_TOKEN" > "$broker_dir/gh-token"
 printf '%s' "$(openssl rand -hex 32)" > "$broker_dir/broker-token"
