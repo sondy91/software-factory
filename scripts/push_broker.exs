@@ -168,6 +168,7 @@ defmodule PushBroker do
                  request["body"]
                ],
                stderr_to_stdout: true,
+               cd: workspace,
                env: [{"GH_TOKEN", String.trim(File.read!(gh_token_path))}]
              ) do
           {url, 0} ->
