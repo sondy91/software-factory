@@ -4,7 +4,7 @@
 FROM elixir:1.20-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates curl \
+  && apt-get install -y --no-install-recommends git ca-certificates curl openssh-client netcat-openbsd \
   && curl -fsSL https://github.com/cli/cli/releases/download/v2.80.0/gh_2.80.0_linux_amd64.tar.gz \
   | tar -xz -C /tmp \
   && cp /tmp/gh_2.80.0_linux_amd64/bin/gh /usr/local/bin/gh \
