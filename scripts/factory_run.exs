@@ -125,9 +125,8 @@ defmodule FactoryRun do
         "clone",
         "--no-local",
         "--quiet",
-        "--branch",
-        "factory-eval/#{Enum.at(issue, 1)}",
-        Path.join(work, Enum.at(issue, 1)),
+        "--",
+        scratch,
         mirror
       ],
       stderr_to_stdout: true
@@ -135,6 +134,16 @@ defmodule FactoryRun do
     |> case do
       {_, 0} -> :ok
       _ -> raise("Mirror clone failed; reconcile the run")
+    end
+
+    System.cmd(
+      "git",
+      ["-C", mirror, "checkout", "--quiet", "-B", "factory-eval/#{issue_id}", prepared.commit],
+      stderr_to_stdout: true
+    )
+    |> case do
+      {_, 0} -> :ok
+      _ -> raise("Mirror branch creation failed; reconcile the run")
     end
 
     File.chmod!(mirror, 0o700)
