@@ -24,9 +24,22 @@ ALLOWLIST = [
 ]
 
 
-def allowed(host: str) -> bool:
+def allowed(host: str, port: int, method: str) -> bool:
+    """Allow only pinned ports, or 443 for CONNECT / 80 for absolute-form
+    on unpinned entries. An allowlisted host must not become a tunnel to
+    arbitrary ports (e.g. CONNECT api.openai.com:22). Entries may be
+    exact hosts, *.suffix hosts, or host:port (port pins the entry)."""
     host = host.lower()
     for entry in ALLOWLIST:
+        entry_host, sep, entry_port = entry.rpartition(":")
+        if sep and entry_port.isdigit():
+            if host != entry_host or port != int(entry_port):
+                continue
+            return True
+        if method.upper() == "CONNECT" and port != 443:
+            continue
+        if method.upper() != "CONNECT" and port != 80:
+            continue
         if entry.startswith("*."):
             if host.endswith(entry[1:]):
                 return True
@@ -71,18 +84,25 @@ class ProxyHandler(socketserver.BaseRequestHandler):
             self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
             return
 
-        if method.upper() == "CONNECT":
-            host, _, port = target.rpartition(":")
-            port = int(port or 443)
-        elif "://" in target:
-            host = target.split("/")[2].split(":", 1)[0]
-            port = 443
-        else:
+        try:
+            if method.upper() == "CONNECT":
+                host, sep, port_str = target.rpartition(":")
+                if not sep or not port_str.isdigit():
+                    raise ValueError("CONNECT target needs host:port")
+                port = int(port_str)
+            elif "://" in target:
+                authority = target.split("/")[2]
+                host, sep, port_str = authority.rpartition(":")
+                port = int(port_str) if sep and port_str.isdigit() else 80
+            else:
+                self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                return
+        except (ValueError, IndexError):
             self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
             return
 
-        if not allowed(host):
-            log(f"DENY {method} {host}")
+        if not allowed(host, port, method):
+            log(f"DENY {method} {host}:{port}")
             self.request.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
             return
 
@@ -96,6 +116,10 @@ class ProxyHandler(socketserver.BaseRequestHandler):
 
         if method.upper() == "CONNECT":
             self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            # Forward any bytes the client already pipelined past the
+            # header terminator (e.g. the first TLS record).
+            if rest:
+                upstream.sendall(rest)
         else:
             upstream.sendall(request)
 

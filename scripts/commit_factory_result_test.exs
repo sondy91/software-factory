@@ -95,6 +95,76 @@ defmodule FactoryCommitTest do
     end
   end
 
+  test "rejects a mirror on the wrong branch", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["switch", "-qc", "main"])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+
+    assert_raise RuntimeError, ~r/Mirror branch does not match/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
+  test "rejects a mirror whose base is not an ancestor", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    git(mirror, ["checkout", "-q", "--orphan", "orphan"])
+    git(mirror, ["rm", "-qrf", "."])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+    git(mirror, ["branch", "-f", "factory-eval/#{@issue}", "HEAD"])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+
+    assert_raise RuntimeError, ~r/base does not match/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
+  test "rejects a mirror with a non-semantic commit message", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "update task value"])
+
+    assert_raise RuntimeError, ~r/semantic conventional message/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
+  test "rejects a mirror containing a merge commit", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+    git(mirror, ["switch", "-qc", "side"])
+    File.write!(Path.join(mirror, "side.txt"), "side\n")
+    git(mirror, ["add", "side.txt"])
+    git(mirror, ["commit", "-qm", "feat: add side file"])
+    git(mirror, ["switch", "-q", "factory-eval/#{@issue}"])
+    git(mirror, ["merge", "-q", "--no-ff", "-m", "feat: merge side branch", "side"])
+
+    assert_raise RuntimeError, ~r/Merge commits are not allowed/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    end
+  end
+
   test "rejects a changed snapshot including a newly added file", c do
     assert_raise RuntimeError, ~r/reviewed hash/, fn ->
       FactoryCommit.commit!(

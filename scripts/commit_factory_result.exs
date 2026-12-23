@@ -14,7 +14,9 @@ defmodule FactoryCommit do
     verify_identity!(workspace, issue, base)
     verify_clean_index!(workspace)
 
-    if mirror, do: mirror_preview!(workspace, issue, base, mirror), else: snapshot!(workspace)
+    if mirror,
+      do: elem(mirror_preview_head!(workspace, issue, base, mirror), 0),
+      else: snapshot!(workspace)
   end
 
   def commit!(workspace, issue, base, digest, message, mirror \\ nil) do
@@ -26,7 +28,21 @@ defmodule FactoryCommit do
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
 
     if mirror do
-      adopt_mirror!(workspace, issue, base, mirror)
+      {diff, head} = mirror_preview_head!(workspace, issue, base, mirror)
+      verify_digest!(diff, digest)
+      # Fetch the validated SHA, not live HEAD: a mirror advance between
+      # preview and fetch must not adopt unreviewed commits.
+      git!(workspace, ["fetch", "--no-tags", mirror, head])
+
+      unless String.trim(git!(workspace, ["rev-parse", "FETCH_HEAD"])) == head,
+        do: raise("Mirror head changed during adoption; re-run the review")
+
+      git!(workspace, ["reset", "--hard", "FETCH_HEAD"])
+
+      unless String.trim(git!(workspace, ["rev-parse", "HEAD"])) == head,
+        do: raise("Mirror head changed during adoption; re-run the review")
+
+      head
     else
       git!(workspace, ["add", "-A", "--", "."])
       # If anything changes between verification and staging, retain the index for inspection.
@@ -51,7 +67,7 @@ defmodule FactoryCommit do
   # Worker commits atomically into a controller-provisioned mirror clone
   # (the workspace .git is protected by the sandbox). The reviewed object
   # is the total diff base..mirror-HEAD; the workspace tree must match it.
-  defp mirror_preview!(workspace, issue, base, mirror) do
+  defp mirror_preview_head!(workspace, issue, base, mirror) do
     unless File.dir?(Path.join(mirror, ".git")),
       do: raise("Worker mirror is missing; reconcile the run")
 
@@ -100,13 +116,7 @@ defmodule FactoryCommit do
     unless digest(workspace_diff) == digest(mirror_diff),
       do: raise("Workspace tree differs from mirror HEAD; sync the mirror before handoff")
 
-    mirror_diff
-  end
-
-  defp adopt_mirror!(workspace, _issue, _base, mirror) do
-    git!(workspace, ["fetch", "--no-tags", mirror, "HEAD"])
-    git!(workspace, ["reset", "--hard", "FETCH_HEAD"])
-    String.trim(git!(workspace, ["rev-parse", "HEAD"]))
+    {mirror_diff, head}
   end
 
   def digest(diff), do: :crypto.hash(:sha256, diff) |> Base.encode16(case: :lower)
