@@ -13,7 +13,7 @@ function requireThat(ok, msg) {
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
 const embeddedCredentials = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i;
 const httpCredentials =
-  /\b(?:curl|wget)\b[^\r\n]*?(?:[\s"']-(?:[a-zA-Z]*[buUHpxK]|-user(?:name)?|-proxy-user|-oauth2-bearer|-cookie|-header|-config|-netrc)|:\/\/[^\s/]+@)/i;
+  /\b(?:curl|wget)\b[^\r\n&|;]*?(?:[\s"']-(?:[a-zA-Z]*[buUHpxK]|-user(?:name)?|-proxy-user|-oauth2-bearer|-cookie|-header|-config|-netrc)|:\/\/[^\s/]+@)/i;
 const privateArgument =
   /(?:^[+-]?|[\s"'=])(?:--?[\w-]*(?:password|passwd|token|secret|key|authorization|auth|credentials?)|(?:curl|wget)\s+-[pu])(?:\s|=|["'])/im;
 const privateContent =
@@ -53,7 +53,7 @@ function unsafePatch(diff) {
     /\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|user|assistant)\|>/i.test(
       diff,
     ) ||
-    /(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?![=>])(?:["'\x60][^"'\x60\s]+|(?!(?:process\.env\.[A-Z_]+|token)\s*[,;}]|[a-z_]\w*\(\w*\)\.token\s*$|:crypto\.hash\(|controllerWriteKey\()[^\s"'\x60]+)/im.test(
+    /(?<![-\/])(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?![=>/\-]|\$\()(?![A-Za-z_][\w]*\s*->)(?:["'\x60](?!(?:\$|process\.env\.))[^"'\x60\s]+|(?!(?:process\.env\.[A-Z_]+|token|\$[A-Z_][A-Z0-9_]*|\$\{[^}]+\})\s*[,;}]|[a-z_]\w*\(\w*\)\.token\s*$|:crypto\.hash\(|controllerWriteKey\()[^\s"'\x60]+)/im.test(
       diff.replace(/\n[+ -]/g, "\n"),
     ) ||
     /(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
@@ -1065,7 +1065,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           deadline: Date.now() + 86400000,
           budget: 400000,
           spent: 0,
-          reviewer: "gpt-6.3-astra",
+          reviewer: process.env.FACTORY_REVIEWER_MODEL || "gpt-6.3-astra",
         };
     requireThat(state.issue === meta.issue_key && state.id === meta.issue_id, "Wrong review run");
     const save = () => {

@@ -69,6 +69,18 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         ].flatMap((name) => ["--disable", name]),
         "-c",
         'web_search="disabled"',
+        ...(process.env.FACTORY_REVIEW_BASE_URL
+          ? [
+              "-c",
+              'model_provider="local"',
+              "-c",
+              'model_providers.local.name="Local"',
+              "-c",
+              'model_providers.local.wire_api="responses"',
+              "-c",
+              `model_providers.local.base_url="${process.env.FACTORY_REVIEW_BASE_URL}"`,
+            ]
+          : []),
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
