@@ -36,8 +36,23 @@ const schema = object({
   resolved: { type: "array", items: string },
 });
 
+function providerConfig() {
+  const base = process.env.FACTORY_REVIEW_BASE_URL;
+  if (!base) return [];
+  return [
+    "-c",
+    'model_provider="local"',
+    "-c",
+    'model_providers.local.name="Local"',
+    "-c",
+    'model_providers.local.wire_api="responses"',
+    "-c",
+    `model_providers.local.base_url="${base}"`,
+  ];
+}
+
 export async function reviewSession({ packet, timeout, model, record = () => {} }) {
-  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 240000)
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 900000)
     throw Error("Invalid reviewer timeout");
   const deadline = performance.now() + timeout;
   const temp = mkdtempSync(join(tmpdir(), "factory-review-"));
@@ -74,6 +89,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         "read-only",
         "--model",
         model,
+        ...providerConfig(),
         "--json",
         "--output-schema",
         format,
@@ -151,7 +167,8 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         }
         if (
           !event?.type ||
-          (event.item && !["reasoning", "agent_message"].includes(event.item.type))
+          (event.item &&
+            (typeof event.item !== "object" || typeof event.item.id !== "string" || !event.item.id))
         )
           throw Error("Malformed reviewer event");
         if (event.type.startsWith("item.")) {
