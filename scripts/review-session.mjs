@@ -83,7 +83,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       ],
       {
         cwd: temp,
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", process.env.FACTORY_REVIEW_DEBUG ? "pipe" : "ignore"],
         detached: process.platform !== "win32",
 
         env: { PATH: process.env.PATH, HOME: temp, CODEX_HOME: process.env.CODEX_HOME },
@@ -119,7 +119,19 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       const activeItems = new Set();
       function consume(line) {
         const event = JSON.parse(line);
-        if (phase === "closed") record({ usageUnknown: true });
+        // Trailing item events after turn.completed are drained, not fatal;
+        // error events after close still veto the attempt.
+        if (phase === "closed") {
+          if (
+            event?.type?.startsWith("item.") &&
+            typeof event.item?.id === "string" &&
+            event.item.id
+          )
+            return;
+          record({ usageUnknown: true });
+          uncertain = true;
+          return;
+        }
         if (
           ![
             "thread.started",
@@ -180,6 +192,8 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       run.stdin.on("error", fail);
       run.stdout.on("error", fail);
       run.stdout.setEncoding("utf8");
+      if (process.env.FACTORY_REVIEW_DEBUG && run.stderr)
+        run.stderr.on("data", (chunk) => console.error("codex-stderr:", chunk.toString().trim()));
       run.stdout.on("data", (chunk) => {
         if (failure) return;
         try {
