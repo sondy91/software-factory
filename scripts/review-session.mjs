@@ -52,7 +52,7 @@ function providerConfig() {
 }
 
 export async function reviewSession({ packet, timeout, model, record = () => {} }) {
-  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 900000)
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 1800000)
     throw Error("Invalid reviewer timeout");
   const deadline = performance.now() + timeout;
   const temp = mkdtempSync(join(tmpdir(), "factory-review-"));
@@ -135,6 +135,14 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       const activeItems = new Set();
       function consume(line) {
         const event = JSON.parse(line);
+        if (process.env.FACTORY_REVIEW_DEBUG)
+          console.error(
+            "evt:",
+            event?.type,
+            event?.item?.type === "error"
+              ? JSON.stringify(event.item).slice(0, 2000)
+              : JSON.stringify(event?.item?.type ?? event?.usage ?? "").slice(0, 120),
+          );
         // Trailing item events after turn.completed are drained, not fatal;
         // error events after close still veto the attempt.
         if (phase === "closed") {

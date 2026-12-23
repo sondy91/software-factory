@@ -1234,7 +1234,7 @@ test("deadline expiring immediately before launch cannot turn into an unlimited 
     /Deadline/,
   );
   assert.equal(called, false);
-  for (const timeout of [0, -1, 900001])
+  for (const timeout of [0, -1, 1800001])
     await assert.rejects(reviewSession({ timeout }), /timeout/);
 });
 

@@ -648,7 +648,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   requireThat(remaining > 0, "Review paused. Deadline reached");
   const review = run({
     packet,
-    timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 900000 : 240000, remaining),
+    timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 1800000 : 240000, remaining),
     model: state.reviewer,
   });
   return review?.then ? review.then(complete) : complete(review);
