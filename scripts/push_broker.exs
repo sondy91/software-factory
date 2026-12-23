@@ -158,6 +158,8 @@ defmodule PushBroker do
                  "pr",
                  "create",
                  "--draft",
+                 "--repo",
+                 request["repo"],
                  "--base",
                  request["base"],
                  "--head",
