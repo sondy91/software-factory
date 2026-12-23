@@ -1006,10 +1006,7 @@ function checkDraft(meta, base, head) {
     Array.isArray(rows) &&
       rows.length <= 1 &&
       rows.every(
-        (p) =>
-          p.isDraft === true &&
-          p.isCrossRepository === false &&
-          p.baseRefName === (meta.base_branch || "main"),
+        (p) => p.isDraft === true && p.isCrossRepository === false && p.baseRefName === meta.base,
       ),
     "Reconcile PR",
   );
@@ -1017,7 +1014,7 @@ function checkDraft(meta, base, head) {
     ? rows[0].baseRefOid
     : github([
         "api",
-        "repos/" + meta.repo + "/git/ref/heads/" + (meta.base_branch || "main"),
+        "repos/" + meta.repo + "/git/ref/heads/" + meta.base,
         "--jq",
         ".object.sha",
       ]).trim();
@@ -1057,7 +1054,8 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
     );
   const git = (...args) => raw(...args).trim();
   requireThat(
-    meta.repo === "sondy91/software-factory" && meta.base === "main",
+    meta.repo === "sondy91/software-factory" &&
+      (meta.base === "main" || /^factory-eval\/[0-9a-f-]{36}$/.test(meta.base)),
     "Wrong factory workspace",
   );
   mkdirSync(lock, { mode: 0o700 });
