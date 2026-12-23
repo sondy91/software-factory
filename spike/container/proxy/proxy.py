@@ -6,6 +6,7 @@ allowlist are refused before any upstream connection is made.
 Allowlist via EGRESS_ALLOWLIST: comma-separated exact hosts or
 *.suffix entries (e.g. *.openai.com).
 """
+import ipaddress
 import os
 import socket
 import socketserver
@@ -71,10 +72,13 @@ def pipe(src, dst):
 class ProxyHandler(socketserver.BaseRequestHandler):
     def handle(self):
         try:
-            request = self.request.recv(65536)
+            request = b""
+            while b"\r\n\r\n" not in request:
+                chunk = self.request.recv(65536)
+                if not chunk:
+                    return
+                request += chunk
         except OSError:
-            return
-        if not request:
             return
         head, _, rest = request.partition(b"\r\n\r\n")
         lines = head.split(b"\r\n")
@@ -108,7 +112,29 @@ class ProxyHandler(socketserver.BaseRequestHandler):
 
         log(f"ALLOW {method} {host}:{port}")
         try:
-            upstream = socket.create_connection((host, port), timeout=10)
+            resolved = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            log(f"UPSTREAM-FAIL {host}: {exc}")
+            self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        # Reject private/loopback/link-local/reserved destinations so an
+        # allowlisted name cannot be rebound to internal services.
+        addresses = []
+        for _family, _type, _proto, _canon, sockaddr in resolved:
+            try:
+                addr = ipaddress.ip_address(sockaddr[0])
+            except ValueError:
+                continue
+            if not addr.is_global:
+                log(f"DENY {method} {host}:{port} (non-global {addr})")
+                self.request.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                return
+            addresses.append((sockaddr[0], sockaddr[1]))
+        if not addresses:
+            self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        try:
+            upstream = socket.create_connection(addresses[0], timeout=10)
         except OSError as exc:
             log(f"UPSTREAM-FAIL {host}: {exc}")
             self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
