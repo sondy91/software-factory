@@ -48,6 +48,8 @@ function providerConfig() {
     'model_providers.local.wire_api="responses"',
     "-c",
     `model_providers.local.base_url="${base}"`,
+    "-c",
+    'model_reasoning_effort="low"',
   ];
 }
 
