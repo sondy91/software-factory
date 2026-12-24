@@ -147,8 +147,14 @@ defmodule FactoryRun do
     end
 
     File.chmod!(mirror, 0o700)
-    System.cmd("git", ["-C", mirror, "config", "user.name", "Factory Worker"])
-    System.cmd("git", ["-C", mirror, "config", "user.email", "factory@localhost"])
+    File.chmod!(Path.join(mirror, ".git"), 0o700)
+
+    for [key, value] <- [["user.name", "Factory Worker"], ["user.email", "factory@localhost"]] do
+      case System.cmd("git", ["-C", mirror, "config", key, value], stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        _ -> raise("Mirror identity configuration failed; reconcile the run")
+      end
+    end
 
     state = %{
       "issue_id" => issue_id,

@@ -72,8 +72,12 @@ def pipe(src, dst):
 class ProxyHandler(socketserver.BaseRequestHandler):
     def handle(self):
         try:
+            self.request.settimeout(10)
             request = b""
             while b"\r\n\r\n" not in request:
+                if len(request) > 65536:
+                    self.request.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\n\r\n")
+                    return
                 chunk = self.request.recv(65536)
                 if not chunk:
                     return
@@ -133,10 +137,16 @@ class ProxyHandler(socketserver.BaseRequestHandler):
         if not addresses:
             self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
-        try:
-            upstream = socket.create_connection(addresses[0], timeout=10)
-        except OSError as exc:
-            log(f"UPSTREAM-FAIL {host}: {exc}")
+        upstream = None
+        last_error = None
+        for address in addresses:
+            try:
+                upstream = socket.create_connection(address, timeout=10)
+                break
+            except OSError as exc:
+                last_error = exc
+        if upstream is None:
+            log(f"UPSTREAM-FAIL {host}: {last_error}")
             self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
 

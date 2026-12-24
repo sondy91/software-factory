@@ -102,6 +102,38 @@ class ProxyTest(unittest.TestCase):
             sock.sendall(b"CONNECT example.test:abc HTTP/1.1\r\n\r\n")
             self.assertIn(b"400", recv_response(sock))
 
+    def test_falls_through_to_second_resolved_address(self):
+        first = ("93.184.216.34", 443)
+        second = ("8.8.8.8", 443)
+        echo_port = self.echo.server_address[1]
+
+        def create_connection(addr, timeout=None):
+            if addr == first:
+                raise OSError("first address unreachable")
+            return socket.create_connection(("127.0.0.1", echo_port), timeout=5)
+
+        ns = types.SimpleNamespace(**vars(socket))
+        ns.getaddrinfo = lambda *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", first),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", second),
+        ]
+        ns.create_connection = create_connection
+
+        sock = self.connect()
+        try:
+            with mock.patch.object(proxy, "socket", ns):
+                sock.sendall(
+                    b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n"
+                )
+                self.assertIn(b"200", recv_response(sock))
+        finally:
+            sock.close()
+
+    def test_oversized_header_returns_431(self):
+        with self.connect() as sock:
+            sock.sendall(b"CONNECT example.test:443 HTTP/1.1\r\nX-Pad: " + b"a" * 70000)
+            self.assertIn(b"431", recv_response(sock))
+
     def test_pipelined_bytes_forwarded_after_connect_200(self):
         public = ("93.184.216.34", 443)  # public IP: passes is_global check
         sock = self.connect()

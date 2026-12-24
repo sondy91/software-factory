@@ -39,6 +39,16 @@ const schema = object({
 function providerConfig() {
   const base = process.env.FACTORY_REVIEW_BASE_URL;
   if (!base) return [];
+  // The base is interpolated into a codex -c config string; reject anything
+  // that could break out of the quoted value or is not an http(s) origin.
+  let url;
+  try {
+    url = new URL(base);
+  } catch {
+    throw Error("FACTORY_REVIEW_BASE_URL must be an http(s) URL");
+  }
+  if (!["http:", "https:"].includes(url.protocol) || /["\\\s]/.test(base))
+    throw Error("FACTORY_REVIEW_BASE_URL must be an http(s) URL without quotes or whitespace");
   return [
     "-c",
     'model_provider="local"',

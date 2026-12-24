@@ -30,9 +30,10 @@ defmodule FactoryCommit do
     if mirror do
       {diff, head} = mirror_preview_head!(workspace, issue, base, mirror)
       verify_digest!(diff, digest)
-      # Fetch the validated SHA, not live HEAD: a mirror advance between
-      # preview and fetch must not adopt unreviewed commits.
-      git!(workspace, ["fetch", "--no-tags", mirror, head])
+      # Fetch the branch ref, not a raw SHA: fetching an arbitrary SHA
+      # needs uploadpack.allowAnySHA1InWant on the mirror. The FETCH_HEAD
+      # check below rejects any mirror advance between preview and fetch.
+      git!(workspace, ["fetch", "--no-tags", mirror, "factory-eval/#{issue}"])
 
       unless String.trim(git!(workspace, ["rev-parse", "FETCH_HEAD"])) == head,
         do: raise("Mirror head changed during adoption; re-run the review")
