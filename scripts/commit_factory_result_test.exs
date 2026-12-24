@@ -41,7 +41,10 @@ defmodule FactoryCommitTest do
 
   test "adopts atomic commits from a mirror clone", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -72,7 +75,10 @@ defmodule FactoryCommitTest do
 
   test "rejects adoption when the mirror advances after preview", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -111,7 +117,10 @@ defmodule FactoryCommitTest do
 
   test "rejects a mirror whose tree differs from the workspace", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -128,7 +137,10 @@ defmodule FactoryCommitTest do
 
   test "rejects an empty mirror", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -142,7 +154,10 @@ defmodule FactoryCommitTest do
 
   test "rejects a mirror on the wrong branch", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -159,7 +174,10 @@ defmodule FactoryCommitTest do
 
   test "rejects a mirror whose base is not an ancestor", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -180,7 +198,10 @@ defmodule FactoryCommitTest do
 
   test "rejects a mirror with a non-semantic commit message", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
@@ -197,7 +218,10 @@ defmodule FactoryCommitTest do
 
   test "rejects a mirror containing a merge commit", c do
     mirror =
-      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
+      )
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
     git(mirror, ["config", "user.name", "Test"])
