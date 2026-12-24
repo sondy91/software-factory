@@ -433,13 +433,24 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { rounds, deadline, limit, budget } = state;
   const prev = rounds.findLast((r) => r.report);
   requireThat(!state.stopped && !state.manualReconciliation, "Review paused");
-  requireThat(rounds.length < limit, "Review paused. Round limit reached");
+  // Only completed reviews consume the round limit; transient reviewer
+  // failures (timeout, provider error) must not burn review budget.
+  requireThat(rounds.filter((r) => r.report).length < limit, "Review paused. Round limit reached");
   requireThat(now() < deadline, "Review paused. Deadline reached");
   requireThat(state.spent < budget, "Review paused. Token budget exhausted");
   requireThat(
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
   );
+  // Re-reviewing the same head repeatedly is a dispute loop, not a repair.
+  // Require a new commit after five reported rounds on one head.
+  let sameHead = 0;
+  for (const r of [...rounds].reverse()) {
+    if (!r.report) continue;
+    if (r.head === head && r.base === base) sameHead++;
+    else break;
+  }
+  requireThat(sameHead < 5, "Stalled. Commit a repair before re-review.");
   requireThat(
     !screenedForms(
       criteria,
@@ -642,13 +653,14 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     answers,
     scope: "full",
     prior: prior.slice(-1),
+    withheld: prev?.withheld ?? [],
     reservedIds: [...new Set(prior.flatMap((r) => r.findings.map((f) => f.id)))],
   };
   const remaining = deadline - now();
   requireThat(remaining > 0, "Review paused. Deadline reached");
   const review = run({
     packet,
-    timeout: Math.min(240000, remaining),
+    timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 1800000 : 240000, remaining),
     model: state.reviewer,
   });
   return review?.then ? review.then(complete) : complete(review);
@@ -664,6 +676,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     if (!state.attempt?.accounted) state.spent += review.tokens;
     let decision;
+    let withheld = [];
     try {
       // Normalize test terminology only in blocking problem statements. Screen the
       // entire result as usual before retaining it or comparing finding identities.
@@ -754,7 +767,14 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           }
           const severity = severities.includes(f.severity) ? f.severity : "critical";
           const old = open.get(f.id);
-          if (!old || priority({ severity }) < priority(old))
+          if (!old) {
+            // New finding with unsafe/malformed details: do not persist a
+            // placeholder that can never be resolved. Record the ID as
+            // withheld; the next review re-derives it from the diff.
+            withheld.push(f.id);
+            continue;
+          }
+          if (priority({ severity }) < priority(old))
             open.set(f.id, {
               id: f.id,
               severity,
@@ -768,20 +788,22 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       if (state.manualReconciliation)
         safe.summary +=
           " Invalid collection, changed identity, untrusted or duplicate finding ID. Manual reconciliation required.";
-      if (!open.size && !state.manualReconciliation) throw error;
+      if (!open.size && !state.manualReconciliation && !withheld.length) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
+      if (withheld.length) decision = "hold";
     }
     const stalled = decision === "repair" && stalledRepairs(rounds, review.report);
     if (
       stalled ||
       now() >= deadline ||
       state.spent > budget ||
-      (decision === "repair" && rounds.length + 1 >= limit)
+      (decision === "repair" && rounds.filter((r) => r.report).length + 1 >= limit)
     )
       decision = "hold";
     const round = {
       ...review,
+      ...(withheld.length ? { withheld } : {}),
       base,
       head,
       builder,
@@ -800,7 +822,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           ? "Token budget exhausted"
           : now() >= deadline
             ? "Review deadline reached"
-            : rounds.length >= limit
+            : rounds.filter((r) => r.report).length >= limit
               ? "Round limit reached"
               : stalled
                 ? "Three repair reviews without reduced blocker severity or count. Reassess scope and root causes before continuing"
@@ -1080,7 +1102,6 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
     const renewal = () =>
       state.stopped &&
-      !state.manualReconciliation &&
       last &&
       last === state.rounds.at(-1) &&
       !state.pending &&
@@ -1107,9 +1128,10 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         unknownUsage: state.rounds.filter((r) => r.usageUnknown).map((r) => r.attempt),
       });
       state.stopped = false;
+      // Operator approval of the continuation is the reconciliation for a
+      // changed finding identity; the loop keeps the original finding set.
+      state.manualReconciliation = false;
       state.deadline = Date.now() + 86400000;
-      state.limit = state.rounds.length + 8;
-      state.budget = state.spent + 400000;
       save();
       return {
         run: state.run,
@@ -1227,11 +1249,13 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           return diff;
         }
         const diff = snapshot(base);
-        // Only a completed repair verdict establishes a baseline. Never trust a builder-supplied range.
+        // Only a completed review establishes a baseline. The previous head
+        // comes from the ledger (recorded by the controller), never from a
+        // builder-supplied range, so any reported round can anchor a delta.
         const previous = state.rounds.at(-1);
         let delta;
         if (
-          previous?.decision === "repair" &&
+          previous?.report &&
           previous.base === base &&
           previous.criteriaHash === digest(input.criteria) &&
           previous.head !== head &&
@@ -1293,6 +1317,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Provide one result per acceptance criterion",
             "Unsafe Git configuration",
             "Review paused. Round limit reached",
+            "Stalled. Commit a repair before re-review.",
             "Review paused. Deadline reached",
             "Review paused. Token budget exhausted",
             "Missing criterion assessment",

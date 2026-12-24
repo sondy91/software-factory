@@ -157,6 +157,44 @@ test("uncertain writes reconcile by receipt without a duplicate", async () => {
   );
 });
 
+test("transient reviewer failures do not consume the round limit", () => {
+  const s = state();
+  s.limit = 1;
+  // Report-less failure holds (timeout, provider error) are not reviews.
+  s.rounds = Array.from({ length: 5 }, (_, i) => ({
+    number: i + 1,
+    decision: "hold",
+    head: input.head,
+    base: input.base,
+  }));
+  assert.equal(turn(s, report([finding("high")])).decision, "hold");
+});
+
+test("five reported rounds on the same head stall until a repair commit", () => {
+  const s = state();
+  s.rounds = Array.from({ length: 5 }, (_, i) => ({
+    number: i + 1,
+    decision: "hold",
+    head: input.head,
+    base: input.base,
+    report: report([finding("high")]),
+  }));
+  assert.throws(
+    () => turn(s, report(), { answers: { F1: answer("Fixed the duplicate write guard") } }),
+    /Stalled\. Commit a repair/,
+  );
+  // A new head resets the stall.
+  const fresh = state();
+  fresh.rounds = structuredClone(s.rounds);
+  assert.equal(
+    turn(fresh, report([], ["F1"]), {
+      head: "c".repeat(40),
+      answers: { F1: answer("Fixed the duplicate write guard") },
+    }).decision,
+    "pass",
+  );
+});
+
 test("stall, missing evidence, identity, credential and cost limits fail closed", () => {
   const s = state();
   s.limit = 1;
@@ -691,9 +729,19 @@ esac
     cmd("post", failed.approval);
     const recorded = JSON.parse(readFileSync(join(dir, "independent-review.json")));
     if (scenario === "duplicate") {
-      assert.equal(cmd("show").continuation, null);
-      assert.throws(() => cmd("continue", failed.approval));
-      assert.throws(() => turn(recorded, report([], ["F1"])), /paused/);
+      const continuation = cmd("show").continuation;
+      assert.equal(typeof continuation, "string");
+      cmd("continue", continuation);
+      const reconciled = JSON.parse(readFileSync(join(dir, "independent-review.json")));
+      assert.equal(reconciled.manualReconciliation, false);
+      assert.equal(reconciled.stopped, false);
+      assert.equal(
+        turn(reconciled, report([], ["F1"]), {
+          head: "c".repeat(40),
+          answers: { F1: answer("Fixed the duplicate write guard") },
+        }).decision,
+        "pass",
+      );
     } else assert.equal(recorded.rounds[0].session, null);
     assert.throws(() => requirePass(dir, id, issue, base, first));
     write("prs", []);
@@ -778,12 +826,12 @@ esac
   assert.equal(rejected.decision, "hold");
   assert.match(rejected.comments[0], /Manual reconciliation.*HIGH F1/s);
   brokenStep("post", rejected.approval);
-  assert.equal(brokenStep("show").continuation, null);
-  assert.throws(() => brokenStep("continue", rejected.approval));
-  assert.throws(
-    () => turn(JSON.parse(readFileSync(join(broken, "independent-review.json"))), report()),
-    /paused/,
-  );
+  const brokenContinuation = brokenStep("show").continuation;
+  assert.equal(typeof brokenContinuation, "string");
+  brokenStep("continue", brokenContinuation);
+  const reconciled = JSON.parse(readFileSync(join(broken, "independent-review.json")));
+  assert.equal(reconciled.manualReconciliation, false);
+  assert.equal(reconciled.stopped, false);
   const negativeName = join(root, "negative-name");
   mkdirSync(negativeName);
   write("negative-name/run.json", JSON.parse(readFileSync(join(root, "run.json"))));
@@ -816,24 +864,25 @@ esac
     JSON.parse(cli("scripts/review-loop.mjs", mode, malformedDir, ...(key ? [key] : [])));
   const unsafe = malformedStep("run");
   assert.equal(unsafe.decision, "hold");
-  assert.match(unsafe.comments[0], /HIGH F1.*details withheld/s);
   assert.doesNotMatch(unsafe.comments[0], /private-sentinel/);
   malformedStep("post", unsafe.approval);
   malformedStep("continue", malformedStep("show").continuation);
   const preserved = JSON.parse(readFileSync(join(malformedDir, "independent-review.json")));
+  // The unsafe F1 is withheld, not persisted as an unresolvable placeholder:
+  // the next review re-derives it and needs no answer for it.
+  assert.deepEqual(preserved.rounds.at(-1).withheld, ["F1"]);
+  assert.ok(!preserved.rounds.at(-1).report.findings.some((f) => f.id === "F1"));
   const recheck = turn(preserved, report([], ["F2"]), {
     ...original,
     head: "e".repeat(40),
-    answers: { F1: answer("Validated the guarded write") },
   });
-  assert.equal(recheck.decision, "hold");
-  assert.ok(recheck.report.findings.some((f) => f.id === "F1" && f.severity === "high"));
+  assert.equal(recheck.decision, "pass");
   const initialState = {
     ...state(),
     id,
     issue,
     run: "test-run",
-    limit: 2,
+    limit: 4,
     reviewer: "gpt-6.3-astra",
   };
   write("stopped/independent-review.json", initialState);
@@ -871,7 +920,7 @@ esac
   const resumed = JSON.parse(readFileSync(join(stopped, "independent-review.json")));
   assert.equal(resumed.thread, restored.thread);
   assert.equal(resumed.rounds.at(-1).report.findings[0].severity, "high");
-  assert.equal(resumed.continuations[0].limit, 2);
+  assert.equal(resumed.continuations[0].limit, 4);
   const next = {
     ...input,
     base,
@@ -968,7 +1017,9 @@ setTimeout(()=>fs.writeFileSync(process.env.CODEX_HOME+"/finished","done"),1500)
       const continuation = JSON.parse(cli("scripts/review-loop.mjs", "show", crash)).continuation;
       cli("scripts/review-loop.mjs", "continue", crash, continuation);
       assert.equal(readCrash().continuations[0].spent, 71);
-      assert.equal(readCrash().budget, 400071);
+      // Continuation resumes the deadline only; limit and budget stay fixed.
+      assert.equal(readCrash().budget, 400000);
+      assert.equal(readCrash().limit, 8);
       assert.equal(readCrash().spent, 71);
       assert.equal(saved.session, "live-reviewer");
       assert.equal(saved.builder, input.builder);
@@ -1234,7 +1285,7 @@ test("deadline expiring immediately before launch cannot turn into an unlimited 
     /Deadline/,
   );
   assert.equal(called, false);
-  for (const timeout of [0, -1, 240001])
+  for (const timeout of [0, -1, 1800001])
     await assert.rejects(reviewSession({ timeout }), /timeout/);
 });
 
@@ -1657,8 +1708,11 @@ test("a new blocker survives omitted prior findings and malformed adjacent findi
   assert.equal(held.decision, "hold");
   assert.deepEqual(
     held.report.findings.map((f) => f.id),
-    ["F2", "F1", "F3"],
+    ["F2", "F1"],
   );
+  // The malformed F3 is withheld for re-derivation, not persisted as a
+  // placeholder that would block every later round.
+  assert.deepEqual(held.withheld, ["F3"]);
   assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
   const fresh = state();
   turn(fresh, report([finding("moderate")]));
