@@ -729,9 +729,19 @@ esac
     cmd("post", failed.approval);
     const recorded = JSON.parse(readFileSync(join(dir, "independent-review.json")));
     if (scenario === "duplicate") {
-      assert.equal(cmd("show").continuation, null);
-      assert.throws(() => cmd("continue", failed.approval));
-      assert.throws(() => turn(recorded, report([], ["F1"])), /paused/);
+      const continuation = cmd("show").continuation;
+      assert.equal(typeof continuation, "string");
+      cmd("continue", continuation);
+      const reconciled = JSON.parse(readFileSync(join(dir, "independent-review.json")));
+      assert.equal(reconciled.manualReconciliation, false);
+      assert.equal(reconciled.stopped, false);
+      assert.equal(
+        turn(reconciled, report([], ["F1"]), {
+          head: "c".repeat(40),
+          answers: { F1: answer("Fixed the duplicate write guard") },
+        }).decision,
+        "pass",
+      );
     } else assert.equal(recorded.rounds[0].session, null);
     assert.throws(() => requirePass(dir, id, issue, base, first));
     write("prs", []);
@@ -816,12 +826,12 @@ esac
   assert.equal(rejected.decision, "hold");
   assert.match(rejected.comments[0], /Manual reconciliation.*HIGH F1/s);
   brokenStep("post", rejected.approval);
-  assert.equal(brokenStep("show").continuation, null);
-  assert.throws(() => brokenStep("continue", rejected.approval));
-  assert.throws(
-    () => turn(JSON.parse(readFileSync(join(broken, "independent-review.json"))), report()),
-    /paused/,
-  );
+  const brokenContinuation = brokenStep("show").continuation;
+  assert.equal(typeof brokenContinuation, "string");
+  brokenStep("continue", brokenContinuation);
+  const reconciled = JSON.parse(readFileSync(join(broken, "independent-review.json")));
+  assert.equal(reconciled.manualReconciliation, false);
+  assert.equal(reconciled.stopped, false);
   const negativeName = join(root, "negative-name");
   mkdirSync(negativeName);
   write("negative-name/run.json", JSON.parse(readFileSync(join(root, "run.json"))));

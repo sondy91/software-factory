@@ -1102,7 +1102,6 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       digest([state.run, state.id, state.thread ?? null, r.inputHash, messages(r)]);
     const renewal = () =>
       state.stopped &&
-      !state.manualReconciliation &&
       last &&
       last === state.rounds.at(-1) &&
       !state.pending &&
@@ -1129,6 +1128,9 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         unknownUsage: state.rounds.filter((r) => r.usageUnknown).map((r) => r.attempt),
       });
       state.stopped = false;
+      // Operator approval of the continuation is the reconciliation for a
+      // changed finding identity; the loop keeps the original finding set.
+      state.manualReconciliation = false;
       state.deadline = Date.now() + 86400000;
       save();
       return {
