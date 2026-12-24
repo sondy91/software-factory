@@ -854,18 +854,19 @@ esac
     JSON.parse(cli("scripts/review-loop.mjs", mode, malformedDir, ...(key ? [key] : [])));
   const unsafe = malformedStep("run");
   assert.equal(unsafe.decision, "hold");
-  assert.match(unsafe.comments[0], /HIGH F1.*details withheld/s);
   assert.doesNotMatch(unsafe.comments[0], /private-sentinel/);
   malformedStep("post", unsafe.approval);
   malformedStep("continue", malformedStep("show").continuation);
   const preserved = JSON.parse(readFileSync(join(malformedDir, "independent-review.json")));
+  // The unsafe F1 is withheld, not persisted as an unresolvable placeholder:
+  // the next review re-derives it and needs no answer for it.
+  assert.deepEqual(preserved.rounds.at(-1).withheld, ["F1"]);
+  assert.ok(!preserved.rounds.at(-1).report.findings.some((f) => f.id === "F1"));
   const recheck = turn(preserved, report([], ["F2"]), {
     ...original,
     head: "e".repeat(40),
-    answers: { F1: answer("Validated the guarded write") },
   });
-  assert.equal(recheck.decision, "hold");
-  assert.ok(recheck.report.findings.some((f) => f.id === "F1" && f.severity === "high"));
+  assert.equal(recheck.decision, "pass");
   const initialState = {
     ...state(),
     id,
@@ -1697,8 +1698,11 @@ test("a new blocker survives omitted prior findings and malformed adjacent findi
   assert.equal(held.decision, "hold");
   assert.deepEqual(
     held.report.findings.map((f) => f.id),
-    ["F2", "F1", "F3"],
+    ["F2", "F1"],
   );
+  // The malformed F3 is withheld for re-derivation, not persisted as a
+  // placeholder that would block every later round.
+  assert.deepEqual(held.withheld, ["F3"]);
   assert.doesNotMatch(JSON.stringify(held), /private-sentinel/);
   const fresh = state();
   turn(fresh, report([finding("moderate")]));

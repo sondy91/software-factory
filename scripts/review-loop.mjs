@@ -653,6 +653,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     answers,
     scope: "full",
     prior: prior.slice(-1),
+    withheld: prev?.withheld ?? [],
     reservedIds: [...new Set(prior.flatMap((r) => r.findings.map((f) => f.id)))],
   };
   const remaining = deadline - now();
@@ -675,6 +676,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     if (!state.attempt?.accounted) state.spent += review.tokens;
     let decision;
+    let withheld = [];
     try {
       // Normalize test terminology only in blocking problem statements. Screen the
       // entire result as usual before retaining it or comparing finding identities.
@@ -765,7 +767,14 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           }
           const severity = severities.includes(f.severity) ? f.severity : "critical";
           const old = open.get(f.id);
-          if (!old || priority({ severity }) < priority(old))
+          if (!old) {
+            // New finding with unsafe/malformed details: do not persist a
+            // placeholder that can never be resolved. Record the ID as
+            // withheld; the next review re-derives it from the diff.
+            withheld.push(f.id);
+            continue;
+          }
+          if (priority({ severity }) < priority(old))
             open.set(f.id, {
               id: f.id,
               severity,
@@ -779,9 +788,10 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       if (state.manualReconciliation)
         safe.summary +=
           " Invalid collection, changed identity, untrusted or duplicate finding ID. Manual reconciliation required.";
-      if (!open.size && !state.manualReconciliation) throw error;
+      if (!open.size && !state.manualReconciliation && !withheld.length) throw error;
       review.report = { ...safe, findings: [...open.values()] };
       decision = decide(review.report, prior);
+      if (withheld.length) decision = "hold";
     }
     const stalled = decision === "repair" && stalledRepairs(rounds, review.report);
     if (
@@ -793,6 +803,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       decision = "hold";
     const round = {
       ...review,
+      ...(withheld.length ? { withheld } : {}),
       base,
       head,
       builder,
@@ -1236,11 +1247,13 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           return diff;
         }
         const diff = snapshot(base);
-        // Only a completed repair verdict establishes a baseline. Never trust a builder-supplied range.
+        // Only a completed review establishes a baseline. The previous head
+        // comes from the ledger (recorded by the controller), never from a
+        // builder-supplied range, so any reported round can anchor a delta.
         const previous = state.rounds.at(-1);
         let delta;
         if (
-          previous?.decision === "repair" &&
+          previous?.report &&
           previous.base === base &&
           previous.criteriaHash === digest(input.criteria) &&
           previous.head !== head &&
