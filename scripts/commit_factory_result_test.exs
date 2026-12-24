@@ -92,15 +92,15 @@ defmodule FactoryCommitTest do
     assert_raise RuntimeError,
                  ~r/Workspace tree differs from mirror HEAD|differs from the reviewed hash|changed during adoption/,
                  fn ->
-      FactoryCommit.commit!(
-        c.root,
-        @issue,
-        c.base,
-        c.digest,
-        "docs: improve instructions",
-        mirror
-      )
-    end
+                   FactoryCommit.commit!(
+                     c.root,
+                     @issue,
+                     c.base,
+                     c.digest,
+                     "docs: improve instructions",
+                     mirror
+                   )
+                 end
 
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
   end
