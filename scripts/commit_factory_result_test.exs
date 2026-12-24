@@ -44,6 +44,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     File.write!(Path.join(mirror, "task.txt"), "after\n")
     git(mirror, ["add", "task.txt"])
@@ -73,6 +75,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     File.write!(Path.join(mirror, "task.txt"), "after\n")
     git(mirror, ["add", "task.txt"])
@@ -110,6 +114,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     File.write!(Path.join(mirror, "task.txt"), "different\n")
     git(mirror, ["add", "task.txt"])
@@ -125,6 +131,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
 
     assert_raise RuntimeError, ~r/no worker commits/, fn ->
@@ -137,6 +145,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["switch", "-qc", "main"])
     File.write!(Path.join(mirror, "task.txt"), "after\n")
     git(mirror, ["add", "task.txt"])
@@ -152,6 +162,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     git(mirror, ["checkout", "-q", "--orphan", "orphan"])
     git(mirror, ["rm", "-qrf", "."])
@@ -171,6 +183,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     File.write!(Path.join(mirror, "task.txt"), "after\n")
     git(mirror, ["add", "task.txt"])
@@ -186,6 +200,8 @@ defmodule FactoryCommitTest do
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
 
     git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["config", "user.name", "Test"])
+    git(mirror, ["config", "user.email", "test@example.com"])
     git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
     File.write!(Path.join(mirror, "task.txt"), "after\n")
     git(mirror, ["add", "task.txt"])
