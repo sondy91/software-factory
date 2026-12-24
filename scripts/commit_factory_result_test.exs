@@ -68,6 +68,43 @@ defmodule FactoryCommitTest do
     assert String.trim(git(c.root, ["rev-parse", "HEAD^"])) == c.base
   end
 
+  test "rejects adoption when the mirror advances after preview", c do
+    mirror =
+      Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
+
+    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
+    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
+    File.write!(Path.join(mirror, "task.txt"), "after\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: update task value"])
+    reviewed = String.trim(git(mirror, ["rev-parse", "HEAD"]))
+
+    assert FactoryCommit.digest(FactoryCommit.preview!(c.root, @issue, c.base, mirror)) ==
+             c.digest
+
+    # Unreviewed advance after the previewed head was validated.
+    File.write!(Path.join(mirror, "task.txt"), "unreviewed\n")
+    git(mirror, ["add", "task.txt"])
+    git(mirror, ["commit", "-qm", "fix: unreviewed change"])
+
+    assert String.trim(git(mirror, ["rev-parse", "HEAD"])) != reviewed
+
+    assert_raise RuntimeError,
+                 ~r/Workspace tree differs from mirror HEAD|differs from the reviewed hash|changed during adoption/,
+                 fn ->
+      FactoryCommit.commit!(
+        c.root,
+        @issue,
+        c.base,
+        c.digest,
+        "docs: improve instructions",
+        mirror
+      )
+    end
+
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+  end
+
   test "rejects a mirror whose tree differs from the workspace", c do
     mirror =
       Path.join(System.tmp_dir!(), "factory-mirror-test-#{System.unique_integer([:positive])}")
