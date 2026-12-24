@@ -154,6 +154,8 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
             event.item.id
           )
             return;
+          if (process.env.FACTORY_REVIEW_DEBUG)
+            process.stderr.write(`veto-after-close: ${JSON.stringify(event).slice(0, 200)}\n`);
           record({ usageUnknown: true });
           uncertain = true;
           return;
@@ -183,7 +185,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
           throw Error("Malformed reviewer event");
         if (event.type.startsWith("item.")) {
           const id = event.item?.id;
-          if (phase !== "turn.completed" || typeof id !== "string" || !id) uncertain = true;
+          if (typeof id !== "string" || !id) uncertain = true;
           if (event.type === "item.started") {
             if (activeItems.has(id)) uncertain = true;
             activeItems.add(id);
@@ -234,6 +236,10 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         }
       });
       run.on("close", (status) => {
+        if (process.env.FACTORY_REVIEW_DEBUG)
+          process.stderr.write(
+            `codex-close status=${status} phase=${phase} uncertain=${uncertain}\n`,
+          );
         if (failure) return;
         if (performance.now() >= deadline) return expired();
         clearTimeout(timer);
