@@ -798,7 +798,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       stalled ||
       now() >= deadline ||
       state.spent > budget ||
-      (decision === "repair" && rounds.length + 1 >= limit)
+      (decision === "repair" && rounds.filter((r) => r.report).length + 1 >= limit)
     )
       decision = "hold";
     const round = {
@@ -822,7 +822,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           ? "Token budget exhausted"
           : now() >= deadline
             ? "Review deadline reached"
-            : rounds.length >= limit
+            : rounds.filter((r) => r.report).length >= limit
               ? "Round limit reached"
               : stalled
                 ? "Three repair reviews without reduced blocker severity or count. Reassess scope and root causes before continuing"
