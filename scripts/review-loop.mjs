@@ -433,13 +433,24 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   const { rounds, deadline, limit, budget } = state;
   const prev = rounds.findLast((r) => r.report);
   requireThat(!state.stopped && !state.manualReconciliation, "Review paused");
-  requireThat(rounds.length < limit, "Review paused. Round limit reached");
+  // Only completed reviews consume the round limit; transient reviewer
+  // failures (timeout, provider error) must not burn review budget.
+  requireThat(rounds.filter((r) => r.report).length < limit, "Review paused. Round limit reached");
   requireThat(now() < deadline, "Review paused. Deadline reached");
   requireThat(state.spent < budget, "Review paused. Token budget exhausted");
   requireThat(
     sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
     "Missing snapshot or criteria",
   );
+  // Re-reviewing the same head repeatedly is a dispute loop, not a repair.
+  // Require a new commit after five reported rounds on one head.
+  let sameHead = 0;
+  for (const r of [...rounds].reverse()) {
+    if (!r.report) continue;
+    if (r.head === head && r.base === base) sameHead++;
+    else break;
+  }
+  requireThat(sameHead < 5, "Stalled. Commit a repair before re-review.");
   requireThat(
     !screenedForms(
       criteria,
@@ -1108,8 +1119,6 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       });
       state.stopped = false;
       state.deadline = Date.now() + 86400000;
-      state.limit = state.rounds.length + 8;
-      state.budget = state.spent + 400000;
       save();
       return {
         run: state.run,
@@ -1293,6 +1302,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Provide one result per acceptance criterion",
             "Unsafe Git configuration",
             "Review paused. Round limit reached",
+            "Stalled. Commit a repair before re-review.",
             "Review paused. Deadline reached",
             "Review paused. Token budget exhausted",
             "Missing criterion assessment",
