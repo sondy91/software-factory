@@ -72,6 +72,24 @@ defmodule FactoryRunTest do
     assert output =~ "Container dispatch disabled"
   end
 
+  test "existing container runs are fenced before review and publication gates", c do
+    path = Path.join(c.root, "run.json")
+    state = JSON.decode!(File.read!(path)) |> Map.put("container", true)
+    File.write!(path, JSON.encode!(state))
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryRun.validate_run!(c.root)
+    end
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryRun.publication!(c.root, "fixture evidence")
+    end
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryRun.sync_review!(c.root, %{})
+    end
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])
