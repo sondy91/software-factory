@@ -124,6 +124,8 @@ defmodule FactoryCommit do
   # object is the total diff base..HEAD; the tree must be clean except
   # untracked .factory-* handoff files.
   def preview_container!(workspace, issue, base) do
+    ensure_container_quarantine_safe!()
+
     unless is_binary(workspace) and valid?(@uuid, issue) and valid?(@sha, base),
       do: raise("Provide a workspace, issue UUID and full base SHA")
 
@@ -173,6 +175,10 @@ defmodule FactoryCommit do
       "HEAD",
       "--"
     ])
+  end
+
+  defp ensure_container_quarantine_safe! do
+    raise "Container adoption disabled: worker Git metadata and tests require quarantine"
   end
 
   def commit_container!(workspace, issue, base, digest) do

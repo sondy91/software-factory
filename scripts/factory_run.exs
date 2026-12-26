@@ -337,6 +337,7 @@ defmodule FactoryRun do
 
   def validate_run!(root, allow_blocked \\ false) do
     state = state!(root)
+    reject_unquarantined_container!(state)
 
     if File.exists?(Path.join(root, "continuation.json")),
       do: raise("Continuation requires operator reconciliation before delivery gates")
@@ -655,6 +656,7 @@ defmodule FactoryRun do
 
   def sync_review!(root, plan, remaining_checks \\ 0, approval \\ nil) do
     state = state!(root)
+    reject_unquarantined_container!(state)
 
     unless plan.repo == "sondy91/software-factory" and plan.base == "main",
       do: raise("Linear review synchronization is scoped to Software Factory main")
@@ -766,6 +768,11 @@ defmodule FactoryRun do
     after
       min(remaining, 1_000) -> wait!(port, pid, deadline, log)
     end
+  end
+
+  defp reject_unquarantined_container!(state) do
+    if state["container"],
+      do: raise("Container adoption disabled: worker Git metadata and tests require quarantine")
   end
 
   defp state!(root) do

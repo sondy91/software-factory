@@ -39,21 +39,22 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
-  test "container preview adopts worker commits on the issue branch", c do
-    git(c.root, ["add", "task.txt"])
-    git(c.root, ["commit", "-qm", "fix: update task value"])
-    head = String.trim(git(c.root, ["rev-parse", "HEAD"]))
-    diff = FactoryCommit.preview_container!(c.root, @issue, c.base)
-    assert diff =~ "after"
+  test "container adoption rejects worker Git metadata before executing it", c do
+    marker = Path.join(c.root, "host-hook-ran")
+    hook = Path.join(c.root, "fixture-fsmonitor")
+    File.write!(hook, "#!/bin/sh\ntouch '#{marker}'\n")
+    File.chmod!(hook, 0o700)
+    git(c.root, ["config", "core.fsmonitor", hook])
 
-    assert FactoryCommit.commit_container!(c.root, @issue, c.base, FactoryCommit.digest(diff)) ==
-             head
-  end
-
-  test "container preview rejects uncommitted work", c do
-    assert_raise RuntimeError, ~r/no commits/, fn ->
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
       FactoryCommit.preview_container!(c.root, @issue, c.base)
     end
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryCommit.commit_container!(c.root, @issue, c.base, c.digest)
+    end
+
+    refute File.exists?(marker)
   end
 
   test "adopts atomic commits from a mirror clone", c do
