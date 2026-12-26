@@ -220,6 +220,8 @@ defmodule FactoryRun do
   # behind the egress proxy and push broker. The worker commits on the
   # issue branch and publishes only through the broker.
   def start_container!(opts) do
+    ensure_container_dispatch_safe!()
+
     %{
       issue_id: issue_id,
       issue_url: url,
@@ -317,6 +319,10 @@ defmodule FactoryRun do
     {_, _report} = validate_run!(root)
     show_review!(root)
     state
+  end
+
+  defp ensure_container_dispatch_safe! do
+    raise "Container dispatch disabled: broker credentials and publication approval are not isolated"
   end
 
   defp show_review!(root) do

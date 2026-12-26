@@ -54,6 +54,24 @@ defmodule FactoryRunTest do
     %{root: root, workspace: workspace, report: report}
   end
 
+  test "container dispatch fails before creating a run or invoking external tools" do
+    root =
+      Path.join(System.tmp_dir!(), "disabled-container-#{System.unique_integer([:positive])}")
+
+    assert_raise RuntimeError, ~r/Container dispatch disabled/, fn ->
+      FactoryRun.start_container!(%{root: root})
+    end
+
+    refute File.exists?(root)
+  end
+
+  test "container dispatch script fails before inspecting arguments" do
+    script = Path.join(__DIR__, "container_dispatch.sh")
+    {output, status} = System.cmd("bash", [script], stderr_to_stdout: true)
+    assert status == 1
+    assert output =~ "Container dispatch disabled"
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])
