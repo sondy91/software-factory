@@ -21,6 +21,10 @@ merging is not enabled.
   sandbox is the worker boundary. Verify the sandbox on your machine
   before giving a worker credentials or network access (see
   [docs/AS-56-PREFLIGHT.md](docs/AS-56-PREFLIGHT.md)).
+- **Container dispatch is disabled.** PR #51 exposes broker credentials
+  to the worker and permits publication without an approved plan. Use the
+  existing native path only after its own preflight. See
+  [the containment evidence](docs/evidence/AS-136-container-containment.md).
 - The worker never pushes, opens PRs, or writes to Linear. Publishing
   always requires an explicit operator approval of a reviewed plan.
 - A run root, worker workspace, and logs may contain sensitive data. Keep
