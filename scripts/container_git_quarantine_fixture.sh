@@ -1,6 +1,7 @@
 #!/bin/bash
 # Synthetic proof of exporting worker Git data without reading worker config on the host.
 set -euo pipefail
+factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/factory-git-quarantine.XXXXXXXX")
 name="factory-git-quarantine-$(basename "$fixture")"
 created=0
@@ -10,7 +11,7 @@ cleanup() {
   rm -rf "$fixture"
 }
 trap cleanup EXIT
-mkdir "$fixture/work" "$fixture/out" "$fixture/clean" "$fixture/home"
+mkdir "$fixture/work" "$fixture/out" "$fixture/home"
 chmod 777 "$fixture/out"
 gitclean() {
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
@@ -58,10 +59,15 @@ done
 [[ $(docker inspect -f '{{.State.Running}}' "$name") == false ]] || { echo 'Quarantine deadline exceeded' >&2; exit 1; }
 [[ $(docker inspect -f '{{.State.ExitCode}}' "$name") == 0 ]] || { docker logs "$name" >&2; exit 1; }
 [[ ! -e "$fixture/home/fsmonitor-ran" && -f "$fixture/out/candidate.bundle" && ! -L "$fixture/out/candidate.bundle" ]]
-gitclean -C "$fixture/clean" init -q
-gitclean -C "$fixture/clean" -c core.hooksPath=/dev/null fetch -q "$fixture/out/candidate.bundle" HEAD
-[[ $(gitclean -C "$fixture/clean" rev-parse FETCH_HEAD) == "$head" ]]
-gitclean -C "$fixture/clean" merge-base --is-ancestor "$base" FETCH_HEAD
-[[ $(gitclean -C "$fixture/clean" diff "$base" FETCH_HEAD -- value) == *'+candidate'* ]]
+python3 "$factory_root/scripts/isolated_candidate_verify.py" --bundle "$fixture/out/candidate.bundle" \
+  --state-dir "$fixture/verify-state" --project 11111111-1111-1111-1111-111111111111 \
+  --repo fixture/project --issue 22222222-2222-2222-2222-222222222222 --base "$base" --candidate "$head"
+python3 - "$fixture/verify-state/candidate-verification.json" "$fixture/verify-state/candidate.diff" "$head" <<'PYTEST'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f: receipt = json.load(f)
+with open(sys.argv[2], 'rb') as f: diff = f.read()
+assert receipt['candidate'] == sys.argv[3]
+assert b'+candidate' in diff
+PYTEST
 [[ ! -e "$fixture/home/fsmonitor-ran" ]]
 printf '%s\n' 'Synthetic Git quarantine fixture passed'
