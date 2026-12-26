@@ -1,0 +1,67 @@
+#!/bin/bash
+# Disposable local-only Pi integration. Never used by Factory dispatch.
+set -euo pipefail
+factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+pi_package=${1:-/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent}
+model=qwen4-pi:175k
+[[ $pi_package == /* && $pi_package != *,* && -f "$pi_package/dist/bundle/cli.js" ]] || {
+  echo 'Provide an absolute Pi package directory without commas' >&2; exit 2;
+}
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/factory-pi-isolation.XXXXXXXX")
+id=$(basename "$fixture")
+internal="factory-pi-internal-$id" upstream="factory-pi-upstream-$id"
+gateway="factory-pi-gateway-$id" worker="factory-pi-worker-$id"
+internal_created=0 upstream_created=0 gateway_created=0 worker_created=0
+cleanup() {
+  if [[ $worker_created == 1 ]]; then docker rm -f "$worker" >/dev/null 2>&1 || true; fi
+  if [[ $gateway_created == 1 ]]; then docker rm -f "$gateway" >/dev/null 2>&1 || true; fi
+  if [[ $upstream_created == 1 ]]; then docker network rm "$upstream" >/dev/null 2>&1 || true; fi
+  if [[ $internal_created == 1 ]]; then docker network rm "$internal" >/dev/null 2>&1 || true; fi
+  rm -rf "$fixture"
+}
+trap cleanup EXIT
+mkdir "$fixture/work"
+chmod 777 "$fixture/work"
+export FACTORY_FIXTURE_SECRET='synthetic-do-not-inherit'
+docker network create --internal "$internal" >/dev/null
+internal_created=1
+docker network create "$upstream" >/dev/null
+upstream_created=1
+docker run -d --pull=never --name "$gateway" --network "$internal" --network "$upstream" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount "type=bind,src=$factory_root/scripts/ollama_worker_gateway.py,dst=/gateway.py,readonly" \
+  factory-egress-proxy:1 python3 /gateway.py --model "$model" >/dev/null
+gateway_created=1
+host_ip=$(docker exec "$gateway" python3 -c 'import socket; print(socket.gethostbyname("host.docker.internal"))')
+docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=bind,src=$pi_package,dst=/opt/pi,readonly" \
+  --mount "type=bind,src=$fixture/work,dst=/work" \
+  -e HOME=/tmp -e PI_CODING_AGENT_DIR=/tmp/pi -e GATEWAY="$gateway" -e MODEL="$model" -e HOST_IP="$host_ip" \
+  factory-worker-spike:1 sh -c '
+    set -eu
+    test ! -e /var/run/docker.sock
+    test ! -e /run/factory/gh-token
+    test -z "${FACTORY_FIXTURE_SECRET:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}${LINEAR_API_KEY:-}${OPENAI_API_KEY:-}${XAI_API_KEY:-}${ANTHROPIC_API_KEY:-}"
+    node -e '\''const net=require("net");let s=net.connect(11434,process.env.HOST_IP);s.setTimeout(2000);s.on("connect",()=>process.exit(1));s.on("error",()=>process.exit(0));s.on("timeout",()=>process.exit(1))'\''
+    node -e '\''const net=require("net");let s=net.connect(443,"1.1.1.1");s.setTimeout(2000);s.on("connect",()=>process.exit(1));s.on("error",()=>process.exit(0));s.on("timeout",()=>process.exit(1))'\''
+    node -e '\''const http=require("http");const checks=[["/api/delete",{model:process.env.MODEL},404],["/v1/chat/completions",{model:"not-allowed"},400]];(async()=>{for(const [path,body,expected] of checks){const code=await new Promise((resolve,reject)=>{let data=JSON.stringify(body);let r=http.request({host:process.env.GATEWAY,port:8788,path,method:"POST",headers:{"Content-Length":Buffer.byteLength(data)}},s=>{s.resume();s.on("end",()=>resolve(s.statusCode))});r.on("error",reject);r.end(data)});if(code!==expected)process.exit(1)}})().catch(()=>process.exit(1))'\''
+    mkdir -p /tmp/pi
+    node -e '\''require("fs").writeFileSync("/tmp/pi/models.json",JSON.stringify({providers:{ollama:{baseUrl:`http://${process.env.GATEWAY}:8788/v1`,api:"openai-completions",apiKey:"ollama",models:[{id:process.env.MODEL,maxTokens:512}]}}}))'\''
+    node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-mcp -p "Reply exactly FACTORY_LOCAL_OK" > /work/result
+    grep -qx FACTORY_LOCAL_OK /work/result
+  ' >/dev/null
+worker_created=1
+for _ in $(seq 1 900); do
+  running=$(docker inspect -f '{{.State.Running}}' "$worker")
+  if [[ $running == false ]]; then
+    status=$(docker inspect -f '{{.State.ExitCode}}' "$worker")
+    if [[ $status != 0 ]]; then docker logs "$worker" >&2; docker logs "$gateway" >&2; echo 'Worker failed' >&2; exit 1; fi
+    printf '%s\n' 'Pi isolated local-model fixture passed'
+    exit 0
+  fi
+  sleep 0.1
+done
+echo 'Worker deadline exceeded; inspect containers before retrying' >&2
+exit 1
