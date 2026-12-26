@@ -11,7 +11,7 @@ const TERMINAL_STATES = new Set(["Done", "Canceled", "Duplicate"]);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const DETAILS = `
-  id identifier description
+  id identifier title description
   state { name }
   assignee { id }
   labels(first: 50) { nodes { name } pageInfo { hasNextPage } }
@@ -619,6 +619,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           fetch,
           { root: extra[1], base: extra[2], head: extra[3] },
         ),
+      );
+    } else if (value === "--description" && mode && extra.length === 0) {
+      const { nodes } = await readIssues(
+        QUERY,
+        { id: mode, projectSlug: PROJECT_SLUG },
+        process.env.LINEAR_API_KEY,
+        fetch,
+      );
+      const [issue] = nodes;
+      if (nodes.length !== 1 || issue?.id !== mode.toLowerCase()) {
+        throw new Error("Issue not found in the Software Factory project.");
+      }
+      console.log(
+        JSON.stringify({
+          issue: issue.identifier,
+          title: issue.title,
+          description: issue.description,
+        }),
       );
     } else if (value === "--queue" && !mode) {
       console.log(JSON.stringify(await queueCandidates(process.env.LINEAR_API_KEY)));
