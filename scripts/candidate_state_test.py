@@ -2,12 +2,13 @@
 """Tests for cancellation fencing of isolated candidate receipts."""
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 import tempfile
 import unittest
 
-from candidate_state import request_cancel, write_receipt
+from candidate_state import locked, request_cancel, write_receipt
 from isolated_candidate_verify import run_bounded
 
 
@@ -27,6 +28,18 @@ class CandidateStateTest(unittest.TestCase):
         self.assertFalse((self.state / "candidate-verification.json").exists())
         with self.assertRaisesRegex(ValueError, "differs"):
             request_cancel(self.state, "2" * 32)
+
+    def test_contended_lock_never_writes_cancellation(self):
+        fd = locked(self.state)
+        try:
+            script = "from candidate_state import request_cancel; import sys; request_cancel(sys.argv[1], '1' * 32)"
+            result = subprocess.run([sys.executable, "-c", script, str(self.state)], cwd=Path(__file__).parent, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.state / "cancel-requested.json").exists())
+        finally:
+            os.close(fd)
+        request_cancel(self.state, self.ident)
+        self.assertTrue((self.state / "cancel-requested.json").exists())
 
     def test_completed_receipt_fences_later_cancel(self):
         write_receipt(self.state, {"candidate": "fixture"})
