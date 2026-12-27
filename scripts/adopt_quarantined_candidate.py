@@ -20,6 +20,7 @@ import uuid
 
 from isolated_candidate_verify import IMAGE, REPO, SHA, UUID
 import candidate_checkpoint
+from candidate_state import locked
 import isolated_candidate_verify
 
 
@@ -95,12 +96,19 @@ def require_stopped_worker(context, container_id, workspace, project, repo, issu
         raise ValueError("worker container state is uncertain") from None
 
 
-def bounded_export(command, environment, destination, seconds=60):
+def bounded_export(command, environment, destination, seconds=60, control_root=None):
     fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     process = None
     selector = selectors.DefaultSelector()
     try:
-        process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        control_fd = locked(control_root) if control_root is not None else None
+        try:
+            if control_root is not None and os.path.lexists(Path(control_root) / "export-stop-requested.json"):
+                raise ValueError("quarantine export was stopped before launch")
+            process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        finally:
+            if control_fd is not None:
+                os.close(control_fd)
         selector.register(process.stdout, selectors.EVENT_READ, "bundle")
         selector.register(process.stderr, selectors.EVENT_READ, "stderr")
         deadline = time.monotonic() + seconds
@@ -165,7 +173,13 @@ def export_bundle(workspace, output_dir, context):
         "-e", "HOME=/tmp", "-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
         IMAGE, "git", "-c", "safe.directory=/work", "-C", "/work", "bundle", "create", "-", "HEAD",
     ]
-    bounded_export(command, docker_env(), bundle)
+    bounded_export(command, docker_env(), bundle, control_root=Path(output_dir).parent)
+    lock_fd = locked(Path(output_dir).parent)
+    try:
+        if os.path.lexists(Path(output_dir).parent / "export-stop-requested.json"):
+            raise ValueError("quarantine export was stopped; reconcile before continuing")
+    finally:
+        os.close(lock_fd)
     if not cidfile.is_file() or cidfile.is_symlink():
         raise ValueError("quarantine export container ID is unavailable")
     container_id = cidfile.read_text(encoding="utf-8").strip()
@@ -225,6 +239,7 @@ def adopt(args):
     stopped = require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id)
     export_root = Path(tempfile.mkdtemp(prefix="factory-quarantine-export-", dir=str(Path(args.state_dir).parent)))
     os.chmod(export_root, 0o700)
+    (export_root / "control.lock").touch(mode=0o600, exist_ok=False)
     out = export_root / "out"
     out.mkdir(mode=0o700)
     preserve_export = True
@@ -268,16 +283,25 @@ def adopt(args):
         with os.fdopen(fd, "w", encoding="utf-8") as record:
             json.dump(provenance, record, separators=(",", ":"), ensure_ascii=False)
             record.write("\n")
-        saved_argv = sys.argv
+        lock_fd = locked(export_root)
         try:
-            sys.argv = ["candidate_checkpoint.py", "--state-dir", args.state_dir, "--handoff", args.handoff]
-            if candidate_checkpoint.main() != 0:
-                raise ValueError("review checkpoint was not prepared")
+            if os.path.lexists(export_root / "export-stop-requested.json"):
+                raise ValueError("quarantine export stop requested; reconcile before continuing")
+            saved_argv = sys.argv
+            try:
+                sys.argv = ["candidate_checkpoint.py", "--state-dir", args.state_dir, "--handoff", args.handoff]
+                if candidate_checkpoint.main() != 0:
+                    raise ValueError("review checkpoint was not prepared")
+            finally:
+                sys.argv = saved_argv
+            completed_fd = os.open(export_root / "export-completed.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(completed_fd, "w", encoding="utf-8") as completed:
+                json.dump({"status": "checkpoint_created"}, completed)
+            print(f"Quarantined candidate ready for independent review: {Path(args.state_dir) / 'review-checkpoint.json'}")
+            print("Publication remains fenced")
+            preserve_export = False
         finally:
-            sys.argv = saved_argv
-        print(f"Quarantined candidate ready for independent review: {Path(args.state_dir) / 'review-checkpoint.json'}")
-        print("Publication remains fenced")
-        preserve_export = False
+            os.close(lock_fd)
     finally:
         if preserve_export:
             print(f"Quarantine export retained for reconciliation: {export_root}", file=sys.stderr)
