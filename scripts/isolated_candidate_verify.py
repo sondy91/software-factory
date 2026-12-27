@@ -57,7 +57,7 @@ def run_bounded(command, env, seconds, state=None):
         if remaining <= 0:
             raise ValueError("verification timed out; reconcile the recorded container")
         status = process.wait(timeout=remaining)
-        return status, bytes(output[process.stdout])
+        return status, bytes(output[process.stdout]), bytes(output[process.stderr])
     except subprocess.TimeoutExpired:
         raise ValueError("verification timed out; reconcile the recorded container") from None
     finally:
@@ -147,14 +147,18 @@ def verify(args):
         "docker", "--context", context, "run", "--pull=never", "--cidfile", str(cidfile),
         "--label", f"com.softwarefactory.verification={verification_id}", "--network", "none",
         "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", "--cap-drop", "ALL",
+        *( ["--user", "0", "--cap-add", "SETUID", "--cap-add", "SETGID"] if args.test else [] ),
         "--security-opt", "no-new-privileges", "--memory", "512m", "--pids-limit", "64", "--cpus", "1",
         "--mount", f"type=bind,src={bundle},dst=/in/candidate.bundle,readonly",
         "--mount", f"type=bind,src={script},dst=/opt/factory/verify.mjs,readonly",
         IMAGE, "node", "/opt/factory/verify.mjs", args.project, args.repo, args.issue,
         args.base, args.candidate, digest.hexdigest(), verification_id, verifier_hash, IMAGE, args.test or "verify-only",
     ]
-    status, stdout = run_bounded(command, docker_env, 120, state)
+    status, stdout, stderr = run_bounded(command, docker_env, 120, state)
     if status != 0:
+        diagnostics_fd = os.open(state / "diagnostics.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(diagnostics_fd, "wb") as file:
+            file.write(stderr)
         raise ValueError("isolated verification failed; preserve state and container for reconciliation")
     if not cidfile.is_file() or not re.fullmatch(r"[0-9a-f]{64}", cidfile.read_text().strip()):
         raise ValueError("missing or invalid verification container ID")
@@ -178,10 +182,13 @@ def verify(args):
         ) and {mount.get("Destination") for mount in mounts} == set(expected_mounts)
         valid = (container.get("Id") == container_id and container.get("Image") == IMAGE and
                  (config.get("Labels") or {}).get("com.softwarefactory.verification") == verification_id and
-                 config.get("User") == "worker" and state_info.get("Status") == "exited" and
+                 config.get("User") == ("0" if args.test else "worker") and state_info.get("Status") == "exited" and
                  state_info.get("Running") is False and state_info.get("ExitCode") == 0 and
                  host.get("NetworkMode") == "none" and host.get("ReadonlyRootfs") is True and
                  host.get("Privileged") is False and "ALL" in (host.get("CapDrop") or []) and
+                 set(host.get("CapAdd") or []) == ({"CAP_SETUID", "CAP_SETGID"} if args.test else set()) and
+                 host.get("Memory") == 512 * 1024 * 1024 and host.get("PidsLimit") == 64 and
+                 host.get("NanoCpus") == 1000000000 and
                  "no-new-privileges" in (host.get("SecurityOpt") or []) and valid_mounts)
     except (ValueError, TypeError, KeyError, IndexError):
         valid = False

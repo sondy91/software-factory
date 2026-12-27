@@ -1,7 +1,7 @@
 // Runs only inside the networkless candidate-verification container.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -55,6 +55,17 @@ const text = (...args) =>
   git(...args)
     .toString("utf8")
     .trim();
+function makeReadOnly(directory) {
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry);
+    const info = lstatSync(path);
+    if (info.isDirectory()) makeReadOnly(path);
+    else if (info.isFile()) chmodSync(path, info.mode & 0o111 ? 0o555 : 0o444);
+    else throw new Error("Unsafe checkout entry");
+  }
+  chmodSync(directory, 0o555);
+}
+
 function workspaceFingerprint() {
   const hash = createHash("sha256");
   let entries = 0;
@@ -159,20 +170,44 @@ try {
   if (testMode === "npm-test") {
     git("checkout", "-q", "--detach", candidate);
     const workspaceSha256 = workspaceFingerprint();
-    const result = spawnSync("npm", ["test"], {
-      cwd: workspace,
-      env: {
-        ...env,
-        npm_config_offline: "true",
-        npm_config_audit: "false",
-        npm_config_fund: "false",
+    makeReadOnly(workspace);
+    chmodSync(env.HOME, 0o777);
+    const testCommand = `test "$(id -u)" = 10001 && test "$(id -g)" = 10001 && test "$(awk '/CapEff/ { print $2 }' /proc/self/status)" = 0000000000000000 && exec npm test`;
+    const result = spawnSync(
+      "setpriv",
+      [
+        "--reuid=10001",
+        "--regid=10001",
+        "--clear-groups",
+        "--no-new-privs",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "sh",
+        "-c",
+        testCommand,
+      ],
+      {
+        cwd: workspace,
+        env: {
+          ...env,
+          npm_config_offline: "true",
+          npm_config_audit: "false",
+          npm_config_fund: "false",
+        },
+        timeout: 90000,
+        maxBuffer: 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"],
       },
-      timeout: 90000,
-      maxBuffer: 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (result.error || result.signal || result.status !== 0)
+    );
+    if (result.error || result.signal || result.status !== 0) {
+      process.stderr.write(
+        Buffer.concat([
+          result.stdout || Buffer.alloc(0),
+          result.stderr || Buffer.alloc(0),
+        ]).subarray(0, 32768),
+      );
       throw new Error("Isolated test failed");
+    }
     if (workspaceFingerprint() !== workspaceSha256)
       throw new Error("Tests changed the candidate workspace");
     const output = Buffer.concat([result.stdout, result.stderr]);

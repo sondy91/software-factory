@@ -31,6 +31,11 @@ cat > "$fixture/work/test-fixture.js" <<'JS'
 const fs = require("fs");
 const net = require("net");
 if (process.env.GH_TOKEN || process.env.LINEAR_API_KEY || process.env.FACTORY_FIXTURE_SECRET || fs.existsSync("/var/run/docker.sock")) process.exit(1);
+if (process.getuid() !== 10001 || process.getgid() !== 10001 || !/^CapEff:\s+0+$/m.test(fs.readFileSync("/proc/self/status", "utf8")) || !/^NoNewPrivs:\s+1$/m.test(fs.readFileSync("/proc/self/status", "utf8"))) process.exit(1);
+try { process.setuid(0); process.exit(1); } catch (error) { if (error.code !== "EPERM") process.exit(1); }
+try { fs.chmodSync("value", 0o666); process.exit(1); } catch (error) { if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) process.exit(1); }
+try { fs.writeFileSync("value", "must-not-write"); process.exit(1); }
+catch (error) { if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) process.exit(1); }
 const socket = net.connect(443, "1.1.1.1");
 socket.setTimeout(2000);
 socket.on("connect", () => process.exit(1));
@@ -63,8 +68,11 @@ JSON
 if python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-first" --handoff "$fixture/handoff.json"; then
   echo 'Untested candidate unexpectedly produced a checkpoint' >&2; exit 1
 fi
-python3 "$root/scripts/isolated_candidate_verify.py" --bundle "$fixture/first.bundle" --state-dir "$fixture/state-test" \
-  --project "$project" --repo fixture/project --issue "$issue" --base "$base" --candidate "$head1" --test npm-test
+if ! python3 "$root/scripts/isolated_candidate_verify.py" --bundle "$fixture/first.bundle" --state-dir "$fixture/state-test" \
+  --project "$project" --repo fixture/project --issue "$issue" --base "$base" --candidate "$head1" --test npm-test; then
+  if [[ -f "$fixture/state-test/diagnostics.log" ]]; then cat "$fixture/state-test/diagnostics.log" >&2; fi
+  exit 1
+fi
 python3 - "$fixture/state-test/candidate-verification.json" "$fixture/state-test/test-output.log" "$fixture/state-test/candidate.diff" <<'PYTEST'
 import hashlib, json, sys
 with open(sys.argv[1], encoding='utf-8') as f: receipt = json.load(f)
@@ -94,6 +102,27 @@ if python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-t
   echo 'Tampered diff unexpectedly produced a checkpoint' >&2; exit 1
 fi
 [[ ! -e "$fixture/state-tamper/review-checkpoint.json" ]]
+cp -R "$fixture/state-test" "$fixture/state-badlog"
+chmod 700 "$fixture/state-badlog"
+rm "$fixture/state-badlog/review-checkpoint.json"
+printf 'tampered' >> "$fixture/state-badlog/test-output.log"
+if python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-badlog" --handoff "$fixture/handoff.json"; then
+  echo 'Tampered test evidence unexpectedly produced a checkpoint' >&2; exit 1
+fi
+[[ ! -e "$fixture/state-badlog/review-checkpoint.json" ]]
+cp -R "$fixture/state-test" "$fixture/state-badreceipt"
+chmod 700 "$fixture/state-badreceipt"
+rm "$fixture/state-badreceipt/review-checkpoint.json"
+python3 - "$fixture/state-badreceipt/candidate-verification.json" <<'PYTEST'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f: receipt = json.load(f)
+receipt['candidate'] = 'f' * 40
+with open(sys.argv[1], 'w', encoding='utf-8') as f: json.dump(receipt, f)
+PYTEST
+if python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-badreceipt" --handoff "$fixture/handoff.json"; then
+  echo 'Tampered candidate identity unexpectedly produced a checkpoint' >&2; exit 1
+fi
+[[ ! -e "$fixture/state-badreceipt/review-checkpoint.json" ]]
 python3 - "$fixture/state-first/candidate-verification.json" "$fixture/state-second/candidate-verification.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as f: first = json.load(f)
