@@ -89,7 +89,8 @@ python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-test
 python3 - "$fixture/state-test/review-checkpoint.json" "$head1" <<'PYTEST'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as f: checkpoint = json.load(f)
-assert checkpoint['status'] == 'awaiting_independent_review'
+assert checkpoint['status'] == 'awaiting_worker_provenance'
+assert checkpoint['workerProvenance'] is None
 assert checkpoint['candidateBinding']['candidate'] == sys.argv[2]
 assert checkpoint['acceptanceCriteria'] == ['Synthetic value changes']
 assert checkpoint['unresolvedFindings'] == []

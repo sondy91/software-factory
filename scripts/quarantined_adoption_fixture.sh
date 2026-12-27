@@ -156,8 +156,23 @@ assert checkpoint['status'] == 'awaiting_independent_review'
 assert checkpoint['candidateBinding']['candidate'] == sys.argv[2]
 assert checkpoint['candidateBinding']['test']['command'] == 'npm-test'
 assert checkpoint['candidateBinding']['test']['exitCode'] == 0
+assert checkpoint['workerProvenance']['status'] == 'observed_stopped'
+assert checkpoint['workerProvenance']['candidate'] == sys.argv[2]
 print(checkpoint['checkpointSha256'])
 PYTEST
+cp -R "$fixture/parent/state" "$fixture/parent/state-provenance-bad"
+chmod 700 "$fixture/parent/state-provenance-bad"
+rm "$fixture/parent/state-provenance-bad/review-checkpoint.json"
+python3 - "$fixture/parent/state-provenance-bad/worker-provenance.json" <<'PYTEST'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f: record = json.load(f)
+record['runId'] = 'f' * 64
+with open(sys.argv[1], 'w', encoding='utf-8') as f: json.dump(record, f)
+PYTEST
+if python3 "$root/scripts/candidate_checkpoint.py" --state-dir "$fixture/parent/state-provenance-bad" --handoff "$fixture/handoff.json"; then
+  echo 'Tampered worker provenance unexpectedly passed' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state-provenance-bad/review-checkpoint.json" ]]
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkpointSha256"])' "$fixture/parent/state/review-checkpoint.json")
 if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
   --candidate "$head" --checkpoint-sha256 "$digest"; then

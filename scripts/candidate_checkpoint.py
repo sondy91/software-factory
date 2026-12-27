@@ -90,8 +90,26 @@ def main():
             output = read_regular(state / "test-output.log", 1024 * 1024, True)
             if len(output) != test["outputBytes"] or hashlib.sha256(output).hexdigest() != test["outputSha256"]:
                 raise ValueError("test evidence changed")
+            provenance = None
+            provenance_path = state / "worker-provenance.json"
+            if os.path.lexists(provenance_path):
+                provenance = json.loads(read_regular(provenance_path, 8192))
+                provenance_keys = ("version", "status", "workerContainer", "runId", "project", "repository", "issue", "base", "candidate", "workspaceSha256", "startedAt", "finishedAt", "restartCount")
+                if not isinstance(provenance, dict) or set(provenance) != {*provenance_keys, "provenanceSha256"}:
+                    raise ValueError("invalid worker provenance")
+                provenance_body = {key: provenance[key] for key in provenance_keys}
+                encoded = json.dumps(provenance_body, separators=(",", ":"), ensure_ascii=False).encode()
+                if hashlib.sha256(encoded).hexdigest() != provenance["provenanceSha256"]:
+                    raise ValueError("worker provenance changed")
+                if (provenance["version"] != 1 or provenance["status"] != "observed_stopped" or
+                    any(provenance[key] != receipt[key] for key in ("project", "repository", "issue", "base", "candidate")) or
+                    any(not isinstance(provenance[key], str) or not re.fullmatch(r"[0-9a-f]{64}", provenance[key]) for key in ("workerContainer", "runId", "workspaceSha256")) or
+                    any(not isinstance(provenance[key], str) or not provenance[key] for key in ("startedAt", "finishedAt")) or
+                    type(provenance["restartCount"]) is not int or provenance["restartCount"] < 0):
+                    raise ValueError("worker provenance does not match the candidate")
             checkpoint = {
-                "version": 1, "status": "awaiting_independent_review", "candidateBinding": receipt,
+                "version": 1, "status": "awaiting_independent_review" if provenance else "awaiting_worker_provenance",
+                "candidateBinding": receipt, "workerProvenance": provenance,
                 "acceptanceCriteria": criteria, "unresolvedFindings": findings, "nextAction": action,
             }
             digest = hashlib.sha256(json.dumps(checkpoint, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()

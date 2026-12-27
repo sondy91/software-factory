@@ -4,6 +4,7 @@
 This command never approves or publishes a candidate.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -244,6 +245,29 @@ def adopt(args):
         isolated_candidate_verify.verify(verify_args)
         if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id) != stopped:
             raise ValueError("worker lifecycle changed during verification; reconcile before continuing")
+        provenance = {
+            "version": 1,
+            "status": "observed_stopped",
+            "workerContainer": args.worker_container,
+            "runId": args.run_id,
+            "project": args.project,
+            "repository": args.repo,
+            "issue": args.issue,
+            "base": args.base,
+            "candidate": args.candidate,
+            "workspaceSha256": hashlib.sha256(str(workspace.resolve()).encode()).hexdigest(),
+            "startedAt": stopped[0],
+            "finishedAt": stopped[1],
+            "restartCount": stopped[2],
+        }
+        provenance["provenanceSha256"] = hashlib.sha256(
+            json.dumps(provenance, separators=(",", ":"), ensure_ascii=False).encode()
+        ).hexdigest()
+        path = Path(args.state_dir) / "worker-provenance.json"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as record:
+            json.dump(provenance, record, separators=(",", ":"), ensure_ascii=False)
+            record.write("\n")
         saved_argv = sys.argv
         try:
             sys.argv = ["candidate_checkpoint.py", "--state-dir", args.state_dir, "--handoff", args.handoff]
