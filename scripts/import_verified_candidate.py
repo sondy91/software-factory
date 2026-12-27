@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--plan-sha256", required=True)
     args = parser.parse_args()
     try:
+        raise ValueError("Host Git import is disabled until untrusted bundle parsing is isolated")
         if not SHA.fullmatch(args.candidate) or len(args.plan_sha256) != 64:
             raise ValueError("invalid candidate SHA or plan digest")
         state = Path(args.state_dir)

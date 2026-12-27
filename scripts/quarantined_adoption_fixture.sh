@@ -5,13 +5,29 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/factory-adopt.XXXXXXXX")
 image=sha256:216792844093cdacdccaf5815aa8c0e110d0df8e674b4323c38dd132e186c26a
 worker=''
+unrelated=''
+failed=''
+run_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export FACTORY_FIXTURE_SECRET='synthetic-do-not-inherit'
 cleanup() {
+  for cidfile in "$fixture"/parent/factory-quarantine-export-*/export-container.id; do
+    if [[ -f $cidfile ]]; then
+      id=$(cat "$cidfile")
+      if [[ $id =~ ^[0-9a-f]{64}$ ]]; then
+        docker unpause "$id" >/dev/null 2>&1 || true
+        docker rm -f "$id" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
   if [[ -n $worker ]]; then docker rm -f "$worker" >/dev/null 2>&1 || true; fi
-  if [[ -f "$fixture/parent/state/container.id" ]]; then
-    id=$(cat "$fixture/parent/state/container.id")
-    if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
-  fi
+  if [[ -n $unrelated ]]; then docker rm -f "$unrelated" >/dev/null 2>&1 || true; fi
+  if [[ -n $failed ]]; then docker rm -f "$failed" >/dev/null 2>&1 || true; fi
+  for cidfile in "$fixture"/parent/state*/container.id; do
+    if [[ -f $cidfile ]]; then
+      id=$(cat "$cidfile")
+      if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+    fi
+  done
   rm -rf "$fixture"
 }
 trap cleanup EXIT
@@ -54,31 +70,84 @@ cat > "$fixture/handoff.json" <<'JSON'
 JSON
 worker=$(docker run -d --pull=never --network none --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges \
-  "$image" sh -c 'exec sleep 300')
+  --label "com.softwarefactory.run=$run_id" \
+  --label "com.softwarefactory.project=11111111-1111-1111-1111-111111111111" \
+  --label "com.softwarefactory.repository=fixture/project" \
+  --label "com.softwarefactory.issue=22222222-2222-2222-2222-222222222222" \
+  --label "com.softwarefactory.base=$base" \
+  --mount "type=bind,src=$fixture/work,dst=/work" \
+  "$image" sh -c 'while [ ! -f /work/fixture-stop ]; do sleep 0.1; done')
 [[ $worker =~ ^[0-9a-f]{64}$ ]]
 if python3 "$root/scripts/adopt_quarantined_candidate.py" \
   --workspace "$fixture/work" --state-dir "$fixture/parent/state-running" \
   --project 11111111-1111-1111-1111-111111111111 --repo fixture/project \
   --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
-  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$worker"; then
+  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$worker" --run-id "$run_id"; then
   echo 'Running worker unexpectedly adopted' >&2; exit 1
 fi
-docker stop --time 2 "$worker" >/dev/null
+touch "$fixture/work/fixture-stop"
+[[ $(docker wait "$worker") == 0 ]]
 [[ $(docker inspect -f '{{.State.Running}}' "$worker") == false ]]
+unrelated=$(docker run -d --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges \
+  "$image" sh -c 'exit 0')
+for _ in $(seq 1 50); do
+  [[ $(docker inspect -f '{{.State.Running}}' "$unrelated") == false ]] && break
+  sleep 0.1
+done
 if python3 "$root/scripts/adopt_quarantined_candidate.py" \
-  --workspace "$fixture/work" --state-dir "$fixture/parent/state" \
+  --workspace "$fixture/work" --state-dir "$fixture/parent/state-unrelated" \
+  --project 11111111-1111-1111-1111-111111111111 --repo fixture/project \
+  --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
+  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$unrelated" --run-id "$run_id"; then
+  echo 'Unrelated stopped container unexpectedly adopted' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state-unrelated" ]]
+if python3 "$root/scripts/adopt_quarantined_candidate.py" \
+  --workspace "$fixture/work" --state-dir "$fixture/parent/state-wrong-project" \
+  --project 33333333-3333-3333-3333-333333333333 --repo fixture/project \
+  --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
+  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$worker" --run-id "$run_id"; then
+  echo 'Wrong project unexpectedly adopted' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state-wrong-project" ]]
+failed=$(docker run -d --pull=never --network none --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges \
+  --label "com.softwarefactory.run=$run_id" \
+  --label "com.softwarefactory.project=11111111-1111-1111-1111-111111111111" \
+  --label "com.softwarefactory.repository=fixture/project" \
+  --label "com.softwarefactory.issue=22222222-2222-2222-2222-222222222222" \
+  --label "com.softwarefactory.base=$base" \
+  --mount "type=bind,src=$fixture/work,dst=/work" \
+  "$image" sh -c 'exit 1')
+[[ $(docker wait "$failed") == 1 ]]
+if python3 "$root/scripts/adopt_quarantined_candidate.py" \
+  --workspace "$fixture/work" --state-dir "$fixture/parent/state-failed" \
+  --project 11111111-1111-1111-1111-111111111111 --repo fixture/project \
+  --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
+  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$failed" --run-id "$run_id"; then
+  echo 'Failed worker unexpectedly adopted' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state-failed" ]]
+if python3 "$root/scripts/adopt_quarantined_candidate.py" \
+  --workspace "$fixture/work" --state-dir "$fixture/parent/state-mismatch" \
   --project 11111111-1111-1111-1111-111111111111 --repo fixture/project \
   --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
   --candidate 0000000000000000000000000000000000000000 --handoff "$fixture/handoff.json" \
-  --worker-container "$worker"; then
+  --worker-container "$worker" --run-id "$run_id"; then
   echo 'Mismatched candidate unexpectedly adopted' >&2; exit 1
 fi
 [[ ! -e "$fixture/home/fsmonitor-ran" ]]
-python3 "$root/scripts/adopt_quarantined_candidate.py" \
+if ! python3 "$root/scripts/adopt_quarantined_candidate.py" \
   --workspace "$fixture/work" --state-dir "$fixture/parent/state" \
   --project 11111111-1111-1111-1111-111111111111 --repo fixture/project \
   --issue 22222222-2222-2222-2222-222222222222 --base "$base" \
-  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$worker"
+  --candidate "$head" --handoff "$fixture/handoff.json" --worker-container "$worker" --run-id "$run_id"; then
+  for diagnostic in "$fixture"/parent/factory-quarantine-export-*/copy-diagnostic.log; do
+    if [[ -f $diagnostic ]]; then cat "$diagnostic" >&2; fi
+  done
+  exit 1
+fi
 [[ ! -e "$fixture/home/fsmonitor-ran" ]]
 python3 - "$fixture/parent/state/review-checkpoint.json" "$head" <<'PYTEST'
 import json, sys
@@ -100,27 +169,21 @@ if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/p
   --candidate "$head" --checkpoint-sha256 0000000000000000000000000000000000000000000000000000000000000000; then
   echo 'Wrong checkpoint digest unexpectedly passed the publication gate' >&2; exit 1
 fi
-python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest"
-[[ ! -e "$fixture/parent/state/publication-plan.json" ]]
 if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest" \
-  --approve 0000000000000000000000000000000000000000000000000000000000000000; then
-  echo 'Wrong approval hash unexpectedly recorded a publication plan' >&2; exit 1
+  --candidate "$head" --checkpoint-sha256 "$digest"; then
+  echo 'Unverified reviewer attestation unexpectedly passed' >&2; exit 1
 fi
-python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest" --approve "$digest"
-[[ -f "$fixture/parent/state/publication-plan.json" ]]
-plan=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["planSha256"])' "$fixture/parent/state/publication-plan.json")
+if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
+  --candidate "$head" --checkpoint-sha256 "$digest" --approve "$digest"; then
+  echo 'Unverified reviewer attestation unexpectedly authorized a plan' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state/publication-plan.json" ]]
 if python3 "$root/scripts/import_verified_candidate.py" --state-dir "$fixture/parent/state" \
-  --destination "$fixture/parent/clean-wrong" --candidate "$head" \
+  --destination "$fixture/parent/clean" --candidate "$head" \
   --plan-sha256 0000000000000000000000000000000000000000000000000000000000000000; then
-  echo 'Wrong plan digest unexpectedly imported a candidate' >&2; exit 1
+  echo 'Host import unexpectedly passed' >&2; exit 1
 fi
-python3 "$root/scripts/import_verified_candidate.py" --state-dir "$fixture/parent/state" \
-  --destination "$fixture/parent/clean" --candidate "$head" --plan-sha256 "$plan"
-[[ $(gitclean -C "$fixture/parent/clean" rev-parse HEAD) == "$head" ]]
-[[ ! -e "$fixture/home/fsmonitor-ran" ]]
+[[ ! -e "$fixture/parent/clean" && ! -e "$fixture/home/fsmonitor-ran" ]]
 mkdir -m 700 "$fixture/parent/cancel-state"
 touch "$fixture/parent/cancel-state/control.lock"
 python3 - "$fixture/parent/cancel-state" <<'PY'

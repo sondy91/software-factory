@@ -47,6 +47,7 @@ def main():
             raise ValueError("checkpoint is not bound to the requested candidate")
         review = {
             "version": 1,
+            "status": "unverified_attestation",
             "checkpointSha256": recorded,
             "candidate": args.candidate,
             "verdict": args.verdict,
@@ -60,7 +61,7 @@ def main():
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(review, file, separators=(",", ":"), ensure_ascii=False)
             file.write("\n")
-        print(f"Independent review recorded: {target}")
+        print(f"Unverified reviewer attestation recorded: {target}")
         return 0
     except (ValueError, OSError, TypeError, KeyError, json.JSONDecodeError) as error:
         print(f"Independent review failed: {error}", file=sys.stderr)

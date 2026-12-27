@@ -51,6 +51,7 @@ def require_reconciled_cancellation(state):
 
 
 def require_review_pass(state, candidate, checkpoint_sha256):
+    raise ValueError("Independent review provenance is not verified; publication remains fenced")
     review = json.loads(read_regular(state / "independent-review.json", 8192))
     if not isinstance(review, dict):
         raise ValueError("independent review is missing")

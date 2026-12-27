@@ -4,14 +4,18 @@
 This command never approves or publishes a candidate.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 from isolated_candidate_verify import IMAGE, REPO, SHA, UUID
 import candidate_checkpoint
@@ -42,80 +46,169 @@ def local_context():
     return context
 
 
-def require_stopped_worker(context, container_id):
+def require_stopped_worker(context, container_id, workspace, project, repo, issue, base, run_id):
     if not CONTAINER.fullmatch(container_id):
         raise ValueError("worker container ID must be a full SHA-256")
     observed = docker("--context", context, "inspect", container_id)
     if observed.returncode:
         raise ValueError("worker container state is unavailable; reconcile before adoption")
     try:
-        import json
-
         records = json.loads(observed.stdout)
         container = records[0] if len(records) == 1 else {}
         state = container.get("State", {})
-        if container.get("Id") != container_id or state.get("Running") is not False:
-            raise ValueError("worker container is still running or identity is uncertain")
+        expected = {
+            "com.softwarefactory.run": run_id,
+            "com.softwarefactory.project": project,
+            "com.softwarefactory.repository": repo,
+            "com.softwarefactory.issue": issue,
+            "com.softwarefactory.base": base,
+        }
+        labels = container.get("Config", {}).get("Labels") or {}
+        mounts = container.get("Mounts", [])
+        valid_mount = (
+            len(mounts) == 1
+            and mounts[0].get("Type") == "bind"
+            and mounts[0].get("Destination") == "/work"
+            and mounts[0].get("RW") is True
+            and os.path.realpath(mounts[0].get("Source", "")) == str(workspace.resolve())
+        )
+        if (
+            container.get("Id") != container_id
+            or state.get("Running") is not False
+            or state.get("Status") != "exited"
+            or state.get("ExitCode") != 0
+            or state.get("OOMKilled") is not False
+            or state.get("Error") not in ("", None)
+            or any(labels.get(key) != value for key, value in expected.items())
+            or not valid_mount
+        ):
+            raise ValueError("worker container is running or its run, issue, repository, base, or workspace binding is uncertain")
+        started = state.get("StartedAt")
+        finished = state.get("FinishedAt")
+        if not isinstance(started, str) or not isinstance(finished, str) or not started or not finished or type(container.get("RestartCount")) is not int:
+            raise ValueError("worker container lifecycle evidence is unavailable")
+        return (started, finished, container.get("RestartCount"))
     except (ValueError, TypeError, KeyError, IndexError) as error:
         if isinstance(error, ValueError) and "worker container" in str(error):
             raise
         raise ValueError("worker container state is uncertain") from None
 
 
+def bounded_export(command, environment, destination, seconds=60):
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    process = None
+    selector = selectors.DefaultSelector()
+    try:
+        process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        selector.register(process.stdout, selectors.EVENT_READ, "bundle")
+        selector.register(process.stderr, selectors.EVENT_READ, "stderr")
+        deadline = time.monotonic() + seconds
+        count = 0
+        errors = 0
+        with os.fdopen(fd, "wb", closefd=False) as output:
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("quarantine export timed out; reconcile the recorded container")
+                for key, _ in selector.select(remaining):
+                    chunk = os.read(key.fileobj.fileno(), 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    elif key.data == "bundle":
+                        count += len(chunk)
+                        if count > isolated_candidate_verify.MAX_BUNDLE:
+                            raise ValueError("quarantine export exceeds its size limit")
+                        output.write(chunk)
+                    else:
+                        errors += len(chunk)
+                        if errors > 65536:
+                            raise ValueError("quarantine diagnostics exceed their size limit")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or process.wait(timeout=remaining) != 0:
+                raise ValueError("quarantine export failed; reconcile the recorded container")
+        if count == 0:
+            raise ValueError("quarantine export is empty")
+    except subprocess.TimeoutExpired:
+        raise ValueError("quarantine export timed out; reconcile the recorded container") from None
+    finally:
+        selector.close()
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+            process.stderr.close()
+        os.close(fd)
+
+
 def export_bundle(workspace, output_dir, context):
-    if "," in str(workspace) or "," in str(output_dir):
+    if "," in str(workspace):
         raise ValueError("paths containing commas are unsupported")
     bundle = Path(output_dir) / "candidate.bundle"
-    head_file = Path(output_dir) / "candidate.sha"
+    cidfile = Path(output_dir).parent / "export-container.id"
+    export_id = uuid.uuid4().hex
+    endpoint = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}", context)
+    if endpoint.returncode or not endpoint.stdout.strip().startswith("unix:///"):
+        raise ValueError("quarantine export Docker context is unavailable")
+    record_path = Path(output_dir).parent / "export-record.json"
+    record_fd = os.open(record_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(record_fd, "w", encoding="utf-8") as record:
+        json.dump({"version": 1, "context": context, "endpoint": endpoint.stdout.strip(), "exportId": export_id, "image": IMAGE}, record)
     command = [
-        "docker",
-        "--context",
-        context,
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network",
-        "none",
-        "--read-only",
-        "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=64m",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--mount",
-        f"type=bind,src={workspace},dst=/work,readonly",
-        "--mount",
-        f"type=bind,src={output_dir},dst=/out",
-        "-e",
-        "HOME=/tmp",
-        "-e",
-        "GIT_CONFIG_NOSYSTEM=1",
-        "-e",
-        "GIT_CONFIG_GLOBAL=/dev/null",
-        IMAGE,
-        "sh",
-        "-c",
-        "set -eu; "
-        "test ! -e /var/run/docker.sock; "
-        "git -c safe.directory=/work -C /work bundle create /out/candidate.bundle HEAD; "
-        "git -c safe.directory=/work -C /work rev-parse HEAD > /out/candidate.sha",
+        "docker", "--context", context, "run", "--cidfile", str(cidfile),
+        "--label", f"com.softwarefactory.quarantine-export={export_id}", "--pull=never",
+        "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--memory", "512m", "--pids-limit", "64", "--cpus", "1",
+        "--mount", f"type=bind,src={workspace},dst=/work,readonly",
+        "-e", "HOME=/tmp", "-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
+        IMAGE, "git", "-c", "safe.directory=/work", "-C", "/work", "bundle", "create", "-", "HEAD",
     ]
-    result = subprocess.run(command, env=docker_env(), capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise ValueError("quarantine export failed; preserve the worker workspace")
-    if not bundle.is_file() or bundle.is_symlink() or not head_file.is_file() or head_file.is_symlink():
-        raise ValueError("quarantine export did not produce a regular bundle")
-    head = head_file.read_text(encoding="utf-8").strip()
-    if not SHA.fullmatch(head):
-        raise ValueError("quarantine export produced an invalid candidate SHA")
+    bounded_export(command, docker_env(), bundle)
+    if not cidfile.is_file() or cidfile.is_symlink():
+        raise ValueError("quarantine export container ID is unavailable")
+    container_id = cidfile.read_text(encoding="utf-8").strip()
+    if not CONTAINER.fullmatch(container_id):
+        raise ValueError("invalid quarantine export container ID")
+    observed = docker("--context", context, "inspect", container_id)
+    if observed.returncode:
+        raise ValueError("quarantine export container state is unavailable")
+    try:
+        records = json.loads(observed.stdout)
+        container = records[0] if len(records) == 1 else {}
+        host = container.get("HostConfig", {})
+        state = container.get("State", {})
+        labels = container.get("Config", {}).get("Labels") or {}
+        mounts = container.get("Mounts", [])
+        valid_mounts = (len(mounts) == 1 and mounts[0].get("Type") == "bind" and
+                        mounts[0].get("Destination") == "/work" and mounts[0].get("RW") is False and
+                        os.path.realpath(mounts[0].get("Source", "")) == os.path.realpath(workspace))
+        valid = (container.get("Id") == container_id and container.get("Image") == IMAGE and
+                 labels.get("com.softwarefactory.quarantine-export") == export_id and
+                 state.get("Status") == "exited" and state.get("Running") is False and
+                 state.get("ExitCode") == 0 and host.get("NetworkMode") == "none" and
+                 host.get("ReadonlyRootfs") is True and host.get("Privileged") is False and
+                 host.get("Memory") == 512 * 1024 * 1024 and host.get("PidsLimit") == 64 and
+                 host.get("NanoCpus") == 1000000000 and
+                 "ALL" in (host.get("CapDrop") or []) and not host.get("CapAdd") and
+                 "no-new-privileges" in (host.get("SecurityOpt") or []) and valid_mounts)
+    except (ValueError, TypeError, KeyError, IndexError):
+        valid = False
+    if not valid:
+        raise ValueError("quarantine export container identity or termination is uncertain")
+    removed = docker("--context", context, "rm", container_id)
+    remaining = docker("--context", context, "ps", "-aq", "--no-trunc", "--filter", f"id={container_id}")
+    if removed.returncode or remaining.returncode or remaining.stdout.strip():
+        raise ValueError("quarantine export cleanup is uncertain")
     os.chmod(bundle, 0o444)
-    return bundle, head
+    return bundle
 
 
 def adopt(args):
     if not UUID.fullmatch(args.project) or not UUID.fullmatch(args.issue) or not REPO.fullmatch(args.repo):
         raise ValueError("invalid project, issue, or repository")
+    if not re.fullmatch(r"[0-9a-f]{64}", args.run_id):
+        raise ValueError("run ID must be a full SHA-256")
     if not SHA.fullmatch(args.base) or not SHA.fullmatch(args.candidate) or args.base == args.candidate:
         raise ValueError("invalid base or candidate SHA")
     workspace = Path(args.workspace)
@@ -128,16 +221,16 @@ def adopt(args):
     if not handoff.is_absolute() or handoff.is_symlink() or not handoff.is_file():
         raise ValueError("handoff must be an absolute regular file")
     context = local_context()
-    require_stopped_worker(context, args.worker_container)
+    stopped = require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id)
     export_root = Path(tempfile.mkdtemp(prefix="factory-quarantine-export-", dir=str(Path(args.state_dir).parent)))
     os.chmod(export_root, 0o700)
     out = export_root / "out"
-    out.mkdir(mode=0o777)
-    os.chmod(out, 0o777)
+    out.mkdir(mode=0o700)
+    preserve_export = True
     try:
-        bundle, exported = export_bundle(str(workspace.resolve()), str(out), context)
-        if exported != args.candidate:
-            raise ValueError("exported candidate SHA does not match the requested candidate")
+        bundle = export_bundle(str(workspace.resolve()), str(out), context)
+        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id) != stopped:
+            raise ValueError("worker lifecycle changed during export; reconcile before continuing")
         verify_args = argparse.Namespace(
             bundle=str(bundle),
             state_dir=args.state_dir,
@@ -149,6 +242,8 @@ def adopt(args):
             test="npm-test",
         )
         isolated_candidate_verify.verify(verify_args)
+        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id) != stopped:
+            raise ValueError("worker lifecycle changed during verification; reconcile before continuing")
         saved_argv = sys.argv
         try:
             sys.argv = ["candidate_checkpoint.py", "--state-dir", args.state_dir, "--handoff", args.handoff]
@@ -158,8 +253,12 @@ def adopt(args):
             sys.argv = saved_argv
         print(f"Quarantined candidate ready for independent review: {Path(args.state_dir) / 'review-checkpoint.json'}")
         print("Publication remains fenced")
+        preserve_export = False
     finally:
-        shutil.rmtree(export_root, ignore_errors=True)
+        if preserve_export:
+            print(f"Quarantine export retained for reconciliation: {export_root}", file=sys.stderr)
+        else:
+            shutil.rmtree(export_root, ignore_errors=True)
 
 
 def main():
@@ -167,6 +266,7 @@ def main():
     for flag in ("workspace", "state-dir", "project", "repo", "issue", "base", "candidate", "handoff"):
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--worker-container", required=True, help="Stopped worker container ID")
+    parser.add_argument("--run-id", required=True, help="Controller-recorded run ID")
     args = parser.parse_args()
     try:
         adopt(args)
