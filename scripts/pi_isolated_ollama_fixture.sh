@@ -2,6 +2,7 @@
 # Disposable local-only Pi integration. Never used by Factory dispatch.
 set -euo pipefail
 factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$factory_root/scripts/factory_claim.sh"
 pi_package=${1:-/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent}
 model=qwen4-pi:175k
 [[ $pi_package == /* && $pi_package != *,* && -f "$pi_package/dist/bundle/cli.js" ]] || {
@@ -22,6 +23,11 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$fixture/work"
 chmod 777 "$fixture/work"
+issue=22222222-2222-2222-2222-222222222222
+factory_claim_acquire "$fixture/claims" "$issue" "$fixture/work" "$$"
+if factory_claim_acquire "$fixture/claims" "$issue" "$fixture/work" "$$" 2>/dev/null; then
+  echo 'Duplicate synthetic claim unexpectedly succeeded' >&2; exit 1
+fi
 export FACTORY_FIXTURE_SECRET='synthetic-do-not-inherit'
 docker network create --internal "$internal" >/dev/null
 internal_created=1
@@ -39,6 +45,7 @@ docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
   --mount "type=bind,src=$pi_package,dst=/opt/pi,readonly" \
   --mount "type=bind,src=$factory_root/scripts/pi_rpc_adapter.mjs,dst=/opt/pi_rpc_adapter.mjs,readonly" \
   --mount "type=bind,src=$fixture/work,dst=/work" \
+  --label "com.softwarefactory.issue=$issue" \
   -e HOME=/tmp -e PI_CODING_AGENT_DIR=/tmp/pi -e GATEWAY="$gateway" -e MODEL="$model" -e HOST_IP="$host_ip" \
   factory-worker-spike:1 sh -c '
     set -eu
@@ -66,6 +73,7 @@ for _ in $(seq 1 900); do
     FACTORY_RUN_TEST=1 elixir -r "$factory_root/scripts/factory_run.exs" -e \
       'report = System.argv() |> hd() |> File.read!() |> JSON.decode!(); FactoryRun.validate_worker_report!(report, "AS-999")' \
       "$fixture/work/.factory-worker-report.json"
+    factory_claim_release "$fixture/claims/$issue" "$$"
     printf '%s\n' 'Pi isolated local-model fixture passed'
     exit 0
   fi

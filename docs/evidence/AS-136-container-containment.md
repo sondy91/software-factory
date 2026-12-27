@@ -24,6 +24,8 @@ The adapter waits for the Pi process to exit before returning a result. A cancel
 
 The fixture also asks Pi to produce a synthetic, blocked `.factory-worker-report.json`. After the container exits, the host validates it using the same `FactoryRun.validate_worker_report!/2` contract used by existing Factory runs. This demonstrates report format compatibility only: there is no real issue claim, authoritative Pi attempt record, candidate adoption, or independent review in the fixture.
 
+The same fixture acquires the existing Factory claim in a disposable registry before starting Pi, rejects a duplicate claim, and releases the claim after the worker exits and the report validates. This exercises the claim primitive with synthetic identities only; it does not connect a live tracker preflight or production controller to Pi.
+
 ## Worker Git metadata remains untrusted
 
 A synthetic repository with `core.fsmonitor` configured to run a marker script caused a host-side `git status --porcelain` to execute that script. `FactoryCommit.preview_container!` invokes Git against the worker-controlled repository, so the existing adoption path cannot be treated as isolated merely because the worker container has stopped. Host-side tests such as `npm run qa` can also execute worker-controlled code. The container adoption and delivery entry points now fail before inspecting Git metadata or running tests. Quarantine or otherwise isolate Git inspection and test execution, bind the exact reviewed base and candidate, and verify safe cancellation and publication before removing the guards.
