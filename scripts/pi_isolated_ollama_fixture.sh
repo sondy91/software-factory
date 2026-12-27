@@ -37,6 +37,7 @@ host_ip=$(docker exec "$gateway" python3 -c 'import socket; print(socket.gethost
 docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=$pi_package,dst=/opt/pi,readonly" \
+  --mount "type=bind,src=$factory_root/scripts/pi_rpc_adapter.mjs,dst=/opt/pi_rpc_adapter.mjs,readonly" \
   --mount "type=bind,src=$fixture/work,dst=/work" \
   -e HOME=/tmp -e PI_CODING_AGENT_DIR=/tmp/pi -e GATEWAY="$gateway" -e MODEL="$model" -e HOST_IP="$host_ip" \
   factory-worker-spike:1 sh -c '
@@ -52,9 +53,9 @@ docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
     node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-mcp -p "Reply exactly FACTORY_LOCAL_OK" > /work/result
     grep -qx FACTORY_LOCAL_OK /work/result
     cd /work
-    node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --tools read,write --mode json -p "Use the write tool to create /work/fixture.txt containing the exact text FACTORY_PI_WRITE_OK with no punctuation. Then briefly report what you changed." > /work/worker-events.jsonl
+    printf %s "Use the write tool to create /work/fixture.txt containing the exact text FACTORY_PI_WRITE_OK with no punctuation. Then briefly report what you changed." | node /opt/pi_rpc_adapter.mjs > /work/worker-events.json
     test "$(cat /work/fixture.txt)" = "FACTORY_PI_WRITE_OK"
-    node -e '\''const fs=require("fs");const events=fs.readFileSync("/work/worker-events.jsonl","utf8").trim().split("\n").map(JSON.parse);if(!events.some(e=>e.type==="tool_execution_end"&&e.toolName==="write"&&e.isError===false)||!events.some(e=>e.type==="agent_end"))process.exit(1)'\''
+    node -e '\''const fs=require("fs");const attempt=JSON.parse(fs.readFileSync("/work/worker-events.json","utf8"));if(attempt.harness!=="pi"||attempt.provider!=="ollama"||attempt.model!==process.env.MODEL||!attempt.sessionId||!attempt.finalText.trim()||attempt.authMode!=="local-none"||attempt.resume!==false||!attempt.events.some(e=>e.type==="tool_execution_end"&&e.toolName==="write"&&e.isError===false)||!attempt.events.some(e=>e.type==="agent_settled"&&e.aborted===false))process.exit(1)'\''
   ' >/dev/null
 worker_created=1
 for _ in $(seq 1 900); do
