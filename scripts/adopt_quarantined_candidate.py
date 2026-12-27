@@ -306,7 +306,7 @@ def adopt(args):
             completed_fd = os.open(export_root / "export-completed.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(completed_fd, "w", encoding="utf-8") as completed:
                 json.dump({"status": "checkpoint_created"}, completed)
-            print(f"Quarantined candidate ready for independent review: {Path(args.state_dir) / 'review-checkpoint.json'}")
+            print(f"Quarantined candidate awaits an authoritative controller claim: {Path(args.state_dir) / 'review-checkpoint.json'}")
             print("Publication remains fenced")
             preserve_export = False
         finally:

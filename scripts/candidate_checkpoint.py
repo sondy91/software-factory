@@ -108,7 +108,7 @@ def main():
                     type(provenance["restartCount"]) is not int or provenance["restartCount"] < 0):
                     raise ValueError("worker provenance does not match the candidate")
             checkpoint = {
-                "version": 1, "status": "awaiting_independent_review" if provenance else "awaiting_worker_provenance",
+                "version": 1, "status": "awaiting_controller_claim" if provenance else "awaiting_worker_provenance",
                 "candidateBinding": receipt, "workerProvenance": provenance,
                 "acceptanceCriteria": criteria, "unresolvedFindings": findings, "nextAction": action,
             }

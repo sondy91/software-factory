@@ -152,7 +152,7 @@ fi
 python3 - "$fixture/parent/state/review-checkpoint.json" "$head" <<'PYTEST'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as f: checkpoint = json.load(f)
-assert checkpoint['status'] == 'awaiting_independent_review'
+assert checkpoint['status'] == 'awaiting_controller_claim'
 assert checkpoint['candidateBinding']['candidate'] == sys.argv[2]
 assert checkpoint['candidateBinding']['test']['command'] == 'npm-test'
 assert checkpoint['candidateBinding']['test']['exitCode'] == 0
@@ -178,21 +178,38 @@ if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/p
   --candidate "$head" --checkpoint-sha256 "$digest"; then
   echo 'Unreviewed candidate unexpectedly passed the publication gate' >&2; exit 1
 fi
-python3 "$root/scripts/candidate_independent_review.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest" --verdict pass --reviewer fixture-reviewer
+if python3 "$root/scripts/candidate_independent_review.py" --state-dir "$fixture/parent/state" \
+  --candidate "$head" --checkpoint-sha256 "$digest" --verdict pass --reviewer fixture-reviewer; then
+  echo 'Unclaimed candidate unexpectedly accepted a review' >&2; exit 1
+fi
+[[ ! -e "$fixture/parent/state/independent-review.json" ]]
+# Simulate a legacy checkpoint to verify that unverified attestations remain fenced.
+cp -R "$fixture/parent/state" "$fixture/parent/state-legacy"
+python3 - "$fixture/parent/state-legacy/review-checkpoint.json" <<'PYTEST'
+import hashlib, json, sys
+path = sys.argv[1]
+with open(path, encoding='utf-8') as f: checkpoint = json.load(f)
+checkpoint.pop('checkpointSha256')
+checkpoint['status'] = 'awaiting_independent_review'
+checkpoint['checkpointSha256'] = hashlib.sha256(json.dumps(checkpoint, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+with open(path, 'w', encoding='utf-8') as f: json.dump(checkpoint, f)
+PYTEST
+legacy_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkpointSha256"])' "$fixture/parent/state-legacy/review-checkpoint.json")
+python3 "$root/scripts/candidate_independent_review.py" --state-dir "$fixture/parent/state-legacy" \
+  --candidate "$head" --checkpoint-sha256 "$legacy_digest" --verdict pass --reviewer fixture-reviewer
 if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
   --candidate "$head" --checkpoint-sha256 0000000000000000000000000000000000000000000000000000000000000000; then
   echo 'Wrong checkpoint digest unexpectedly passed the publication gate' >&2; exit 1
 fi
-if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest"; then
+if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state-legacy" \
+  --candidate "$head" --checkpoint-sha256 "$legacy_digest"; then
   echo 'Unverified reviewer attestation unexpectedly passed' >&2; exit 1
 fi
-if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
-  --candidate "$head" --checkpoint-sha256 "$digest" --approve "$digest"; then
+if python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state-legacy" \
+  --candidate "$head" --checkpoint-sha256 "$legacy_digest" --approve "$legacy_digest"; then
   echo 'Unverified reviewer attestation unexpectedly authorized a plan' >&2; exit 1
 fi
-[[ ! -e "$fixture/parent/state/publication-plan.json" ]]
+[[ ! -e "$fixture/parent/state-legacy/publication-plan.json" ]]
 if python3 "$root/scripts/import_verified_candidate.py" --state-dir "$fixture/parent/state" \
   --destination "$fixture/parent/clean" --candidate "$head" \
   --plan-sha256 0000000000000000000000000000000000000000000000000000000000000000; then
