@@ -51,6 +51,10 @@ docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
     node -e '\''require("fs").writeFileSync("/tmp/pi/models.json",JSON.stringify({providers:{ollama:{baseUrl:`http://${process.env.GATEWAY}:8788/v1`,api:"openai-completions",apiKey:"ollama",models:[{id:process.env.MODEL,maxTokens:512}]}}}))'\''
     node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-mcp -p "Reply exactly FACTORY_LOCAL_OK" > /work/result
     grep -qx FACTORY_LOCAL_OK /work/result
+    cd /work
+    node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --tools read,write --mode json -p "Use the write tool to create /work/fixture.txt containing the exact text FACTORY_PI_WRITE_OK with no punctuation. Then briefly report what you changed." > /work/worker-events.jsonl
+    test "$(cat /work/fixture.txt)" = "FACTORY_PI_WRITE_OK"
+    node -e '\''const fs=require("fs");const events=fs.readFileSync("/work/worker-events.jsonl","utf8").trim().split("\n").map(JSON.parse);if(!events.some(e=>e.type==="tool_execution_end"&&e.toolName==="write"&&e.isError===false)||!events.some(e=>e.type==="agent_end"))process.exit(1)'\''
   ' >/dev/null
 worker_created=1
 for _ in $(seq 1 900); do
