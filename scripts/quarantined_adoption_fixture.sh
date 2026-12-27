@@ -111,6 +111,16 @@ fi
 python3 "$root/scripts/candidate_publication_gate.py" --state-dir "$fixture/parent/state" \
   --candidate "$head" --checkpoint-sha256 "$digest" --approve "$digest"
 [[ -f "$fixture/parent/state/publication-plan.json" ]]
+plan=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["planSha256"])' "$fixture/parent/state/publication-plan.json")
+if python3 "$root/scripts/import_verified_candidate.py" --state-dir "$fixture/parent/state" \
+  --destination "$fixture/parent/clean-wrong" --candidate "$head" \
+  --plan-sha256 0000000000000000000000000000000000000000000000000000000000000000; then
+  echo 'Wrong plan digest unexpectedly imported a candidate' >&2; exit 1
+fi
+python3 "$root/scripts/import_verified_candidate.py" --state-dir "$fixture/parent/state" \
+  --destination "$fixture/parent/clean" --candidate "$head" --plan-sha256 "$plan"
+[[ $(gitclean -C "$fixture/parent/clean" rev-parse HEAD) == "$head" ]]
+[[ ! -e "$fixture/home/fsmonitor-ran" ]]
 mkdir -m 700 "$fixture/parent/cancel-state"
 touch "$fixture/parent/cancel-state/control.lock"
 python3 - "$fixture/parent/cancel-state" <<'PY'
