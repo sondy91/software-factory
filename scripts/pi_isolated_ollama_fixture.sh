@@ -53,7 +53,7 @@ docker run -d --pull=never --name "$worker" --network "$internal" --read-only \
     node /opt/pi/dist/bundle/cli.js --provider ollama --model "$MODEL" --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-mcp -p "Reply exactly FACTORY_LOCAL_OK" > /work/result
     grep -qx FACTORY_LOCAL_OK /work/result
     cd /work
-    printf %s "Use the write tool to create /work/fixture.txt containing the exact text FACTORY_PI_WRITE_OK with no punctuation. Then briefly report what you changed." | node /opt/pi_rpc_adapter.mjs > /work/worker-events.json
+    printf %s "Use the write tool to create /work/fixture.txt containing the exact text FACTORY_PI_WRITE_OK with no punctuation. Then use the write tool to create /work/.factory-worker-report.json with exactly this JSON: {\"issue\":\"AS-999\",\"status\":\"blocked\",\"summary\":\"Created synthetic fixture\",\"tests\":\"Not run\",\"improvement\":\"Controller verifies fixture\"}. Then briefly report what you changed." | node /opt/pi_rpc_adapter.mjs > /work/worker-events.json
     test "$(cat /work/fixture.txt)" = "FACTORY_PI_WRITE_OK"
     node -e '\''const fs=require("fs");const attempt=JSON.parse(fs.readFileSync("/work/worker-events.json","utf8"));if(attempt.harness!=="pi"||attempt.provider!=="ollama"||attempt.model!==process.env.MODEL||!attempt.sessionId||!attempt.finalText.trim()||attempt.authMode!=="local-none"||attempt.resume!==false||!attempt.events.some(e=>e.type==="tool_execution_end"&&e.toolName==="write"&&e.isError===false)||!attempt.events.some(e=>e.type==="agent_settled"&&e.aborted===false))process.exit(1)'\''
   ' >/dev/null
@@ -63,6 +63,9 @@ for _ in $(seq 1 900); do
   if [[ $running == false ]]; then
     status=$(docker inspect -f '{{.State.ExitCode}}' "$worker")
     if [[ $status != 0 ]]; then docker logs "$worker" >&2; docker logs "$gateway" >&2; echo 'Worker failed' >&2; exit 1; fi
+    FACTORY_RUN_TEST=1 elixir -r "$factory_root/scripts/factory_run.exs" -e \
+      'report = System.argv() |> hd() |> File.read!() |> JSON.decode!(); FactoryRun.validate_worker_report!(report, "AS-999")' \
+      "$fixture/work/.factory-worker-report.json"
     printf '%s\n' 'Pi isolated local-model fixture passed'
     exit 0
   fi
