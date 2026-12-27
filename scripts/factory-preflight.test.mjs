@@ -8,6 +8,7 @@ import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
+  finstrelTrackerPreflight,
   preflight,
   queueCandidates,
   reviewCheck,
@@ -56,6 +57,42 @@ function transitionIssue(overrides = {}) {
     ...overrides,
   });
 }
+
+test("Finstrel tracker preflight checks one selected issue and fails closed", async () => {
+  const finstrel = {
+    project: { id: "febd24ce-f329-488b-9680-172e43e28c09" },
+    team: { id: teamId },
+  };
+  const selected = issue(finstrel);
+  const result = await finstrelTrackerPreflight(issueId, token, async (_url, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    assert.match(query.trimStart(), /^query /);
+    assert.deepEqual(variables, { id: issueId, projectId: finstrel.project.id });
+    return reply([selected])();
+  });
+  assert.deepEqual(result, { issue: "AS-999", trackerEligible: true, reasons: [] });
+  for (const bad of [
+    issue({ ...finstrel, state: { name: "In Progress" } }),
+    issue({ ...finstrel, labels: { nodes: [], pageInfo: { hasNextPage: false } } }),
+    issue({ ...finstrel, description: "No criteria provided." }),
+    issue({ ...finstrel, assignee: null }),
+    issue({ ...finstrel, inverseRelations: { nodes: [], pageInfo: { hasNextPage: true } } }),
+  ]) {
+    assert.equal(
+      (await finstrelTrackerPreflight(issueId, token, reply([bad]))).trackerEligible,
+      false,
+    );
+  }
+  for (const bad of [
+    issue({ ...finstrel, project: { id: projectId } }),
+    issue({ ...finstrel, team: { id: issueId } }),
+  ]) {
+    await assert.rejects(
+      finstrelTrackerPreflight(issueId, token, reply([bad])),
+      /project and team/,
+    );
+  }
+});
 
 test("review check requires a run root before any write", async () => {
   await assert.rejects(

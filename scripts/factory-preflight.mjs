@@ -6,6 +6,7 @@ const PROJECT_SLUG = "software-factory-e5edc669c648";
 const PROJECT_ID = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const OWNER_ID = "5d1cde63-c19f-4de7-b168-031ea547bee4";
 const TEAM_ID = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
+const FINSTREL_PROJECT_ID = "febd24ce-f329-488b-9680-172e43e28c09";
 const OPT_IN_LABEL = "factory-eval";
 const TERMINAL_STATES = new Set(["Done", "Canceled", "Duplicate"]);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -25,6 +26,14 @@ const QUERY = `
   query FactoryEvaluationIssue($id: ID!, $projectSlug: String!) {
     issues(filter: {id: {eq: $id}, project: {slugId: {eq: $projectSlug}}}, first: 1) {
       nodes { ${DETAILS} }
+    }
+  }
+`;
+
+const FINSTREL_QUERY = `
+  query FactoryFinstrelIssue($id: ID!, $projectId: ID!) {
+    issues(filter: {id: {eq: $id}, project: {id: {eq: $projectId}}}, first: 1) {
+      nodes { ${DETAILS} project { id } team { id } }
     }
   }
 `;
@@ -479,6 +488,37 @@ export async function preflight(issueId, token, request = fetch, mode = "manual"
 
   const reasons = eligibility(issue, mode);
   return { issue: issue.identifier, eligible: reasons.length === 0, reasons };
+}
+
+// Read-only tracker check for a single Finstrel issue. This is not a claim,
+// repository verification, dispatch authorization, or publication gate.
+export async function finstrelTrackerPreflight(issueId, token, request = fetch) {
+  if (!UUID.test(issueId ?? "")) throw new Error("Pass the selected Finstrel issue UUID.");
+  const { nodes } = await readIssues(
+    FINSTREL_QUERY,
+    { id: issueId, projectId: FINSTREL_PROJECT_ID },
+    token,
+    request,
+  );
+  const [issue] = nodes;
+  if (
+    nodes.length !== 1 ||
+    issue?.id !== issueId.toLowerCase() ||
+    issue.project?.id !== FINSTREL_PROJECT_ID ||
+    issue.team?.id !== TEAM_ID ||
+    !/^AS-[0-9]+$/.test(issue.identifier ?? "")
+  )
+    throw new Error("The selected issue does not match the Finstrel project and team.");
+  const reasons = eligibility(issue, "manual");
+  if (
+    typeof issue.description !== "string" ||
+    Buffer.byteLength(issue.description) > 8_000 ||
+    !/^\s*(?:#{1,6}\s+)?Acceptance criteria\s*:?\s+\S/im.test(issue.description)
+  )
+    reasons.push(
+      "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
+    );
+  return { issue: issue.identifier, trackerEligible: reasons.length === 0, reasons };
 }
 
 function eligibility(issue, mode) {
