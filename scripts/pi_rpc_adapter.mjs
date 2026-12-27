@@ -16,19 +16,35 @@ export function runPi(child, prompt, timeoutMs = 90000, signal) {
       finalMessage;
     const events = [];
     let finished = false;
+    let completionError;
     const timer = setTimeout(() => finish(new Error("Pi attempt deadline exceeded")), timeoutMs);
-    const cancel = () => finish(new Error("Pi attempt cancelled"));
+    const cancel = () => {
+      const error = new Error("Pi attempt cancelled");
+      if (finished) completionError = error;
+      else finish(error);
+    };
     function finish(error, result) {
       if (finished) return;
       finished = true;
+      completionError = error;
       clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
+      let settled = false;
+      let killTimer;
+      let uncertainTimer;
+      function settle(stopError) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(uncertainTimer);
+        signal?.removeEventListener("abort", cancel);
+        if (stopError || completionError) reject(stopError || completionError);
+        else resolve(result);
+      }
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return settle();
+      child.once("exit", () => settle());
       child.kill("SIGTERM");
-      const killTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
-      killTimer.unref();
-      child.once("exit", () => clearTimeout(killTimer));
-      if (error) reject(error);
-      else resolve(result);
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
+      uncertainTimer = setTimeout(() => settle(new Error("Pi termination is uncertain")), 5000);
     }
     function send(message) {
       child.stdin.write(JSON.stringify(message) + "\n");
@@ -53,6 +69,7 @@ export function runPi(child, prompt, timeoutMs = 90000, signal) {
         if (!event || typeof event !== "object" || Array.isArray(event))
           return finish(new Error("invalid Pi RPC event"));
         if (event.type === "response" && event.id === "factory-state") {
+          if (sessionId) return finish(new Error("duplicate Pi session response"));
           if (
             !event.success ||
             typeof event.data?.sessionId !== "string" ||
@@ -63,6 +80,7 @@ export function runPi(child, prompt, timeoutMs = 90000, signal) {
           sessionId = event.data.sessionId;
           send({ id: "factory-prompt", type: "prompt", message: prompt });
         } else if (event.type === "response" && event.id === "factory-prompt") {
+          if (!sessionId || accepted) return finish(new Error("unexpected Pi prompt response"));
           if (!event.success || event.data?.disposition !== "started")
             return finish(new Error("Pi prompt was not started"));
           accepted = true;

@@ -69,4 +69,47 @@ test("cancellation fails the attempt instead of accepting a later result", async
   const attempt = runPi(child, "synthetic prompt", 2000, controller.signal);
   controller.abort();
   await assert.rejects(attempt, /cancelled/);
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+});
+
+test("successful completion waits for the Pi process to exit", async () => {
+  const child = fake(`
+    if(request.type==='get_state') process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),150));
+    ${state}
+    if(request.type==='prompt') {
+      emit({type:'response',id:request.id,success:true,data:{disposition:'started'}});
+      emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'done'}]}});
+      emit({type:'agent_settled',aborted:false});
+    }`);
+  await runPi(child, "synthetic prompt", 2000);
+  assert.equal(child.exitCode, 0);
+});
+
+test("duplicate session responses cannot start another prompt", async () => {
+  const child = fake(`if(request.type==='get_state') {
+    const response={type:'response',id:request.id,success:true,data:{sessionId:'native-session'}};
+    emit(response); emit(response);
+  }`);
+  await assert.rejects(runPi(child, "synthetic prompt", 2000), /duplicate Pi session/);
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+});
+
+test("cancellation during shutdown overrides a settled response", async () => {
+  const child = fake(`
+    if(request.type==='get_state') process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),150));
+    ${state}
+    if(request.type==='prompt') {
+      emit({type:'response',id:request.id,success:true,data:{disposition:'started'}});
+      emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'done'}]}});
+      emit({type:'agent_settled',aborted:false});
+    }`);
+  const controller = new AbortController();
+  const attempt = runPi(child, "synthetic prompt", 2000, controller.signal);
+  let observed = "";
+  child.stdout.on("data", (data) => {
+    observed += data.toString();
+    if (observed.includes("agent_settled")) controller.abort();
+  });
+  await assert.rejects(attempt, /cancelled/);
+  assert.equal(child.exitCode, 0);
 });
