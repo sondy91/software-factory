@@ -65,7 +65,8 @@ def require_stopped_worker(context, container_id, workspace, project, repo, issu
             "com.softwarefactory.issue": issue,
             "com.softwarefactory.base": base,
         }
-        labels = container.get("Config", {}).get("Labels") or {}
+        config = container.get("Config", {})
+        labels = config.get("Labels") or {}
         mounts = container.get("Mounts", [])
         valid_mount = (
             len(mounts) == 1
@@ -193,12 +194,20 @@ def export_bundle(workspace, output_dir, context):
         container = records[0] if len(records) == 1 else {}
         host = container.get("HostConfig", {})
         state = container.get("State", {})
-        labels = container.get("Config", {}).get("Labels") or {}
+        config = container.get("Config", {})
+        labels = config.get("Labels") or {}
         mounts = container.get("Mounts", [])
         valid_mounts = (len(mounts) == 1 and mounts[0].get("Type") == "bind" and
                         mounts[0].get("Destination") == "/work" and mounts[0].get("RW") is False and
                         os.path.realpath(mounts[0].get("Source", "")) == os.path.realpath(workspace))
+        env_items = config.get("Env") or []
+        env_keys = [item.split("=", 1)[0] for item in env_items if isinstance(item, str) and "=" in item]
+        allowed_env = {"PATH", "NODE_VERSION", "YARN_VERSION", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"}
+        valid_env = (len(env_keys) == len(env_items) == len(set(env_keys)) and set(env_keys) <= allowed_env and
+                     "HOME=/tmp" in env_items and "GIT_CONFIG_NOSYSTEM=1" in env_items and
+                     "GIT_CONFIG_GLOBAL=/dev/null" in env_items)
         valid = (container.get("Id") == container_id and container.get("Image") == IMAGE and
+                 config.get("User") == "worker" and valid_env and
                  labels.get("com.softwarefactory.quarantine-export") == export_id and
                  state.get("Status") == "exited" and state.get("Running") is False and
                  state.get("ExitCode") == 0 and host.get("NetworkMode") == "none" and
