@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 import isolated_candidate_verify
-from adopt_quarantined_candidate import bounded_export
+import adopt_quarantined_candidate
+from adopt_quarantined_candidate import bounded_export, require_stopped_worker
 from reconcile_quarantine_export import main as reconcile_export
 
 
@@ -26,6 +27,83 @@ class ExportTest(unittest.TestCase):
         bounded_export([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'fixture')"], self.env, self.output)
         self.assertEqual(self.output.read_bytes(), b"fixture")
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+
+    def test_pi_worker_mounts_must_match_exact_read_only_runtime(self):
+        root = Path(self.temp.name)
+        workspace, package, adapter = root / "work", root / "pi", root / "adapter.mjs"
+        workspace.mkdir()
+        package.mkdir()
+        adapter.write_text("fixture", encoding="utf-8")
+        container_id = "a" * 64
+        labels = {
+            "com.softwarefactory.run": "r",
+            "com.softwarefactory.project": "p",
+            "com.softwarefactory.repository": "repo",
+            "com.softwarefactory.issue": "i",
+            "com.softwarefactory.base": "base",
+        }
+        mounts = [
+            {"Type": "bind", "Destination": "/work", "Source": str(workspace), "RW": True},
+            {"Type": "bind", "Destination": "/opt/pi", "Source": str(package), "RW": False},
+            {"Type": "bind", "Destination": "/opt/pi_rpc_adapter.mjs", "Source": str(adapter), "RW": False},
+        ]
+        container = {
+            "Id": container_id, "Image": isolated_candidate_verify.IMAGE, "RestartCount": 0,
+            "Config": {"Labels": labels, "User": "worker", "Env": ["HOME=/tmp", "PI_CODING_AGENT_DIR=/tmp/pi"]},
+            "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+                           "CapAdd": None, "SecurityOpt": ["no-new-privileges"],
+                           "PortBindings": {}, "PublishAllPorts": False, "Devices": [],
+                           "DeviceRequests": None, "PidMode": "", "IpcMode": "private",
+                           "Memory": 3 * 1024 * 1024 * 1024, "PidsLimit": 256,
+                           "NanoCpus": 2000000000, "NetworkMode": "fixture-internal"},
+            "NetworkSettings": {"Networks": {"fixture-internal": {}}},
+            "Mounts": mounts, "State": {"Running": False, "Status": "exited", "ExitCode": 0,
+                                        "OOMKilled": False, "Error": "", "StartedAt": "start", "FinishedAt": "end"},
+        }
+        network = {"Name": "fixture-internal", "Internal": True}
+        response = lambda *args: mock.Mock(returncode=0, stdout=json.dumps([network if "network" in args else container]))
+        with mock.patch.object(adopt_quarantined_candidate, "PI_PACKAGE", package), \
+             mock.patch.object(adopt_quarantined_candidate, "PI_ADAPTER", adapter), \
+             mock.patch.object(adopt_quarantined_candidate, "docker", side_effect=response):
+            call = lambda harness: require_stopped_worker("ctx", container_id, workspace, "p", "repo", "i", "base", "r", harness)
+            self.assertEqual(call("pi"), ("start", "end", 0))
+            with self.assertRaises(ValueError):
+                call("fixture")
+            mounts[1]["RW"] = True
+            with self.assertRaises(ValueError):
+                call("pi")
+            mounts[1]["RW"] = False
+            mounts[2]["Source"] = str(root / "other.mjs")
+            with self.assertRaises(ValueError):
+                call("pi")
+            mounts[2]["Source"] = str(adapter)
+            mounts.append({"Type": "bind", "Destination": "/extra", "Source": str(root), "RW": False})
+            with self.assertRaises(ValueError):
+                call("pi")
+            mounts.pop()
+            container["Config"]["Env"].append("LINEAR_API_KEY=synthetic")
+            with self.assertRaises(ValueError):
+                call("pi")
+            container["Config"]["Env"].pop()
+            network["Internal"] = False
+            with self.assertRaises(ValueError):
+                call("pi")
+            network["Internal"] = True
+            container["Image"] = "sha256:" + "f" * 64
+            with self.assertRaises(ValueError):
+                call("pi")
+            container["Image"] = isolated_candidate_verify.IMAGE
+            container["HostConfig"]["ReadonlyRootfs"] = False
+            with self.assertRaises(ValueError):
+                call("pi")
+            container["HostConfig"]["ReadonlyRootfs"] = True
+            container["HostConfig"]["SecurityOpt"].append("seccomp=unconfined")
+            with self.assertRaises(ValueError):
+                call("pi")
+            container["HostConfig"]["SecurityOpt"].pop()
+            container["HostConfig"]["IpcMode"] = "container:other"
+            with self.assertRaises(ValueError):
+                call("pi")
 
     def test_oversized_output_is_rejected(self):
         original = isolated_candidate_verify.MAX_BUNDLE

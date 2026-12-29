@@ -25,6 +25,8 @@ import isolated_candidate_verify
 
 
 CONTAINER = re.compile(r"[0-9a-f]{64}\Z")
+PI_PACKAGE = Path("/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent")
+PI_ADAPTER = Path(__file__).resolve().with_name("pi_rpc_adapter.mjs")
 
 
 def docker_env():
@@ -48,7 +50,7 @@ def local_context():
     return context
 
 
-def require_stopped_worker(context, container_id, workspace, project, repo, issue, base, run_id):
+def require_stopped_worker(context, container_id, workspace, project, repo, issue, base, run_id, harness="fixture"):
     if not CONTAINER.fullmatch(container_id):
         raise ValueError("worker container ID must be a full SHA-256")
     observed = docker("--context", context, "inspect", container_id)
@@ -68,13 +70,50 @@ def require_stopped_worker(context, container_id, workspace, project, repo, issu
         config = container.get("Config", {})
         labels = config.get("Labels") or {}
         mounts = container.get("Mounts", [])
-        valid_mount = (
-            len(mounts) == 1
-            and mounts[0].get("Type") == "bind"
-            and mounts[0].get("Destination") == "/work"
-            and mounts[0].get("RW") is True
-            and os.path.realpath(mounts[0].get("Source", "")) == str(workspace.resolve())
-        )
+        expected_mounts = {"/work": (str(workspace.resolve()), True)}
+        if harness == "pi":
+            if PI_PACKAGE.is_symlink() or not PI_PACKAGE.is_dir() or PI_ADAPTER.is_symlink() or not PI_ADAPTER.is_file():
+                raise ValueError("worker container Pi runtime is unavailable or unsafe")
+            expected_mounts.update({
+                "/opt/pi": (str(PI_PACKAGE.resolve()), False),
+                "/opt/pi_rpc_adapter.mjs": (str(PI_ADAPTER.resolve()), False),
+            })
+            host = container.get("HostConfig", {})
+            env_items = config.get("Env") or []
+            env_keys = [item.split("=", 1)[0] for item in env_items if isinstance(item, str) and "=" in item]
+            allowed_env = {"PATH", "NODE_VERSION", "YARN_VERSION", "HOME", "PI_CODING_AGENT_DIR", "GATEWAY", "MODEL", "HOST_IP"}
+            network = host.get("NetworkMode")
+            networks = (container.get("NetworkSettings") or {}).get("Networks") or {}
+            if (container.get("Image") != IMAGE or config.get("User") != "worker" or
+                host.get("ReadonlyRootfs") is not True or host.get("Privileged") is not False or
+                "ALL" not in (host.get("CapDrop") or []) or host.get("CapAdd") or
+                set(host.get("SecurityOpt") or []) != {"no-new-privileges"} or
+                host.get("PortBindings") not in (None, {}) or host.get("PublishAllPorts") is not False or
+                host.get("Devices") not in (None, []) or host.get("DeviceRequests") not in (None, []) or
+                host.get("PidMode") not in (None, "") or host.get("IpcMode") not in (None, "", "private") or
+                host.get("Memory") != 3 * 1024 * 1024 * 1024 or host.get("PidsLimit") != 256 or
+                host.get("NanoCpus") != 2000000000 or
+                len(env_keys) != len(env_items) or len(env_keys) != len(set(env_keys)) or
+                not set(env_keys) <= allowed_env or "HOME=/tmp" not in env_items or
+                "PI_CODING_AGENT_DIR=/tmp/pi" not in env_items or
+                not isinstance(network, str) or not network or set(networks) != {network}):
+                raise ValueError("worker container Pi isolation configuration is uncertain")
+            observed_network = docker("--context", context, "network", "inspect", network)
+            if observed_network.returncode:
+                raise ValueError("worker container Pi network is unavailable")
+            network_records = json.loads(observed_network.stdout)
+            if (len(network_records) != 1 or network_records[0].get("Name") != network or
+                network_records[0].get("Internal") is not True):
+                raise ValueError("worker container Pi network is not internal")
+        elif harness != "fixture":
+            raise ValueError("worker container harness is unsupported")
+        valid_mount = len(mounts) == len(expected_mounts) and all(
+            mount.get("Type") == "bind"
+            and mount.get("Destination") in expected_mounts
+            and mount.get("RW") is expected_mounts[mount["Destination"]][1]
+            and os.path.realpath(mount.get("Source", "")) == expected_mounts[mount["Destination"]][0]
+            for mount in mounts
+        ) and {mount.get("Destination") for mount in mounts} == set(expected_mounts)
         if (
             container.get("Id") != container_id
             or state.get("Running") is not False
@@ -91,7 +130,7 @@ def require_stopped_worker(context, container_id, workspace, project, repo, issu
         if not isinstance(started, str) or not isinstance(finished, str) or not started or not finished or type(container.get("RestartCount")) is not int:
             raise ValueError("worker container lifecycle evidence is unavailable")
         return (started, finished, container.get("RestartCount"))
-    except (ValueError, TypeError, KeyError, IndexError) as error:
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         if isinstance(error, ValueError) and "worker container" in str(error):
             raise
         raise ValueError("worker container state is uncertain") from None
@@ -245,7 +284,7 @@ def adopt(args):
     if not handoff.is_absolute() or handoff.is_symlink() or not handoff.is_file():
         raise ValueError("handoff must be an absolute regular file")
     context = local_context()
-    stopped = require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id)
+    stopped = require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id, args.harness)
     export_root = Path(tempfile.mkdtemp(prefix="factory-quarantine-export-", dir=str(Path(args.state_dir).parent)))
     os.chmod(export_root, 0o700)
     (export_root / "control.lock").touch(mode=0o600, exist_ok=False)
@@ -254,7 +293,7 @@ def adopt(args):
     preserve_export = True
     try:
         bundle = export_bundle(str(workspace.resolve()), str(out), context)
-        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id) != stopped:
+        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id, args.harness) != stopped:
             raise ValueError("worker lifecycle changed during export; reconcile before continuing")
         verify_args = argparse.Namespace(
             bundle=str(bundle),
@@ -267,7 +306,7 @@ def adopt(args):
             test="npm-test",
         )
         isolated_candidate_verify.verify(verify_args)
-        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id) != stopped:
+        if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id, args.harness) != stopped:
             raise ValueError("worker lifecycle changed during verification; reconcile before continuing")
         provenance = {
             "version": 1,
@@ -324,6 +363,7 @@ def main():
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--worker-container", required=True, help="Stopped worker container ID")
     parser.add_argument("--run-id", required=True, help="Controller-recorded run ID")
+    parser.add_argument("--harness", choices=["fixture", "pi"], default="fixture")
     args = parser.parse_args()
     try:
         adopt(args)
