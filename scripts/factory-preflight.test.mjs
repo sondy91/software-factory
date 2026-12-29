@@ -71,10 +71,21 @@ test("Finstrel tracker preflight checks one selected issue and fails closed", as
     return reply([selected])();
   });
   assert.deepEqual(result, { issue: "AS-999", trackerEligible: true, reasons: [] });
+  const checklist = issue({
+    ...finstrel,
+    description: "## Acceptance criteria\n- [ ] Verify the synthetic fixture.\n\n## Notes\nNone.",
+  });
+  assert.equal(
+    (await finstrelTrackerPreflight(issueId, token, reply([checklist]))).trackerEligible,
+    true,
+  );
   for (const bad of [
     issue({ ...finstrel, state: { name: "In Progress" } }),
     issue({ ...finstrel, labels: { nodes: [], pageInfo: { hasNextPage: false } } }),
     issue({ ...finstrel, description: "No criteria provided." }),
+    issue({ ...finstrel, description: "## Acceptance criteria\n\n## Notes\nUnrelated text." }),
+    issue({ ...finstrel, description: "## Acceptance criteria\n- [ ]\n## Notes\nOther text." }),
+    issue({ ...finstrel, description: "Acceptance criteriaMissing: not a heading." }),
     issue({ ...finstrel, assignee: null }),
     issue({ ...finstrel, inverseRelations: { nodes: [], pageInfo: { hasNextPage: true } } }),
   ]) {
@@ -300,6 +311,7 @@ test("selected queue preflight rejects a label removal, status change and unreso
     [issue(), false],
     [issue({ labels, state: { name: "In Progress" } }), false],
     [issue({ labels, inverseRelations: blocked }), false],
+    [issue({ labels, description: "## Acceptance criteria\n\n## Notes\nOther text." }), false],
   ]) {
     assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
   }

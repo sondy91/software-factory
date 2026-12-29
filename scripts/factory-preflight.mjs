@@ -490,6 +490,29 @@ export async function preflight(issueId, token, request = fetch, mode = "manual"
   return { issue: issue.identifier, eligible: reasons.length === 0, reasons };
 }
 
+function hasAcceptanceCriteria(description) {
+  if (typeof description !== "string" || Buffer.byteLength(description) > 8_000) return false;
+  const lines = description.split(/\r?\n/);
+  const heading = /^[ \t]*(?:#{1,6}[ \t]+)?Acceptance criteria(?:[ \t]*:[ \t]*|[ \t]+|$)(.*)$/i;
+  for (let index = 0; index < lines.length; index++) {
+    const match = heading.exec(lines[index]);
+    if (!match) continue;
+    const contents = [match[1]];
+    for (
+      let next = index + 1;
+      next < lines.length && !/^[ \t]*#{1,6}[ \t]+/.test(lines[next]);
+      next++
+    ) {
+      contents.push(lines[next]);
+    }
+    return contents.some((line) => {
+      const text = line.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]*(?:\[[ xX]\][ \t]*)?/, "").trim();
+      return /[\p{L}\p{N}]/u.test(text);
+    });
+  }
+  return false;
+}
+
 // Read-only tracker check for a single Finstrel issue. This is not a claim,
 // repository verification, dispatch authorization, or publication gate.
 export async function finstrelTrackerPreflight(issueId, token, request = fetch) {
@@ -510,11 +533,7 @@ export async function finstrelTrackerPreflight(issueId, token, request = fetch) 
   )
     throw new Error("The selected issue does not match the Finstrel project and team.");
   const reasons = eligibility(issue, "manual");
-  if (
-    typeof issue.description !== "string" ||
-    Buffer.byteLength(issue.description) > 8_000 ||
-    !/^\s*(?:#{1,6}\s+)?Acceptance criteria\s*:?\s+\S/im.test(issue.description)
-  )
+  if (!hasAcceptanceCriteria(issue.description))
     reasons.push(
       "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
     );
@@ -533,12 +552,7 @@ function eligibility(issue, mode) {
   if (typeof issue.description !== "string" || !issue.description.trim()) {
     reasons.push("Issue must have a description. Review its acceptance criteria separately.");
   }
-  if (
-    mode === "queue" &&
-    (typeof issue.description !== "string" ||
-      Buffer.byteLength(issue.description) > 8_000 ||
-      !/^\s*(?:#{1,6}\s+)?Acceptance criteria\s*:?\s+\S/im.test(issue.description))
-  ) {
+  if (mode === "queue" && !hasAcceptanceCriteria(issue.description)) {
     reasons.push(
       "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
     );
