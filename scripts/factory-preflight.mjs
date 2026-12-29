@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 
 const PROJECT_SLUG = "software-factory-e5edc669c648";
@@ -516,7 +517,7 @@ function hasAcceptanceCriteria(description) {
 
 // Read-only tracker check for a single Finstrel issue. This is not a claim,
 // repository verification, dispatch authorization, or publication gate.
-export async function finstrelTrackerPreflight(issueId, token, request = fetch) {
+async function finstrelTrackerDetails(issueId, token, request) {
   if (!UUID.test(issueId ?? "")) throw new Error("Pass the selected Finstrel issue UUID.");
   const { nodes } = await readIssues(
     FINSTREL_QUERY,
@@ -538,7 +539,44 @@ export async function finstrelTrackerPreflight(issueId, token, request = fetch) 
     reasons.push(
       "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
     );
+  return { issue, reasons };
+}
+
+export async function finstrelTrackerPreflight(issueId, token, request = fetch) {
+  const { issue, reasons } = await finstrelTrackerDetails(issueId, token, request);
   return { issue: issue.identifier, trackerEligible: reasons.length === 0, reasons };
+}
+
+function finstrelCriteria(description) {
+  const lines = description.replaceAll("\r\n", "\n").split("\n");
+  const headings = lines.flatMap((line, index) => {
+    const match = /^ {0,3}(#{1,6})[ \t]+Acceptance criteria[ \t]*:?[ \t]*$/i.exec(line);
+    return match ? [{ index, level: match[1].length }] : [];
+  });
+  if (headings.length !== 1)
+    throw new Error("Finstrel acceptance criteria must use one checklist heading.");
+  const items = [];
+  for (const line of lines.slice(headings[0].index + 1)) {
+    const heading = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(line);
+    if (heading) {
+      if (heading[1].length <= headings[0].level) break;
+      throw new Error("Finstrel acceptance criteria must not contain nested headings.");
+    }
+    if (!line.trim()) continue;
+    if (/^[ \t]+(?:[-*+]|\d+[.)])[ \t]+/.test(line))
+      throw new Error("Finstrel acceptance criteria must not contain nested lists.");
+    const bullet = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(\S.*)$/.exec(line);
+    if (bullet) items.push(bullet[1].replace(/^\[[ xX]\][ \t]*/, "").trim());
+    else if (items.length && /^[ \t]+\S/.test(line)) items[items.length - 1] += " " + line.trim();
+    else throw new Error("Finstrel acceptance criteria must be an unambiguous checklist.");
+  }
+  if (
+    !items.length ||
+    items.length > 20 ||
+    items.some((item) => !item || Buffer.byteLength(item) > 2000)
+  )
+    throw new Error("Finstrel acceptance checklist is missing or too large.");
+  return items;
 }
 
 function readFinstrelMain() {
@@ -580,9 +618,12 @@ export async function finstrelTargetPreflight(
     !/^AS-[0-9]+$/.test(target?.issueKey ?? "")
   )
     throw new Error("Invalid Finstrel repository, base, or selected issue.");
-  const tracker = await finstrelTrackerPreflight(target.issueId, token, request);
-  if (!tracker.trackerEligible || tracker.issue !== target.issueKey)
+  const tracker = await finstrelTrackerDetails(target.issueId, token, request);
+  if (tracker.reasons.length || tracker.issue.identifier !== target.issueKey)
     throw new Error("The selected Finstrel issue is not eligible or does not match.");
+  const criteriaSha256 = createHash("sha256")
+    .update(JSON.stringify(finstrelCriteria(tracker.issue.description)))
+    .digest("hex");
   const remoteBase = await readMain();
   if (remoteBase !== target.baseSha)
     throw new Error("Finstrel main changed or could not be verified; refresh before claiming.");
@@ -590,10 +631,11 @@ export async function finstrelTargetPreflight(
     project: FINSTREL_PROJECT_ID,
     owner: OWNER_ID,
     issueId: target.issueId.toLowerCase(),
-    issue: tracker.issue,
+    issue: tracker.issue.identifier,
     repo: FINSTREL_REPO,
     base: "main",
     baseSha: remoteBase,
+    criteriaSha256,
   };
 }
 

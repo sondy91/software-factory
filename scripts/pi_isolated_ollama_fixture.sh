@@ -53,6 +53,7 @@ cat > "$fixture/handoff.json" <<'JSON'
 {"acceptanceCriteria":["Write a synthetic fixture file"],"unresolvedFindings":[],"nextAction":"Independent review"}
 JSON
 factory_claim_acquire "$fixture/claims" "$issue" "$fixture/work" "$$"
+factory_claim_bind_run "$fixture/claims/$issue" "$run_id"
 if factory_claim_acquire "$fixture/claims" "$issue" "$fixture/work" "$$" 2>/dev/null; then
   echo 'Duplicate synthetic claim unexpectedly succeeded' >&2; exit 1
 fi
@@ -150,6 +151,12 @@ assert checkpoint["workerProvenance"]["status"] == "observed_stopped"
 assert checkpoint["workerProvenance"]["version"] == 2
 assert checkpoint["workerProvenance"]["harness"] == "pi"
 assert checkpoint["workerProvenance"]["issueKey"] == "AS-999"
+PYTEST
+    [[ $(cat "$fixture/claims/$issue/run-id") == "$run_id" ]]
+    python3 - "$fixture/state/review-checkpoint.json" "$run_id" <<'PYTEST'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f: checkpoint = json.load(f)
+assert checkpoint["workerProvenance"]["runId"] == sys.argv[2]
 PYTEST
     cp -R "$fixture/state" "$fixture/state-report-tamper"
     rm "$fixture/state-report-tamper/review-checkpoint.json"

@@ -118,6 +118,8 @@ test("Finstrel target preflight binds selected eligible issue to the verified re
   const selected = issue({
     project: { id: "febd24ce-f329-488b-9680-172e43e28c09" },
     team: { id: teamId },
+    description:
+      "## Acceptance criteria\n- Verify fixture.\n- [ ] Report result.\n  Include evidence.\n## Notes\nIgnore this.",
   });
   const checked = await finstrelTargetPreflight(target, token, reply([selected]), () => sha);
   assert.deepEqual(checked, {
@@ -128,6 +130,9 @@ test("Finstrel target preflight binds selected eligible issue to the verified re
     repo: target.repo,
     base: "main",
     baseSha: sha,
+    criteriaSha256: createHash("sha256")
+      .update(JSON.stringify(["Verify fixture.", "Report result. Include evidence."]))
+      .digest("hex"),
   });
   for (const wrong of [
     { repo: "sondy91/software-factory" },
@@ -143,6 +148,18 @@ test("Finstrel target preflight binds selected eligible issue to the verified re
     finstrelTargetPreflight(target, token, reply([selected]), () => "b".repeat(40)),
     /main changed/,
   );
+  for (const description of [
+    "Acceptance criteria: inline only",
+    "## Acceptance criteria\n- First\n### Hidden requirement\n- Other",
+    "## Acceptance criteria\n- First\n  - Nested requirement",
+    "## Acceptance criteria\n- First\nUnindented prose",
+    "## Acceptance criteria\n- First\n## Acceptance criteria\n- Second",
+  ]) {
+    await assert.rejects(
+      finstrelTargetPreflight(target, token, reply([{ ...selected, description }]), () => sha),
+      /acceptance criteria|acceptance checklist/i,
+    );
+  }
   await assert.rejects(
     finstrelTargetPreflight(
       target,
