@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Experimental single-model gateway for disposable isolated worker fixtures.
 
-Only POST /v1/chat/completions reaches the fixed host Ollama endpoint. This is
-not enabled for Factory dispatch and does not provide a security boundary by
-itself; network isolation must prevent the worker from reaching the host.
+Only selected model inference endpoints reach the fixed host Ollama endpoint.
+This is not enabled for Factory dispatch and does not provide a security
+boundary by itself; network isolation must prevent direct host access.
 """
 import argparse
 import http.client
@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(10)
 
     def do_POST(self):
-        if self.path != "/v1/chat/completions":
+        if self.path not in ("/v1/chat/completions", "/v1/responses"):
             self.send_error(404)
             return
         length = self.headers.get("Content-Length", "")
@@ -39,11 +39,13 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(int(length)))
             if not isinstance(payload, dict) or payload.get("model") != self.model:
                 raise ValueError("model not allowed")
-            limits = [payload[key] for key in ("max_tokens", "max_completion_tokens") if key in payload]
+            limits = [payload[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in payload]
             if any(type(limit) is not int or not 1 <= limit <= MAX_OUTPUT_TOKENS for limit in limits):
                 raise ValueError("invalid token limit")
-            payload.pop("max_completion_tokens", None)
-            payload["max_tokens"] = min(limits, default=MAX_OUTPUT_TOKENS)
+            for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+                payload.pop(key, None)
+            limit_key = "max_output_tokens" if self.path == "/v1/responses" else "max_tokens"
+            payload[limit_key] = min(limits, default=MAX_OUTPUT_TOKENS)
             body = json.dumps(payload).encode("utf-8")
         except (ValueError, UnicodeError):
             self.send_error(400)
@@ -51,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
 
         connection = http.client.HTTPConnection(self.upstream_host, self.upstream_port, timeout=60)
         try:
-            connection.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
+            connection.request("POST", self.path, body, {"Content-Type": "application/json"})
             response = connection.getresponse()
             self.send_response(response.status)
             self.send_header("Content-Type", response.getheader("Content-Type", "application/json"))

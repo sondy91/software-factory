@@ -59,6 +59,12 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(Upstream.requests[-1][1]["max_tokens"], 512)
         self.assertNotIn("max_completion_tokens", Upstream.requests[-1][1])
+        status, _ = self.request("/v1/responses", {"model": "local-model", "input": "synthetic"})
+        self.assertEqual(status, 200)
+        path, payload, authorization = Upstream.requests[-1]
+        self.assertEqual(path, "/v1/responses")
+        self.assertEqual(payload["max_output_tokens"], 1024)
+        self.assertIsNone(authorization)
 
     def test_rejects_other_endpoints_models_and_unbounded_output(self):
         for path, body, expected in [
@@ -67,6 +73,9 @@ class GatewayTest(unittest.TestCase):
             ("/v1/chat/completions", {"model": "other"}, 400),
             ("/v1/chat/completions", {"model": "local-model", "max_tokens": 1025}, 400),
             ("/v1/chat/completions", {"model": "local-model", "max_completion_tokens": 999999}, 400),
+            ("/v1/responses", {"model": "other"}, 400),
+            ("/v1/responses", {"model": "local-model", "max_output_tokens": 1025}, 400),
+            ("/v1/responses?x=1", {"model": "local-model"}, 404),
         ]:
             with self.subTest(path=path, body=body):
                 self.assertEqual(self.request(path, body)[0], expected)
