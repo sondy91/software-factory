@@ -8,6 +8,7 @@ import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
+  finstrelTargetPreflight,
   finstrelTrackerPreflight,
   preflight,
   queueCandidates,
@@ -103,6 +104,60 @@ test("Finstrel tracker preflight checks one selected issue and fails closed", as
       /project and team/,
     );
   }
+});
+
+test("Finstrel target preflight binds selected eligible issue to the verified repository and base", async () => {
+  const sha = "a".repeat(40);
+  const target = {
+    issueId,
+    issueKey: "AS-999",
+    repo: "sondy91/finstrel",
+    base: "main",
+    baseSha: sha,
+  };
+  const selected = issue({
+    project: { id: "febd24ce-f329-488b-9680-172e43e28c09" },
+    team: { id: teamId },
+  });
+  const checked = await finstrelTargetPreflight(target, token, reply([selected]), () => sha);
+  assert.deepEqual(checked, {
+    project: selected.project.id,
+    owner: selected.assignee.id,
+    issueId,
+    issue: "AS-999",
+    repo: target.repo,
+    base: "main",
+    baseSha: sha,
+  });
+  for (const wrong of [
+    { repo: "sondy91/software-factory" },
+    { base: "other" },
+    { baseSha: "bad" },
+    { issueKey: "AS-998" },
+  ]) {
+    await assert.rejects(
+      finstrelTargetPreflight({ ...target, ...wrong }, token, reply([selected]), () => sha),
+    );
+  }
+  await assert.rejects(
+    finstrelTargetPreflight(target, token, reply([selected]), () => "b".repeat(40)),
+    /main changed/,
+  );
+  await assert.rejects(
+    finstrelTargetPreflight(
+      target,
+      token,
+      reply([{ ...selected, state: { name: "In Progress" } }]),
+      () => sha,
+    ),
+    /not eligible/,
+  );
+  await assert.rejects(
+    finstrelTargetPreflight(target, token, reply([selected]), () => {
+      throw new Error("offline");
+    }),
+    /offline/,
+  );
 });
 
 test("review check requires a run root before any write", async () => {

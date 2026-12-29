@@ -7,6 +7,7 @@ const PROJECT_ID = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const OWNER_ID = "5d1cde63-c19f-4de7-b168-031ea547bee4";
 const TEAM_ID = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
 const FINSTREL_PROJECT_ID = "febd24ce-f329-488b-9680-172e43e28c09";
+const FINSTREL_REPO = "sondy91/finstrel";
 const OPT_IN_LABEL = "factory-eval";
 const TERMINAL_STATES = new Set(["Done", "Canceled", "Duplicate"]);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -540,6 +541,62 @@ export async function finstrelTrackerPreflight(issueId, token, request = fetch) 
   return { issue: issue.identifier, trackerEligible: reasons.length === 0, reasons };
 }
 
+function readFinstrelMain() {
+  const env = {
+    PATH: process.env.PATH || "/usr/bin:/bin",
+    HOME: process.env.HOME || "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+  };
+  if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
+  try {
+    const output = execFileSync(
+      "git",
+      ["ls-remote", "--refs", "git@github.com:sondy91/finstrel.git", "refs/heads/main"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000, env },
+    );
+    const match = /^([0-9a-f]{40})\trefs\/heads\/main\n?$/.exec(output);
+    if (match) return match[1];
+  } catch {
+    // Do not expose transport output or credentials.
+  }
+  throw new Error("Cannot verify Finstrel main; no dispatch is authorized.");
+}
+
+// Read-only target check. Call again after acquiring an exclusive claim;
+// this alone does not claim, launch a worker, or authorize publication.
+export async function finstrelTargetPreflight(
+  target,
+  token,
+  request = fetch,
+  readMain = readFinstrelMain,
+) {
+  if (
+    target?.repo !== FINSTREL_REPO ||
+    target?.base !== "main" ||
+    !/^[0-9a-f]{40}$/.test(target?.baseSha ?? "") ||
+    !/^AS-[0-9]+$/.test(target?.issueKey ?? "")
+  )
+    throw new Error("Invalid Finstrel repository, base, or selected issue.");
+  const tracker = await finstrelTrackerPreflight(target.issueId, token, request);
+  if (!tracker.trackerEligible || tracker.issue !== target.issueKey)
+    throw new Error("The selected Finstrel issue is not eligible or does not match.");
+  const remoteBase = await readMain();
+  if (remoteBase !== target.baseSha)
+    throw new Error("Finstrel main changed or could not be verified; refresh before claiming.");
+  return {
+    project: FINSTREL_PROJECT_ID,
+    owner: OWNER_ID,
+    issueId: target.issueId.toLowerCase(),
+    issue: tracker.issue,
+    repo: FINSTREL_REPO,
+    base: "main",
+    baseSha: remoteBase,
+  };
+}
+
 function eligibility(issue, mode) {
   const labelName = mode === "queue" ? "factory-run" : OPT_IN_LABEL;
   const reasons = [];
@@ -674,6 +731,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           { root: extra[1], base: extra[2], head: extra[3] },
         ),
       );
+    } else if (value === "--finstrel-target" && mode && extra.length === 2) {
+      console.log(
+        JSON.stringify(
+          await finstrelTargetPreflight(
+            {
+              issueId: mode,
+              issueKey: extra[0],
+              repo: FINSTREL_REPO,
+              base: "main",
+              baseSha: extra[1],
+            },
+            process.env.LINEAR_API_KEY,
+          ),
+        ),
+      );
     } else if (value === "--finstrel" && mode && extra.length === 0) {
       const result = await finstrelTrackerPreflight(mode, process.env.LINEAR_API_KEY);
       console.log(JSON.stringify(result, null, 2));
@@ -701,7 +773,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else {
       if (!value || extra.length || (mode && mode !== "--queue-mode")) {
         throw new Error(
-          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode], --finstrel <issue-uuid>, or --queue",
+          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode], --finstrel <issue-uuid>, --finstrel-target <issue-uuid> <issue-key> <main-sha>, or --queue",
         );
       }
       const result = await preflight(
