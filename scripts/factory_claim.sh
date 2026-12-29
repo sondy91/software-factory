@@ -26,6 +26,21 @@ factory_claim_release() {
   rmdir -- "$claim"
 }
 
+# Acquire only after the selected Finstrel issue and exact remote base pass.
+# Repeat the check while holding the claim; no worker may start before return.
+factory_claim_finstrel() {
+  [[ $# -eq 4 && ${BASH_SUBSHELL:-1} -eq 0 && ${HOME:-} == /* ]] || return 2
+  local registry="$HOME/Library/Application Support/SoftwareFactory/claims" issue="$1" key="$2" base="$3" work="$4" owner="$$" factory_root
+  [[ "$work" == /* && "$issue" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ && "$key" =~ ^AS-[0-9]+$ && "$base" =~ ^[0-9a-f]{40}$ ]] || return 2
+  factory_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)" || return 1
+  node "$factory_root/scripts/factory-preflight.mjs" --finstrel-target "$issue" "$key" "$base" >/dev/null || return 1
+  factory_claim_acquire "$registry" "$issue" "$work" "$owner" || return 1
+  if ! node "$factory_root/scripts/factory-preflight.mjs" --finstrel-target "$issue" "$key" "$base" >/dev/null; then
+    factory_claim_release "$registry/$issue" "$owner" || echo "Claim retained for reconciliation: $registry/$issue" >&2
+    return 1
+  fi
+}
+
 factory_claim_reconcile() {
   local registry="$1" issue="$2" note="$3" claim pid archive guard
   [[ "$issue" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ && -n "$note" ]] || return 2

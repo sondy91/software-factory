@@ -25,6 +25,60 @@ defmodule FactoryClaimTest do
     assert {_, 0} = shell("factory_claim_acquire \"$1\" \"$2\" /second 456", [c.root, @issue])
   end
 
+  test "Finstrel claim rechecks eligibility while exclusive and unwinds a stale check", c do
+    bin = Path.join(c.root, "bin")
+    registry = Path.join([c.root, "Library", "Application Support", "SoftwareFactory", "claims"])
+    File.mkdir!(bin)
+
+    executable(bin, "node", """
+    count=0
+    [ ! -f "$CLAIM_CHECKS" ] || count=$(cat "$CLAIM_CHECKS")
+    count=$((count + 1))
+    printf '%s' "$count" > "$CLAIM_CHECKS"
+    [ "$count" != "${FAIL_AT:-0}" ]
+    """)
+
+    claim = "factory_claim_finstrel \"$2\" AS-999 #{String.duplicate("a", 40)} /fixture"
+    setup = "export HOME=\"$1\" PATH=\"$1/bin:$PATH\" CLAIM_CHECKS=\"$1/checks\"; "
+
+    assert {_, 0} =
+             shell(
+               setup <>
+                 claim <>
+                 "; factory_claim_release \"$HOME/Library/Application Support/SoftwareFactory/claims/$2\" $$",
+               [c.root, @issue]
+             )
+
+    assert File.read!(Path.join(c.root, "checks")) == "2"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 1} = shell(setup <> "export FAIL_AT=2; " <> claim, [c.root, @issue])
+    assert File.read!(Path.join(c.root, "checks")) == "2"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 1} = shell(setup <> "export FAIL_AT=1; " <> claim, [c.root, @issue])
+    assert File.read!(Path.join(c.root, "checks")) == "1"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 2} = shell(setup <> "(" <> claim <> ")", [c.root, @issue])
+    refute File.exists?(Path.join(c.root, "checks"))
+    refute File.exists?(Path.join(registry, @issue))
+
+    assert {_, 0} =
+             shell(
+               setup <>
+                 "factory_claim_acquire \"$HOME/Library/Application Support/SoftwareFactory/claims\" \"$2\" /existing 123",
+               [c.root, @issue]
+             )
+
+    assert {_, 1} = shell(setup <> claim, [c.root, @issue])
+    assert File.read!(Path.join([registry, @issue, "work-root"])) == "/existing\n"
+    assert File.read!(Path.join([registry, @issue, "launcher-pid"])) == "123\n"
+  end
+
   test "concurrent starts have exactly one winner", c do
     script = """
     factory_claim_acquire "$1" "$2" /one 111 >/dev/null 2>&1 & a=$!
