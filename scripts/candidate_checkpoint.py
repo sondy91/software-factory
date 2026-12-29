@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 from candidate_state import locked
@@ -40,6 +41,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True)
     parser.add_argument("--handoff", required=True, help="JSON file with acceptanceCriteria, unresolvedFindings and nextAction")
+    parser.add_argument("--verify-finstrel-claim", action="store_true")
+    parser.add_argument("--workspace", help="Controller-claimed worker workspace")
     args = parser.parse_args()
     try:
         state = Path(args.state_dir)
@@ -119,11 +122,26 @@ def main():
                     parsed_report = json.loads(report)
                     if not isinstance(parsed_report, dict) or parsed_report.get("issue") != provenance["issueKey"] or parsed_report.get("status") != "ready":
                         raise ValueError("worker report does not match the selected issue or is blocked")
+            claim = None
+            if args.verify_finstrel_claim:
+                if provenance is None or provenance.get("harness") != "pi" or not args.workspace:
+                    raise ValueError("a Pi worker and claimed workspace are required")
+                resolved_state = state.resolve(strict=True)
+                resolved_workspace = Path(args.workspace).resolve(strict=True)
+                if (resolved_state == resolved_workspace or resolved_state in resolved_workspace.parents or
+                    resolved_workspace in resolved_state.parents):
+                    raise ValueError("controller state and worker workspace must be separate")
+                from verify_finstrel_claim import verify_claim
+                claim = verify_claim(receipt, provenance, criteria, args.workspace)
+            elif args.workspace is not None:
+                raise ValueError("workspace is only valid with claim verification")
             checkpoint = {
-                "version": 1, "status": "awaiting_controller_claim" if provenance else "awaiting_worker_provenance",
+                "version": 1, "status": "awaiting_independent_review" if claim else ("awaiting_controller_claim" if provenance else "awaiting_worker_provenance"),
                 "candidateBinding": receipt, "workerProvenance": provenance,
                 "acceptanceCriteria": criteria, "unresolvedFindings": findings, "nextAction": action,
             }
+            if claim is not None:
+                checkpoint["controllerClaim"] = claim
             digest = hashlib.sha256(json.dumps(checkpoint, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
             checkpoint["checkpointSha256"] = digest
             target = state / "review-checkpoint.json"
@@ -135,7 +153,7 @@ def main():
             os.close(fd)
         print(f"Review checkpoint prepared: {target}")
         return 0
-    except (ValueError, OSError, TypeError, KeyError, json.JSONDecodeError) as error:
+    except (ValueError, OSError, TypeError, KeyError, json.JSONDecodeError, subprocess.SubprocessError) as error:
         print(f"Checkpoint failed: {error}", file=sys.stderr)
         return 1
 

@@ -308,6 +308,8 @@ def export_bundle(workspace, output_dir, context):
 
 
 def adopt(args):
+    if args.verify_finstrel_claim and args.harness != "pi":
+        raise ValueError("Finstrel claim verification requires a Pi worker")
     if not UUID.fullmatch(args.project) or not UUID.fullmatch(args.issue) or not REPO.fullmatch(args.repo):
         raise ValueError("invalid project, issue, or repository")
     if not re.fullmatch(r"[0-9a-f]{64}", args.run_id):
@@ -396,6 +398,8 @@ def adopt(args):
             saved_argv = sys.argv
             try:
                 sys.argv = ["candidate_checkpoint.py", "--state-dir", args.state_dir, "--handoff", args.handoff]
+                if args.verify_finstrel_claim:
+                    sys.argv += ["--verify-finstrel-claim", "--workspace", str(workspace.resolve())]
                 if candidate_checkpoint.main() != 0:
                     raise ValueError("review checkpoint was not prepared")
             finally:
@@ -423,6 +427,7 @@ def main():
     parser.add_argument("--run-id", required=True, help="Controller-recorded run ID")
     parser.add_argument("--harness", choices=["fixture", "pi"], default="fixture")
     parser.add_argument("--issue-key", help="Issue identifier required for a Pi worker report")
+    parser.add_argument("--verify-finstrel-claim", action="store_true", help="Require the calling controller's live Finstrel claim")
     args = parser.parse_args()
     try:
         adopt(args)

@@ -165,6 +165,50 @@ PYTEST
       echo 'Tampered Pi report unexpectedly produced a checkpoint' >&2; exit 1
     fi
     [[ ! -e "$fixture/state-report-tamper/review-checkpoint.json" ]]
+    cp -R "$fixture/state" "$fixture/state-claim-reject"
+    rm "$fixture/state-claim-reject/review-checkpoint.json"
+    if python3 "$factory_root/scripts/candidate_checkpoint.py" \
+      --state-dir "$fixture/state-claim-reject" --handoff "$fixture/handoff.json" \
+      --verify-finstrel-claim --workspace "$fixture/work"; then
+      echo 'Synthetic project unexpectedly passed Finstrel claim verification' >&2; exit 1
+    fi
+    [[ ! -e "$fixture/state-claim-reject/review-checkpoint.json" ]]
+    mkdir -m 700 "$fixture/work/inside-state"
+    cp -R "$fixture/state/." "$fixture/work/inside-state/"
+    rm "$fixture/work/inside-state/review-checkpoint.json"
+    if python3 "$factory_root/scripts/candidate_checkpoint.py" \
+      --state-dir "$fixture/work/inside-state" --handoff "$fixture/handoff.json" \
+      --verify-finstrel-claim --workspace "$fixture/work"; then
+      echo 'Controller state inside the worker workspace unexpectedly passed' >&2; exit 1
+    fi
+    [[ ! -e "$fixture/work/inside-state/review-checkpoint.json" ]]
+    cp -R "$fixture/state" "$fixture/state-claim-wiring"
+    rm "$fixture/state-claim-wiring/review-checkpoint.json"
+    PYTHONPATH="$factory_root/scripts" python3 - "$fixture/state-claim-wiring" "$fixture/handoff.json" "$fixture/work" "$run_id" <<'PYTEST'
+import json, sys
+from unittest import mock
+import candidate_checkpoint
+
+state, handoff, workspace, run_id = sys.argv[1:]
+def verify(binding, provenance, criteria, supplied_workspace):
+    assert provenance["runId"] == run_id
+    assert criteria == ["Write a synthetic fixture file"]
+    assert supplied_workspace == workspace
+    return {"runId": run_id, "ownerPid": 123, "targetSha256": "a" * 64}
+with mock.patch("verify_finstrel_claim.verify_claim", side_effect=verify), mock.patch.object(
+    sys, "argv", ["candidate_checkpoint.py", "--state-dir", state, "--handoff", handoff,
+                  "--verify-finstrel-claim", "--workspace", workspace]
+):
+    assert candidate_checkpoint.main() == 0
+with open(state + "/review-checkpoint.json", encoding="utf-8") as f: checkpoint = json.load(f)
+assert checkpoint["status"] == "awaiting_independent_review"
+assert checkpoint["controllerClaim"]["runId"] == run_id
+PYTEST
+    wiring_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkpointSha256"])' "$fixture/state-claim-wiring/review-checkpoint.json")
+    if python3 "$factory_root/scripts/candidate_publication_gate.py" --state-dir "$fixture/state-claim-wiring" \
+      --candidate "$candidate" --checkpoint-sha256 "$wiring_digest"; then
+      echo 'Unreviewed claim unexpectedly passed the publication gate' >&2; exit 1
+    fi
     factory_claim_release "$fixture/claims/$issue" "$$"
     printf '%s\n' 'Pi isolated local-model fixture passed'
     exit 0
