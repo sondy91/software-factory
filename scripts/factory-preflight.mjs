@@ -660,6 +660,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           { root: extra[1], base: extra[2], head: extra[3] },
         ),
       );
+    } else if (value === "--finstrel" && mode && extra.length === 0) {
+      const result = await finstrelTrackerPreflight(mode, process.env.LINEAR_API_KEY);
+      console.log(JSON.stringify(result, null, 2));
+      process.exitCode = result.trackerEligible ? 0 : 1;
     } else if (value === "--description" && mode && extra.length === 0) {
       const { nodes } = await readIssues(
         QUERY,
@@ -683,7 +687,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else {
       if (!value || extra.length || (mode && mode !== "--queue-mode")) {
         throw new Error(
-          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode] or --queue",
+          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode], --finstrel <issue-uuid>, or --queue",
         );
       }
       const result = await preflight(
