@@ -12,7 +12,7 @@ from unittest import mock
 
 import isolated_candidate_verify
 import adopt_quarantined_candidate
-from adopt_quarantined_candidate import bounded_export, require_stopped_worker
+from adopt_quarantined_candidate import bounded_export, read_worker_report, require_stopped_worker, validate_pi_report
 from reconcile_quarantine_export import main as reconcile_export
 
 
@@ -27,6 +27,28 @@ class ExportTest(unittest.TestCase):
         bounded_export([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'fixture')"], self.env, self.output)
         self.assertEqual(self.output.read_bytes(), b"fixture")
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+
+    def test_pi_report_requires_safe_file_ready_issue_and_factory_contract(self):
+        root = Path(self.temp.name)
+        report_path = root / ".factory-worker-report.json"
+        valid = {"issue": "AS-999", "status": "ready", "summary": "Synthetic fixture",
+                 "tests": "Not run", "improvement": "Check fixture"}
+        report_path.write_text(json.dumps(valid), encoding="utf-8")
+        validate_pi_report(read_worker_report(root), "AS-999")
+        for changed in [
+            {"status": "blocked"}, {"issue": "AS-998"}, {"summary": "email person@example.com"},
+            {"improvement": ""},
+        ]:
+            report_path.write_text(json.dumps({**valid, **changed}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                validate_pi_report(read_worker_report(root), "AS-999")
+        report_path.write_text("x" * 16385, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            read_worker_report(root)
+        report_path.unlink()
+        report_path.symlink_to(root / "missing")
+        with self.assertRaises(OSError):
+            read_worker_report(root)
 
     def test_pi_worker_mounts_must_match_exact_read_only_runtime(self):
         root = Path(self.temp.name)

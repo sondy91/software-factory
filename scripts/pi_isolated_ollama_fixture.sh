@@ -138,7 +138,7 @@ PYTEST
     python3 "$factory_root/scripts/adopt_quarantined_candidate.py" \
       --workspace "$fixture/work" --state-dir "$fixture/state" --project "$project" \
       --repo fixture/pi --issue "$issue" --base "$base" --candidate "$candidate" \
-      --handoff "$fixture/handoff.json" --worker-container "$container_id" --run-id "$run_id" --harness pi
+      --handoff "$fixture/handoff.json" --worker-container "$container_id" --run-id "$run_id" --harness pi --issue-key AS-999
     python3 - "$fixture/state/review-checkpoint.json" "$candidate" <<'PYTEST'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f: checkpoint = json.load(f)
@@ -147,7 +147,17 @@ assert checkpoint["candidateBinding"]["candidate"] == sys.argv[2]
 assert checkpoint["candidateBinding"]["files"] == ["fixture.txt"]
 assert checkpoint["candidateBinding"]["test"]["exitCode"] == 0
 assert checkpoint["workerProvenance"]["status"] == "observed_stopped"
+assert checkpoint["workerProvenance"]["version"] == 2
+assert checkpoint["workerProvenance"]["harness"] == "pi"
+assert checkpoint["workerProvenance"]["issueKey"] == "AS-999"
 PYTEST
+    cp -R "$fixture/state" "$fixture/state-report-tamper"
+    rm "$fixture/state-report-tamper/review-checkpoint.json"
+    printf x >> "$fixture/state-report-tamper/worker-report.json"
+    if python3 "$factory_root/scripts/candidate_checkpoint.py" --state-dir "$fixture/state-report-tamper" --handoff "$fixture/handoff.json"; then
+      echo 'Tampered Pi report unexpectedly produced a checkpoint' >&2; exit 1
+    fi
+    [[ ! -e "$fixture/state-report-tamper/review-checkpoint.json" ]]
     factory_claim_release "$fixture/claims/$issue" "$$"
     printf '%s\n' 'Pi isolated local-model fixture passed'
     exit 0

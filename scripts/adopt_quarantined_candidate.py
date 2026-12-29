@@ -50,6 +50,46 @@ def local_context():
     return context
 
 
+def read_worker_report(workspace):
+    fd = os.open(workspace / ".factory-worker-report.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 16384:
+            raise ValueError("worker report must be a bounded regular file")
+        with os.fdopen(fd, "rb", closefd=False) as report:
+            data = report.read(16385)
+        after = os.fstat(fd)
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+        ) or len(data) != before.st_size:
+            raise ValueError("worker report changed while reading")
+        return data
+    finally:
+        os.close(fd)
+
+
+def validate_pi_report(data, issue_key):
+    if not re.fullmatch(r"AS-[0-9]+", issue_key or ""):
+        raise ValueError("Pi worker issue key is required")
+    try:
+        report = json.loads(data)
+    except (UnicodeError, json.JSONDecodeError):
+        raise ValueError("Pi worker report is invalid") from None
+    if not isinstance(report, dict) or report.get("issue") != issue_key or report.get("status") != "ready":
+        raise ValueError("Pi worker must report ready for the selected issue")
+    factory_run = Path(__file__).resolve().with_name("factory_run.exs")
+    expression = 'r = IO.read(:stdio, :eof) |> JSON.decode!(); FactoryRun.validate_worker_report!(r, hd(System.argv()))'
+    try:
+        with tempfile.TemporaryDirectory(prefix="factory-report-validator-") as home:
+            env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "FACTORY_RUN_TEST": "1"}
+            result = subprocess.run(["elixir", "-r", str(factory_run), "-e", expression, "--", issue_key],
+                                    input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Pi worker report validation is unavailable") from None
+    if result.returncode:
+        raise ValueError("Pi worker report failed the Factory report contract")
+
+
 def require_stopped_worker(context, container_id, workspace, project, repo, issue, base, run_id, harness="fixture"):
     if not CONTAINER.fullmatch(container_id):
         raise ValueError("worker container ID must be a full SHA-256")
@@ -285,6 +325,10 @@ def adopt(args):
         raise ValueError("handoff must be an absolute regular file")
     context = local_context()
     stopped = require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id, args.harness)
+    report = None
+    if args.harness == "pi":
+        report = read_worker_report(workspace)
+        validate_pi_report(report, args.issue_key)
     export_root = Path(tempfile.mkdtemp(prefix="factory-quarantine-export-", dir=str(Path(args.state_dir).parent)))
     os.chmod(export_root, 0o700)
     (export_root / "control.lock").touch(mode=0o600, exist_ok=False)
@@ -308,6 +352,17 @@ def adopt(args):
         isolated_candidate_verify.verify(verify_args)
         if require_stopped_worker(context, args.worker_container, workspace, args.project, args.repo, args.issue, args.base, args.run_id, args.harness) != stopped:
             raise ValueError("worker lifecycle changed during verification; reconcile before continuing")
+        if report is not None:
+            if read_worker_report(workspace) != report:
+                raise ValueError("worker report changed during verification")
+            receipt_path = Path(args.state_dir) / "candidate-verification.json"
+            with receipt_path.open(encoding="utf-8") as receipt_file:
+                receipt = json.load(receipt_file)
+            if ".factory-worker-report.json" in receipt.get("files", []):
+                raise ValueError("worker report must remain outside the candidate commit")
+            report_fd = os.open(Path(args.state_dir) / "worker-report.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(report_fd, "wb") as report_file:
+                report_file.write(report)
         provenance = {
             "version": 1,
             "status": "observed_stopped",
@@ -323,6 +378,9 @@ def adopt(args):
             "finishedAt": stopped[1],
             "restartCount": stopped[2],
         }
+        if report is not None:
+            provenance["version"] = 2
+            provenance.update({"harness": "pi", "issueKey": args.issue_key, "reportSha256": hashlib.sha256(report).hexdigest(), "dockerContext": context})
         provenance["provenanceSha256"] = hashlib.sha256(
             json.dumps(provenance, separators=(",", ":"), ensure_ascii=False).encode()
         ).hexdigest()
@@ -364,6 +422,7 @@ def main():
     parser.add_argument("--worker-container", required=True, help="Stopped worker container ID")
     parser.add_argument("--run-id", required=True, help="Controller-recorded run ID")
     parser.add_argument("--harness", choices=["fixture", "pi"], default="fixture")
+    parser.add_argument("--issue-key", help="Issue identifier required for a Pi worker report")
     args = parser.parse_args()
     try:
         adopt(args)

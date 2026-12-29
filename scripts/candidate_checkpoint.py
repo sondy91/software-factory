@@ -95,18 +95,30 @@ def main():
             if os.path.lexists(provenance_path):
                 provenance = json.loads(read_regular(provenance_path, 8192))
                 provenance_keys = ("version", "status", "workerContainer", "runId", "project", "repository", "issue", "base", "candidate", "workspaceSha256", "startedAt", "finishedAt", "restartCount")
+                if isinstance(provenance, dict) and provenance.get("harness") == "pi":
+                    provenance_keys += ("harness", "issueKey", "reportSha256", "dockerContext")
                 if not isinstance(provenance, dict) or set(provenance) != {*provenance_keys, "provenanceSha256"}:
                     raise ValueError("invalid worker provenance")
                 provenance_body = {key: provenance[key] for key in provenance_keys}
                 encoded = json.dumps(provenance_body, separators=(",", ":"), ensure_ascii=False).encode()
                 if hashlib.sha256(encoded).hexdigest() != provenance["provenanceSha256"]:
                     raise ValueError("worker provenance changed")
-                if (provenance["version"] != 1 or provenance["status"] != "observed_stopped" or
+                expected_version = 2 if provenance.get("harness") == "pi" else 1
+                if (provenance["version"] != expected_version or provenance["status"] != "observed_stopped" or
                     any(provenance[key] != receipt[key] for key in ("project", "repository", "issue", "base", "candidate")) or
                     any(not isinstance(provenance[key], str) or not re.fullmatch(r"[0-9a-f]{64}", provenance[key]) for key in ("workerContainer", "runId", "workspaceSha256")) or
                     any(not isinstance(provenance[key], str) or not provenance[key] for key in ("startedAt", "finishedAt")) or
                     type(provenance["restartCount"]) is not int or provenance["restartCount"] < 0):
                     raise ValueError("worker provenance does not match the candidate")
+                if provenance.get("harness") == "pi":
+                    report = read_regular(state / "worker-report.json", 16384)
+                    if (not isinstance(provenance["dockerContext"], str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", provenance["dockerContext"]) or
+                        not isinstance(provenance["issueKey"], str) or not re.fullmatch(r"AS-[0-9]+", provenance["issueKey"]) or
+                        not isinstance(provenance["reportSha256"], str) or hashlib.sha256(report).hexdigest() != provenance["reportSha256"]):
+                        raise ValueError("worker report does not match provenance")
+                    parsed_report = json.loads(report)
+                    if not isinstance(parsed_report, dict) or parsed_report.get("issue") != provenance["issueKey"] or parsed_report.get("status") != "ready":
+                        raise ValueError("worker report does not match the selected issue or is blocked")
             checkpoint = {
                 "version": 1, "status": "awaiting_controller_claim" if provenance else "awaiting_worker_provenance",
                 "candidateBinding": receipt, "workerProvenance": provenance,
