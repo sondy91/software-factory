@@ -29,24 +29,23 @@ import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const MODEL = /^grok-[a-z0-9][a-z0-9.-]{0,40}$/;
-export const WORKER_TOOLS = [
-  "run_terminal_command",
-  "read_file",
-  "search_replace",
-  "list_dir",
-  "grep",
-  "write",
-  "glob",
-];
-// Deleting comes with the edit tool, and managing background commands with the shell tool.
+// Grok 2.0.31 refuses every file-tool edit when it cannot resolve /tmp, and
+// opening /tmp would expose other programs' files and sockets. The worker
+// edits through the shell instead.
+export const WORKER_TOOLS = ["run_terminal_command", "read_file", "list_dir", "grep", "glob"];
+// Managing background commands comes with the shell tool. Grok rejects a stray
+// edit call by itself, so one need not end the run.
 const WORKER_CALLS = [
   ...WORKER_TOOLS,
+  "search_replace",
+  "write",
   "delete_file",
   "get_command_or_subagent_output",
   "kill_command_or_subagent",
   "wait_commands_or_subagents",
 ];
-const ALLOW = "read_file,grep,list_dir,search_replace,write,run_terminal_cmd";
+const ALLOW = "read_file,grep,list_dir,run_terminal_cmd";
+const EDITS = "search_replace,write";
 const MCP_TOOLS = "CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -874,7 +873,9 @@ export async function grokSession(options) {
       // An empty allowlist is ignored. Denying the one allowed tool leaves none.
       worker ? ALLOW : "list_dir",
       "--disallowed-tools",
-      worker ? MCP_TOOLS : MCP_TOOLS + "," + ALLOW + ",todo_write,exit_plan_mode",
+      worker
+        ? MCP_TOOLS + "," + EDITS
+        : MCP_TOOLS + "," + ALLOW + "," + EDITS + ",todo_write,exit_plan_mode",
       "--no-subagents",
       "--disable-web-search",
       "--no-memory",

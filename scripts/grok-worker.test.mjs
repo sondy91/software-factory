@@ -248,7 +248,13 @@ test("a finished turn is recorded outside the workspace", async (t) => {
   assert.deepEqual(readdirSync(f.temp), []);
 
   const { args, env, prompt } = f.read("seen.json");
-  assert.equal(prompt, "Do the task");
+  assert.ok(prompt.startsWith("Do the task\n\n"));
+  assert.match(prompt, /with shell commands/);
+  const list = (flag) => args[args.indexOf(flag) + 1].split(",");
+  for (const tool of ["search_replace", "write"]) {
+    assert.ok(!list("--tools").includes(tool));
+    assert.ok(list("--disallowed-tools").includes(tool));
+  }
   assert.equal(env.HOME, f.setup.userHome);
   assert.equal(env.GROK_AGENT_HOST_HOSTED_MCP, "0");
   assert.equal(env.FACTORY_EVAL_RUN_BINDING, "b");

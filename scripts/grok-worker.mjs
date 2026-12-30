@@ -26,6 +26,9 @@ export const FILES = {
 };
 const REPORTS = ["report", "proposals", "access"].map((n) => `.factory-worker-${n}.json`);
 const LIMIT = "usage_limit_exceeded";
+export const EDITING = `Working in this sandbox:
+- Create, edit, move, and delete files with shell commands, including the worker report files. This session has no separate file-editing tools. That is expected, so do not report it as a problem.
+- Put temporary files in "$TMPDIR". A bare mktemp fails here; use mktemp "$TMPDIR/tmp.XXXXXX".`;
 
 export function loadSettings(workRoot, workspace) {
   if (!workRoot || !isAbsolute(workRoot) || basename(workRoot) !== "work")
@@ -183,7 +186,7 @@ export async function runTurn({
       setup,
       kind: "worker",
       model: settings.model,
-      prompt,
+      prompt: `${prompt.trimEnd()}\n\n${EDITING}\n`,
       session,
       workspace,
       timeout,
