@@ -1,0 +1,9 @@
+flowchart LR
+    Work["Cloud run or review"] --> Usage{"Usage below cutoff?"}
+    Usage -->|yes| Cloud["Cloud harness"]
+    Usage -->|no or unknown| Local{"Local fallback ready?"}
+    Cloud -->|limit hit mid-run| Check{"Stopped and unpublished?"}
+    Check -->|no| Hold["Hold for operator"]
+    Check -->|yes, once| Local
+    Local -->|yes| Run["Local model through Codex"]
+    Local -->|no| Wait["Wait"]

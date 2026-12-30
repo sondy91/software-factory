@@ -1,0 +1,5 @@
+# Trusted gitleaks configuration for unattended delivery.
+title = "Software Factory delivery screen"
+
+[extend]
+useDefault = true

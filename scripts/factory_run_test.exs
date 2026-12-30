@@ -132,6 +132,22 @@ defmodule FactoryRunTest do
     refute_received {:promote, _}
   end
 
+  test "publication evidence and approval are remembered for later steps", c do
+    {_, digest} = FactoryRun.snapshot!(c.root)
+    commit = FactoryRun.commit!(c.root, digest, "docs: update")
+    {plan, approval} = FactoryRun.save_publication!(c.root, "QA passed")
+
+    assert FactoryRun.saved_publication(c.root) == %{
+             "evidence" => "QA passed",
+             "approval" => approval,
+             "commit" => commit
+           }
+
+    assert FactoryRun.publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.save_publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.saved_publication(c.root)["evidence"] == "QA passed"
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])
@@ -241,6 +257,25 @@ defmodule FactoryRunTest do
     File.rm!(path)
     File.ln_s!("/etc/passwd", path)
     assert_raise RuntimeError, ~r/unsafe/, fn -> FactoryRun.snapshot!(c.root) end
+  end
+
+  test "tidied local model reports pass validation and keep the original", c do
+    path = Path.join(c.workspace, ".factory-worker-report.json")
+    tests = [%{"command" => "npm run qa", "result" => "passed"}, "git diff clean"]
+    report = %{c.report | "tests" => tests, "summary" => "Changed\ntask", "improvement" => nil}
+
+    File.write!(path, JSON.encode!(%{report | "tests" => ["token lin_api_abcdef"]}))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    assert_raise RuntimeError, ~r/sensitive-looking/, fn -> FactoryRun.snapshot!(c.root) end
+
+    File.write!(path, JSON.encode!(report))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    {_, saved} = FactoryRun.validate_run!(c.root)
+    assert saved["tests"] == "command: npm run qa, result: passed; git diff clean"
+    assert saved["summary"] == "Changed task"
+    assert saved["improvement"] == "none"
+    assert JSON.decode!(File.read!(path)) == saved
+    assert JSON.decode!(File.read!(Path.join(c.root, "report.raw.json"))) == report
   end
 
   test "blocked report is retained but cannot advance", c do

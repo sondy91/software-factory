@@ -1,4 +1,6 @@
-# AS-56 evaluation preflight
+# AS-56 evaluation preflight (reference)
+
+> Reference for the original evaluation and the low-level coordinator commands. To operate the factory, use the [daily guide](../README.md), [setup](SETUP.md), and the [service guide](FACTORY-SERVICE.md). Those pages take precedence where this one differs.
 
 This first slice checks a single selected issue against the factory's current Linear policy. It makes one GraphQL query and does not start Symphony, create a workspace, change Linear state, or publish to GitHub. Run the fixture tests with Node.js 24.
 
@@ -70,6 +72,8 @@ elixir scripts/factory_run.exs plan --root /path/to/new-run --evidence 'QA passe
 Review the plan and obtain explicit authorization for its push. Repeat the plan inputs with `publish --approve '<approval-sha256>'` to push and open the draft. A failed publication may already have created a remote branch or PR; inspect remote state before retrying. CI, review, issue transitions, and merging remain separate operator steps.
 
 ### Automatic pickup
+
+Day to day, use the [service](FACTORY-SERVICE.md) and `factory release` or `factory retry` instead of archiving records by hand.
 
 Set an issue in the Software Factory project to Todo, assign it to Austin, and add the team’s `factory-run` label to opt it in. Resolve its blockers and give the description an `Acceptance criteria` heading followed by the criteria. Keep the description to 8,000 bytes or less. Use `factory-eval` for individually selected evaluations.
 

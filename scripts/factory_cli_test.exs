@@ -1,0 +1,75 @@
+System.put_env("FACTORY_CLI_TEST", "1")
+unless Code.ensure_loaded?(FactoryCLI), do: Code.require_file("factory_cli.exs", __DIR__)
+ExUnit.start()
+
+defmodule FactoryCLITest do
+  use ExUnit.Case, async: true
+  import ExUnit.CaptureIO
+
+  @row %{"id" => "44444444-4444-4444-4444-444444444444", "issue" => "AS-991", "reasons" => []}
+
+  setup do
+    base = Path.join(System.tmp_dir!(), "factory-cli-#{System.unique_integer([:positive])}")
+    service = Path.join(base, "service")
+    File.mkdir_p!(service)
+    on_exit(fn -> File.rm_rf!(base) end)
+
+    %{
+      ctx: %{queue: Path.join(base, "queue"), service: service, config: %{}, ask: fn _ -> "n" end}
+    }
+  end
+
+  defp cli(ctx, args), do: capture_io(fn -> FactoryCLI.main(args, ctx) end)
+
+  test "help lists every command and unknown input is rejected", %{ctx: ctx} do
+    help = cli(ctx, [])
+
+    for command <-
+          ~w(status doctor queue check run runs show logs pause resume release retry publish),
+        do: assert(help =~ command)
+
+    assert_raise RuntimeError, ~r/Unknown command/, fn -> FactoryCLI.main(["merge"], ctx) end
+    assert_raise RuntimeError, ~r/AS-123/, fn -> FactoryCLI.main(["show", "../x"], ctx) end
+  end
+
+  test "pause and resume toggle the service flag", %{ctx: ctx} do
+    assert cli(ctx, ["pause"]) =~ "Paused"
+    assert cli(ctx, ["status"]) =~ "paused"
+    assert cli(ctx, ["resume"]) =~ "Resumed"
+    refute File.exists?(Path.join(ctx.service, "paused"))
+  end
+
+  test "a held run is explained and released", %{ctx: ctx} do
+    assert cli(ctx, ["runs"]) =~ "No runs"
+
+    {:needs_attention, _, run} =
+      FactoryQueue.run_once!(ctx.queue, "/u", fn -> [@row] end, fn _ -> raise "disk on fire" end)
+
+    status = cli(ctx, ["status"])
+    assert status =~ "HELD on AS-991" and status =~ "disk on fire" and status =~ "factory release"
+    assert cli(ctx, ["runs"]) =~ "failed"
+    assert cli(ctx, ["show", "AS-991"]) =~ "disk on fire"
+    assert cli(ctx, ["logs", "AS-991"]) =~ "No logs yet"
+    File.mkdir_p!(run)
+    File.write!(Path.join(run, "controller-output.log"), "controller said hi\n")
+    assert cli(ctx, ["logs", "AS-991"]) =~ "controller said hi"
+
+    intent = Path.join([ctx.queue, "active", "intent.json"])
+    FactoryOps.write!(intent, Map.put(FactoryOps.read(intent), "runner_pid", "999999"))
+    assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
+  end
+
+  test "commit messages follow the changed files" do
+    assert FactoryCLI.default_message(
+             "diff --git a/docs/A.md b/docs/A.md\n",
+             "AS-1",
+             "Add a Glossary!"
+           ) ==
+             "docs: add a glossary"
+
+    assert FactoryCLI.default_message("diff --git a/x.exs b/x.exs\n", "AS-1", "Fix crash") ==
+             "fix: fix crash"
+
+    assert FactoryCLI.default_message("", "AS-1", "") == "feat: apply as-1"
+  end
+end
