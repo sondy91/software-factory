@@ -107,6 +107,31 @@ defmodule FactoryRunTest do
     refute File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md")) =~ "FACTORY_EVAL_MIRROR"
   end
 
+  test "a failed independent review check withholds promotion approval", c do
+    plan = %{
+      repo: "sondy91/software-factory",
+      base: "main",
+      base_sha: String.duplicate("a", 40),
+      commit: String.duplicate("b", 40)
+    }
+
+    promote = fn _plan, approval ->
+      send(self(), {:promote, approval})
+      :pending
+    end
+
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        with_env([{"LINEAR_API_KEY", nil}], fn ->
+          FactoryRun.sync_review!(c.root, plan, 24, String.duplicate("c", 64), promote)
+        end)
+      end)
+
+    assert output =~ "pending independent review"
+    assert_received {:promote, nil}
+    refute_received {:promote, _}
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])

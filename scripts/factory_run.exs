@@ -599,7 +599,13 @@ defmodule FactoryRun do
     })
   end
 
-  def sync_review!(root, plan, remaining_checks \\ 0, approval \\ nil) do
+  def sync_review!(
+        root,
+        plan,
+        remaining_checks \\ 0,
+        approval \\ nil,
+        promote \\ &FactoryPublish.promote!/2
+      ) do
     state = state!(root)
     reject_unquarantined_container!(state)
 
@@ -608,17 +614,20 @@ defmodule FactoryRun do
 
     # Independent review gates promotion: a green draft without a pass
     # stays a draft and Linear stays In Progress.
-    case preflight(state, root, plan, "--review-check") do
-      {_, 0} ->
-        :ok
+    {approval, remaining_checks} =
+      case preflight(state, root, plan, "--review-check") do
+        {_, 0} ->
+          {approval, remaining_checks}
 
-      {message, _} ->
-        IO.puts(
-          "Linear review sync is pending independent review: #{String.trim(message)} Retry with sync-review using the same run, evidence and --approve hash."
-        )
-    end
+        {message, _} ->
+          IO.puts(
+            "Linear review sync is pending independent review: #{String.trim(message)} Retry with sync-review using the same run, evidence and --approve hash."
+          )
 
-    case FactoryPublish.promote!(plan, approval) do
+          {nil, 0}
+      end
+
+    case promote.(plan, approval) do
       {:ok, url} ->
         case preflight(state, root, plan, "--review") do
           {"In Review" <> _, 0} ->
@@ -630,7 +639,7 @@ defmodule FactoryRun do
 
       :pending when remaining_checks > 0 ->
         Process.sleep(10_000)
-        sync_review!(root, plan, remaining_checks - 1, approval)
+        sync_review!(root, plan, remaining_checks - 1, approval, promote)
 
       :pending ->
         IO.puts(
@@ -834,7 +843,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
 
         if plan.repo == "sondy91/software-factory" and plan.base == "main",
-          do: FactoryRun.sync_review!(options[:root], plan, 24, options[:approve])
+          do: FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
 
       ["container"] ->
         FactoryRun.start_container!(%{
