@@ -1,5 +1,6 @@
 unless Code.ensure_loaded?(WorkerAccess), do: Code.require_file("worker_access.exs", __DIR__)
 unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
+unless Code.ensure_loaded?(FactoryModels), do: Code.require_file("factory_models.exs", __DIR__)
 
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
@@ -78,12 +79,15 @@ defmodule FactoryRun do
     expected_issue = Enum.at(issue, 1)
 
     mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []
+    local = opts[:local]
+    bound = if local, do: local["label"], else: "hosted"
 
     preflight =
       case System.cmd(
              "node",
              [Path.join(@factory_root, "scripts/factory-preflight.mjs"), issue_id] ++ mode_args,
-             stderr_to_stdout: true
+             stderr_to_stdout: true,
+             env: [{"FACTORY_MODEL_LABEL", bound}]
            ) do
         {output, 0} -> output
         _ -> raise "Live preflight failed; inspect eligibility and credentials"
@@ -121,11 +125,20 @@ defmodule FactoryRun do
       "workspace" => Path.join(work, Enum.at(issue, 1))
     }
 
+    {model_state, model_env} =
+      if local,
+        do: FactoryModels.prepare!(root, local),
+        else:
+          {%{}, [{~c"FACTORY_MODEL_LABEL", ~c"hosted"}, {~c"FACTORY_EVAL_LOCAL_MODEL", false}]}
+
+    state = Map.merge(state, model_state)
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
     deps = FactoryOps.deps_cache(scratch)
     deps_env = if deps, do: [{~c"FACTORY_EVAL_NODE_MODULES", String.to_charlist(deps)}], else: []
-    hex_env = deps_env ++ FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
+
+    hex_env =
+      model_env ++ deps_env ++ FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
 
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"

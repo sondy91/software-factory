@@ -24,6 +24,7 @@ defmodule FactoryCLI do
     retry AS-123        Allow one more attempt
     release             Clear a held queue
     pause | resume      Stop or start automatic pickup
+    models [trial]      Local models, or qualify the local reviewer
   """
 
   def context do
@@ -160,7 +161,7 @@ defmodule FactoryCLI do
   end
 
   def main(["check", issue], ctx) do
-    found = lookup!(ctx, issue)
+    [found] = FactoryModels.annotate([lookup!(ctx, issue)])
     IO.puts("#{found["issue"]}  #{found["title"]}  [#{found["state"]}]")
 
     case reasons_for(ctx, found) do
@@ -172,14 +173,14 @@ defmodule FactoryCLI do
   end
 
   def main(["run", issue], ctx) do
-    found = lookup!(ctx, issue)
+    [found] = FactoryModels.annotate([lookup!(ctx, issue)])
 
     case reasons_for(ctx, found) do
       [] -> :ok
       reasons -> raise "#{issue} cannot run: #{Enum.join(reasons, " ")}"
     end
 
-    IO.puts("Running #{issue}. Follow along with: factory logs #{issue}")
+    IO.puts("Running #{issue}#{model_note(found)}. Follow along with: factory logs #{issue}")
 
     result =
       FactoryQueue.run_once!(
@@ -356,6 +357,27 @@ defmodule FactoryCLI do
     publish(ctx, run, opts)
   end
 
+  def main(["models"], ctx) do
+    opts = model_opts(ctx)
+    %{models: models} = FactoryModels.load!(opts[:path])
+    available = if models != %{}, do: FactoryModels.installed(opts[:get]) || %{}
+    IO.puts("No model label: hosted Codex")
+
+    for {label, %{"model" => model}} <- Enum.sort(models) do
+      note = if Map.has_key?(available, model), do: "available", else: "UNAVAILABLE"
+      IO.puts("#{label}: #{model} (#{note})")
+    end
+
+    if models == %{}, do: IO.puts("No local models in #{opts[:path]}")
+    IO.puts("Reviewer: #{reviewer_text(FactoryModels.reviewer(opts))}")
+  end
+
+  def main(["models", "trial"], ctx) do
+    IO.puts("Running the reviewer trial. This can take several minutes.")
+    %{"model" => model} = FactoryModels.trial!(model_opts(ctx))
+    IO.puts("#{model} passed and now reviews delivered runs.")
+  end
+
   def main(_, _ctx), do: raise("Unknown command.\n\n" <> @help)
 
   # --- Publishing ---
@@ -497,6 +519,17 @@ defmodule FactoryCLI do
 
   defp hooks(_ctx), do: FactoryQueue.live_hooks()
 
+  defp model_opts(ctx),
+    do:
+      Keyword.merge(
+        [path: FactoryModels.path(), get: &FactoryModels.http/2, state: Path.dirname(ctx.queue)],
+        Map.get(ctx, :models, [])
+      )
+
+  defp reviewer_text(:hosted), do: "hosted Codex"
+  defp reviewer_text({:local, model}), do: model
+  defp reviewer_text({:wait, reason}), do: "waiting. #{reason}"
+
   defp extra_status(ctx) do
     line("Delivery", if(ctx.config["auto_deliver"] == true, do: "automatic", else: "manual"))
 
@@ -508,6 +541,13 @@ defmodule FactoryCLI do
            String.trim(FactoryOps.read(Path.join(ctx.service, "delivery-status.json"))["output"])
          )
 
+    opts = model_opts(ctx)
+
+    if FactoryModels.configured?(opts[:path]) do
+      reviewer = FactoryModels.reviewer(opts)
+      if reviewer != :hosted, do: line("Reviewer", reviewer_text(reviewer))
+    end
+
     for {_, d} <- Enum.take(FactoryDeliver.all(ctx.queue), 5), d["step"] != "done" do
       line(d["issue"], String.trim("#{delivery_label(d)} #{d["reason"]}"))
     end
@@ -516,6 +556,43 @@ defmodule FactoryCLI do
   end
 
   defp extra_checks(ctx) do
+    opts = model_opts(ctx)
+
+    models =
+      if FactoryModels.configured?(opts[:path]) do
+        case try_load(opts[:path]) do
+          nil ->
+            [{"models.json is valid", fn -> false end}]
+
+          %{models: models, reviewer: reviewer} ->
+            available = FactoryModels.installed(opts[:get]) || %{}
+
+            for(
+              {label, %{"model" => m}} <- Enum.sort(models),
+              do: {"#{label} (#{m}) available", fn -> Map.has_key?(available, m) end}
+            ) ++
+              if(reviewer,
+                do: [
+                  {"Local reviewer #{reviewer} qualified",
+                   fn -> match?({:local, _}, FactoryModels.reviewer(opts)) end}
+                ],
+                else: []
+              )
+        end
+      else
+        []
+      end
+
+    models ++ delivery_checks(ctx)
+  end
+
+  defp try_load(path) do
+    FactoryModels.load!(path)
+  rescue
+    _ -> nil
+  end
+
+  defp delivery_checks(ctx) do
     if ctx.config["auto_deliver"] == true,
       do: [
         {"gitleaks installed", fn -> !!System.find_executable("gitleaks") end},
@@ -558,7 +635,8 @@ defmodule FactoryCLI do
     :ok
   end
 
-  defp model_note(_row), do: ""
+  defp model_note(%{"local" => %{"model" => model}}), do: " on #{model}"
+  defp model_note(_row), do: " on hosted Codex"
 
   # --- Helpers ---
 

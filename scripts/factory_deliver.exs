@@ -231,7 +231,7 @@ defmodule FactoryDeliver do
       ci: fn run ->
         run |> FactoryRun.publication!(nil) |> elem(0) |> FactoryPublish.ci_status!()
       end,
-      review_wait: fn -> FactoryQueue.deferral(queue) != nil end,
+      review_wait: fn -> review_wait?(queue) end,
       review: &review!/1,
       post: fn run, approval -> review_loop!(["post", run, approval])["decision"] end,
       promote: fn run ->
@@ -257,7 +257,17 @@ defmodule FactoryDeliver do
     {digest, FactoryOps.commit_message(diff, state["issue_key"], issue!(state)["title"] || "")}
   end
 
+  def review_wait?(queue, reviewer \\ FactoryModels.reviewer()) do
+    case reviewer do
+      :hosted -> FactoryQueue.deferral(queue) != nil
+      {:local, _} -> false
+      {:wait, _} -> true
+    end
+  end
+
   defp review!(run) do
+    reviewer = FactoryModels.reviewer_env(FactoryModels.reviewer(), [])
+
     if File.exists?(Path.join(run, "independent-review.json")),
       do: raise("This run already had an independent review")
 
@@ -275,15 +285,18 @@ defmodule FactoryDeliver do
     }
 
     with_file(run, JSON.encode!(facts), &node!(["delivery-screen.mjs", "prepare", run, &1]))
-    FactoryOps.awake(fn -> review_loop!(["run", run]) end)
+    FactoryOps.awake(fn -> node!(["review-loop.mjs", "run", run], reviewer) end)
   end
 
   defp review_loop!(args), do: node!(["review-loop.mjs" | args])
 
   defp issue!(state), do: node!(["factory-preflight.mjs", "--description", state["issue_id"]])
 
-  defp node!([script | args]) do
-    case System.cmd("node", [Path.join(__DIR__, script) | args], stderr_to_stdout: true) do
+  defp node!([script | args], env \\ []) do
+    case System.cmd("node", [Path.join(__DIR__, script) | args],
+           stderr_to_stdout: true,
+           env: env
+         ) do
       {output, 0} -> JSON.decode!(output)
       {output, _} -> raise String.trim(output)
     end

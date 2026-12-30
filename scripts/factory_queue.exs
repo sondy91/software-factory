@@ -16,7 +16,7 @@ defmodule FactoryQueue do
            stderr_to_stdout: true
          ) do
       {output, 0} ->
-        rows = JSON.decode!(output)
+        rows = FactoryModels.annotate(JSON.decode!(output))
         if auto_deliver?(), do: limit(rows, directory(), &open_prs!/0), else: rows
 
       _ ->
@@ -99,7 +99,7 @@ defmodule FactoryQueue do
             else: reasons
 
         reasons =
-          if deferred && reasons == [],
+          if deferred && reasons == [] && is_nil(row["local"]),
             do: ["Hosted Codex is deferred until #{deferred["until_text"]} (usage limit)."],
             else: reasons
 
@@ -175,7 +175,8 @@ defmodule FactoryQueue do
 
   defp handle_candidate!(_root, _upstream, nil, _launch, _hooks), do: :idle
 
-  defp handle_candidate!(root, upstream, %{"id" => id, "issue" => issue}, launch, hooks) do
+  defp handle_candidate!(root, upstream, %{"id" => id, "issue" => issue} = row, launch, hooks) do
+    local = row["local"]
     dispatch = dispatch_path(root, id)
     claim = claim_path(root, id)
     unless File.lstat(claim) == {:error, :enoent}, do: raise("Issue already claimed")
@@ -214,6 +215,11 @@ defmodule FactoryQueue do
           queue: true
         }
 
+        opts =
+          if local,
+            do: Map.merge(opts, %{local: local, timeout: FactoryModels.timeout()}),
+            else: opts
+
         case launch.(opts) do
           :blocked -> {:blocked, nil}
           _ -> {:ready_for_review, nil}
@@ -222,7 +228,7 @@ defmodule FactoryQueue do
         error ->
           failure = FactoryOps.diagnose(run, Exception.message(error))
 
-          if deferrable?(root, id, run, failure) do
+          if is_nil(local) and deferrable?(root, id, run, failure) do
             try do
               defer!(root, failure)
               requeue.(id, issue)

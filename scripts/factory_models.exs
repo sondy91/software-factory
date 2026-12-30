@@ -1,0 +1,323 @@
+unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
+
+defmodule FactoryModels do
+  @moduledoc """
+  Label-selected local Ollama models. A model label either resolves to its
+  installed model or holds the issue back. Nothing falls back to another model.
+  """
+
+  @ollama "http://127.0.0.1:11434"
+  @label ~r/\Amodel-[a-z0-9][a-z0-9._-]*\z/
+  @model ~r|\A[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._:-]*){0,2}\z|
+  @efforts ~w(none minimal low medium high xhigh)
+  @timeout 3600
+
+  def path, do: Path.join(System.user_home!(), ".software-factory/models.json")
+  def base_url, do: @ollama <> "/v1/"
+  def timeout, do: @timeout
+  def configured?(path \\ path()), do: File.lstat(path) != {:error, :enoent}
+
+  def model_labels(labels) do
+    for label <- labels || [],
+        is_binary(label),
+        name = label |> String.trim() |> String.downcase(),
+        Regex.match?(~r/\Amodel[-_:\/]/, name),
+        uniq: true,
+        do: name
+  end
+
+  # --- Configuration ---
+
+  def load!(path \\ path()) do
+    if configured?(path) do
+      config = FactoryOps.read(path)
+
+      unless is_map(config) and Map.keys(config) -- ~w(models reviewer) == [] and
+               is_map(Map.get(config, "models", %{})),
+             do: raise(~s(models.json must be an object with "models" and optional "reviewer".))
+
+      models =
+        Map.new(Map.get(config, "models", %{}), fn {label, entry} ->
+          unless Regex.match?(@label, label),
+            do: raise("models.json label #{inspect(label)} must look like model-name.")
+
+          {label, entry!(entry)}
+        end)
+
+      reviewer = config["reviewer"] && entry!(config["reviewer"])["model"]
+      %{models: models, reviewer: reviewer}
+    else
+      %{models: %{}, reviewer: nil}
+    end
+  end
+
+  defp entry!(model) when is_binary(model), do: entry!(%{"model" => model})
+
+  defp entry!(%{"model" => model} = entry) when is_binary(model) do
+    context = entry["context"]
+
+    unless Map.keys(entry) -- ~w(model effort context) == [] and Regex.match?(@model, model) and
+             byte_size(model) <= 200 and entry["effort"] in [nil | @efforts] and
+             (is_nil(context) or (is_integer(context) and context in 4096..4_000_000)),
+           do: raise("models.json has an invalid entry for #{inspect(model)}.")
+
+    entry
+  end
+
+  defp entry!(_), do: raise("models.json entries must name an Ollama model.")
+
+  # --- Ollama ---
+
+  # Installed local models as %{name => digest}, or nil when Ollama is down.
+  def installed(get \\ &http/2) do
+    case get.("/api/tags", nil) do
+      %{"models" => models} when is_list(models) ->
+        for %{"name" => name} = m <- models,
+            is_binary(name),
+            # Ollama cloud models forward prompts off this Mac.
+            m["remote_host"] in [nil, ""] and m["remote_model"] in [nil, ""] and
+              not Regex.match?(~r/[:-]cloud\z/, name),
+            into: %{},
+            do: {name, m["digest"] || ""}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp context(model, get) do
+    with %{"parameters" => text} when is_binary(text) <- get.("/api/show", %{"model" => model}),
+         [_, size] <- Regex.run(~r/^num_ctx\s+([0-9]+)/m, text),
+         size when size in 4096..4_000_000 <- String.to_integer(size) do
+      size
+    else
+      _ -> nil
+    end
+  end
+
+  def http(route, body) do
+    args =
+      ~w(-q -fs --noproxy * --max-time 5) ++
+        if(body, do: ["--data-binary", JSON.encode!(body)], else: []) ++ [@ollama <> route]
+
+    case System.cmd("curl", args, env: [{"LINEAR_API_KEY", nil}], stderr_to_stdout: true) do
+      {out, 0} ->
+        case JSON.decode(out) do
+          {:ok, value} -> value
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  # --- Selection ---
+
+  # Annotate eligible queue rows with "local" or a reason to skip.
+  def annotate(rows, opts \\ []) do
+    if Enum.any?(rows, &(&1["reasons"] == [] and model_labels(&1["labels"]) != [])) do
+      config =
+        try do
+          {:ok, load!(opts[:path] || path())}
+        rescue
+          error -> {:error, Exception.message(error)}
+        end
+
+      get = opts[:get] || (&http/2)
+      available = if match?({:ok, _}, config), do: installed(get)
+
+      Enum.map(rows, fn row ->
+        case {row["reasons"], model_labels(row["labels"])} do
+          {[], [_ | _] = labels} ->
+            case select(labels, config, available) do
+              {:ok, local} ->
+                local = Map.put_new_lazy(local, "context", fn -> context(local["model"], get) end)
+                Map.put(row, "local", local)
+
+              {:skip, reason} ->
+                %{row | "reasons" => [reason]}
+            end
+
+          _ ->
+            row
+        end
+      end)
+    else
+      rows
+    end
+  end
+
+  defp select([_, _ | _] = labels, _, _),
+    do: {:skip, "Conflicting model labels: #{Enum.join(labels, ", ")}. Keep one."}
+
+  defp select(_, {:error, reason}, _), do: {:skip, reason}
+
+  defp select([label], {:ok, %{models: models}}, available) do
+    case models[label] do
+      nil ->
+        {:skip, "Unknown model label #{label}. Add it to ~/.software-factory/models.json."}
+
+      %{"model" => model} = entry ->
+        cond do
+          is_nil(available) ->
+            {:skip, "Ollama is not running, so #{model} is unavailable."}
+
+          not Map.has_key?(available, model) ->
+            {:skip, "Ollama does not have #{model} installed."}
+
+          true ->
+            {:ok, Map.put(entry, "label", label)}
+        end
+    end
+  end
+
+  # --- Per-run Codex home ---
+
+  def prepare!(root, %{"label" => label} = local) do
+    entry = entry!(Map.reject(Map.delete(local, "label"), fn {_, v} -> is_nil(v) end))
+    unless Regex.match?(@label, label), do: raise("Invalid model label")
+    home = Path.join(root, "codex-home")
+    File.mkdir!(home)
+    File.chmod!(home, 0o700)
+    config = Path.join(home, "config.toml")
+    File.write!(config, codex_config(entry), [:write, :exclusive])
+    File.chmod!(config, 0o600)
+
+    state = %{
+      "model" => entry["model"],
+      "model_label" => label,
+      "provider" => "ollama",
+      "codex_home" => home
+    }
+
+    env =
+      for {name, value} <- [
+            {"CODEX_HOME", home},
+            {"FACTORY_EVAL_LOCAL_MODEL", entry["model"]},
+            {"FACTORY_MODEL_LABEL", label}
+          ],
+          do: {String.to_charlist(name), String.to_charlist(value)}
+
+    {state, env}
+  end
+
+  def codex_config(%{"model" => model} = entry) do
+    context = entry["context"]
+
+    [
+      ~s(model = "#{model}"),
+      ~s(model_provider = "local"),
+      ~s(cli_auth_credentials_store = "file"),
+      ~s(web_search = "disabled"),
+      entry["effort"] && ~s(model_reasoning_effort = "#{entry["effort"]}"),
+      context && "model_context_window = #{context}",
+      context && "model_auto_compact_token_limit = #{div(context * 3, 4)}",
+      "",
+      "[model_providers.local]",
+      ~s(name = "Ollama"),
+      ~s(base_url = "#{base_url()}"),
+      ~s(wire_api = "responses"),
+      "requires_openai_auth = false",
+      "request_max_retries = 2",
+      "stream_max_retries = 2",
+      "stream_idle_timeout_ms = 1200000",
+      ""
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n")
+  end
+
+  # --- Optional local reviewer ---
+
+  # :hosted, {:local, model}, or {:wait, reason}.
+  def reviewer(opts \\ []) do
+    case load!(opts[:path] || path()).reviewer do
+      nil ->
+        :hosted
+
+      model ->
+        available = installed(opts[:get] || (&http/2))
+        trial = FactoryOps.read(trial_path(opts)) || %{}
+
+        cond do
+          is_nil(available) ->
+            {:wait, "Ollama is not running, so reviewer #{model} is unavailable."}
+
+          not Map.has_key?(available, model) ->
+            {:wait, "Ollama does not have reviewer #{model} installed."}
+
+          trial["model"] != model or trial["digest"] != available[model] ->
+            {:wait, "Reviewer #{model} needs a passing trial: factory models trial"}
+
+          true ->
+            {:local, model}
+        end
+    end
+  rescue
+    error -> {:wait, Exception.message(error)}
+  end
+
+  def reviewer_env(choice, opts \\ [])
+
+  def reviewer_env(:hosted, _opts),
+    do: [{"FACTORY_REVIEW_BASE_URL", nil}, {"FACTORY_REVIEWER_MODEL", nil}]
+
+  def reviewer_env({:local, model}, opts) do
+    home = Path.join(opts[:state] || FactoryOps.state_root(), "reviewer-home")
+    File.mkdir_p!(home)
+    File.chmod!(home, 0o700)
+
+    if File.exists?(Path.join(home, "auth.json")),
+      do: raise("The local reviewer home must not hold hosted credentials.")
+
+    [
+      {"FACTORY_REVIEW_BASE_URL", base_url()},
+      {"FACTORY_REVIEWER_MODEL", model},
+      {"CODEX_HOME", home}
+    ]
+  end
+
+  def reviewer_env({:wait, reason}, _opts), do: raise(reason)
+
+  def trial!(opts \\ []) do
+    model =
+      load!(opts[:path] || path()).reviewer ||
+        raise(~s(Set "reviewer" in ~/.software-factory/models.json first.))
+
+    available = installed(opts[:get] || (&http/2)) || raise("Ollama is not running.")
+    digest = available[model] || raise("Ollama does not have #{model} installed.")
+    receipt = trial_path(opts)
+    File.rm(receipt)
+    env = reviewer_env({:local, model}, opts)
+    result = (opts[:run] || (&run_trial/2)).(model, env)
+
+    unless result["passed"] == true,
+      do: raise("#{model} failed the reviewer trial: #{result["reason"]}")
+
+    File.mkdir_p!(Path.dirname(receipt))
+
+    FactoryOps.write!(receipt, %{
+      "model" => model,
+      "digest" => digest,
+      "passed_at" => DateTime.to_iso8601(DateTime.utc_now())
+    })
+  end
+
+  defp run_trial(model, env) do
+    FactoryOps.awake(fn ->
+      case System.cmd("node", [Path.join(__DIR__, "review-trial.mjs"), model],
+             env: [{"LINEAR_API_KEY", nil} | env],
+             stderr_to_stdout: true
+           ) do
+        {out, 0} -> JSON.decode!(out)
+        {out, _} -> %{"passed" => false, "reason" => String.trim(out)}
+      end
+    end)
+  end
+
+  defp trial_path(opts),
+    do: Path.join(opts[:state] || FactoryOps.state_root(), "reviewer-trial.json")
+end
