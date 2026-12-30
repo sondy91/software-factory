@@ -796,6 +796,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
         review.session !== builder &&
         !(controller && builder.startsWith(review.session)) &&
         !rounds.some((r) => r.session === review.session) &&
+        !(state.handoffs ?? []).some((h) => h.session === review.session) &&
         review.model === state.reviewer &&
         Number.isSafeInteger(review.tokens) &&
         review.tokens > 0,
@@ -1234,6 +1235,37 @@ function checkDraft(meta, base, head) {
   requireThat(!rows.length || rows[0].headRefOid === head, draftMismatch);
 }
 
+// Why the controller chose a local reviewer (ADR 0008). Kept private in the ledger.
+function fallbackRecord(value) {
+  const { from, reason, until } = JSON.parse(value);
+  requireThat(
+    typeof from === "string" &&
+      /^[a-z]+$/.test(from) &&
+      typeof reason === "string" &&
+      reason.length <= 500 &&
+      (until == null || Number.isSafeInteger(until)),
+    "Invalid review fallback",
+  );
+  return { from, reason, until: until ?? null };
+}
+const sessionFailure = "Review failed or timed out. Reconcile before retry.";
+const holdRound = (state, attempt, head, base, last, reason) => ({
+  head,
+  base,
+  decision: "hold",
+  ...attempt,
+  builder: attempt.builder,
+  builderModel: attempt.builderModel,
+  answers: attempt.answers,
+  evidence: attempt.evidence,
+  outstanding: openIds(last),
+  repeated: [],
+  intervention: reason + " Open findings — " + openIds(last),
+  number: state.rounds.length + 1,
+  comments: [],
+  attempt: attempt.id,
+});
+
 export async function main([mode, root, approval], post, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
   const file = join(root, "independent-review.json");
@@ -1284,6 +1316,9 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           budget: 400000,
           spent: 0,
           reviewer: process.env.FACTORY_REVIEWER_MODEL || "gpt-6.3-astra",
+          ...(process.env.FACTORY_REVIEW_FALLBACK
+            ? { fallback: fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK) }
+            : {}),
         };
     requireThat(state.issue === meta.issue_key && state.id === meta.issue_id, "Wrong review run");
     const save = () => {
@@ -1355,7 +1390,37 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       });
       delete state.attempt;
       save();
+    } else if (mode === "handoff" || mode === "abandon") {
+      const held = state.interrupted;
+      requireThat(
+        held && approval === held.id && !state.attempt && !state.rounds.length,
+        "No interrupted review attempt matches",
+      );
+      delete state.interrupted;
+      if (mode === "abandon") {
+        state.stopped = true;
+        state.rounds.push(holdRound(state, held, held.head, base, last, sessionFailure));
+        save();
+      } else {
+        // The controller confirmed a usage limit. Switch reviewers once.
+        const next = process.env.FACTORY_REVIEWER_MODEL;
+        requireThat(
+          next && next !== state.reviewer && process.env.FACTORY_REVIEW_BASE_URL,
+          "A review handoff needs a local reviewer",
+        );
+        state.fallback = fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK ?? "{}");
+        state.handoffs = [{ ...held, attempt: held.id, to: next }];
+        state.reviewer = next;
+        state.deadline = Date.now() + 86400000;
+        save();
+        return { decision: "handoff", reviewer: next };
+      }
     } else if (mode === "run") {
+      requireThat(!state.interrupted, "Reconcile interrupted reviewer attempt");
+      requireThat(
+        !state.handoffs || state.reviewer === process.env.FACTORY_REVIEWER_MODEL,
+        "This review moved to another reviewer",
+      );
       requireThat(
         !state.stopped &&
           !state.pending &&
@@ -1501,6 +1566,19 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         round.reviewFrom = delta ? previous.head : base;
         round.inputHash = digest(input);
       } catch (error) {
+        if (
+          process.env.FACTORY_REVIEW_HANDOFF === "1" &&
+          error.exited === true &&
+          state.attempt.controller &&
+          !state.rounds.length &&
+          !state.handoffs &&
+          !state.fallback
+        ) {
+          state.interrupted = state.attempt;
+          delete state.attempt;
+          save();
+          return { decision: "interrupted", attempt: state.interrupted.id };
+        }
         state.stopped = true;
         if (
           [
@@ -1618,7 +1696,8 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       );
     } else requireThat(mode === "show", "Use run, show, post, interrupt or continue");
     const result = state.rounds.at(-1);
-    if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
+    if (state.attempt || state.interrupted)
+      throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
     if (result)
       return {
         decision: result.decision,

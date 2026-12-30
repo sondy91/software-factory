@@ -165,6 +165,11 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
       // A descendant may still own the pipe after the direct child exits.
       // Do not wait for close to report a failed or uncertain attempt.
       const expired = () => fail(Error("Review failed or timed out. Reconcile before retry."));
+      // The reviewer process ended on its own without a result.
+      const ended = () =>
+        Object.assign(Error("Review failed or timed out. Reconcile before retry."), {
+          exited: true,
+        });
       const timer = setTimeout(expired, Math.max(1, deadline - performance.now()));
       function fail(error) {
         if (failure) return;
@@ -306,10 +311,14 @@ export async function reviewSession({ packet, timeout, model, record = () => {} 
         if (performance.now() >= deadline) return expired();
         clearTimeout(timer);
         try {
-          if (status !== 0) throw Error("Review failed or timed out. Reconcile before retry.");
+          if (status !== 0) throw status === null ? Error(ended().message) : ended();
           if (buffer.trim()) consume(buffer);
-          if (uncertain || phase !== "closed")
-            throw Error("Review failed or timed out. Reconcile before retry.");
+          if (uncertain || phase !== "closed") {
+            // A completed turn with odd events is not a provider refusal.
+            if (phase === "closed")
+              throw Error("Review failed or timed out. Reconcile before retry.");
+            throw ended();
+          }
           if (!session || !Number.isSafeInteger(tokens) || tokens <= 0)
             throw Error("Malformed reviewer event");
           resolve();
