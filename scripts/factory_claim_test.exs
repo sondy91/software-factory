@@ -159,11 +159,17 @@ defmodule FactoryClaimTest do
     workflow = File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md"))
     assert workflow =~ ~s(command: /bin/bash "${FACTORY_EVAL_CODEX_LAUNCHER:?}")
 
+    codex_home = Path.join(c.root, "codex-home")
+    workspace = Path.join(c.root, "workspace")
+    File.mkdir_p!(codex_home)
+    File.mkdir_p!(workspace)
+
     {output, 0} =
       System.cmd("bash", [Path.join(__DIR__, "codex-worker.sh")],
+        cd: workspace,
         env: [
           {"HOME", c.root},
-          {"CODEX_HOME", c.root},
+          {"CODEX_HOME", codex_home},
           {"FACTORY_EVAL_CODEX_BIN", Path.join(bin, "codex")},
           {"FACTORY_EVAL_RUN_BINDING", "binding"},
           {"LINEAR_API_KEY", "fixture"},
@@ -173,7 +179,8 @@ defmodule FactoryClaimTest do
         stderr_to_stdout: true
       )
 
-    assert output =~ "CODEX_HOME=#{c.root}"
+    assert output =~ "CODEX_HOME=#{codex_home}"
+    assert output =~ ~s(ARG default_permissions="factory")
     assert output =~ "FACTORY_EVAL_RUN_BINDING=binding"
     refute output =~ "LINEAR_API_KEY"
     refute output =~ "SSH_AUTH_SOCK"
