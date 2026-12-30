@@ -90,6 +90,23 @@ defmodule FactoryRunTest do
     end
   end
 
+  test "existing mirror runs are refused at every delivery gate", c do
+    path = Path.join(c.root, "run.json")
+    state = JSON.decode!(File.read!(path)) |> Map.put("mirror", "/tmp/factory-mirror")
+    File.write!(path, JSON.encode!(state))
+
+    for gate <- [
+          fn -> FactoryRun.snapshot!(c.root) end,
+          fn -> FactoryRun.commit!(c.root, String.duplicate("0", 64), "fix: update") end,
+          fn -> FactoryRun.publication!(c.root, "fixture evidence") end,
+          fn -> FactoryRun.sync_review!(c.root, %{}) end
+        ] do
+      assert_raise RuntimeError, ~r/Mirror adoption retired/, gate
+    end
+
+    refute File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md")) =~ "FACTORY_EVAL_MIRROR"
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])

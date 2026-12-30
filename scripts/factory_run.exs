@@ -108,54 +108,6 @@ defmodule FactoryRun do
     prepared =
       FactoryPrepare.prepare!(repo, base, issue_id, scratch, "git@github.com:#{repo}.git")
 
-    # Atomic checkpoint mirror: the sandbox protects the workspace .git,
-    # so the worker commits into this clone and the controller adopts it.
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-" <> (:crypto.hash(:sha256, root) |> Base.encode16(case: :lower))
-      )
-
-    unless File.lstat(mirror) == {:error, :enoent},
-      do: raise("Mirror path already exists; preserve and reconcile it")
-
-    System.cmd(
-      "git",
-      [
-        "clone",
-        "--no-local",
-        "--quiet",
-        "--",
-        scratch,
-        mirror
-      ],
-      stderr_to_stdout: true
-    )
-    |> case do
-      {_, 0} -> :ok
-      _ -> raise("Mirror clone failed; reconcile the run")
-    end
-
-    System.cmd(
-      "git",
-      ["-C", mirror, "checkout", "--quiet", "-B", "factory-eval/#{issue_id}", prepared.commit],
-      stderr_to_stdout: true
-    )
-    |> case do
-      {_, 0} -> :ok
-      _ -> raise("Mirror branch creation failed; reconcile the run")
-    end
-
-    File.chmod!(mirror, 0o700)
-    File.chmod!(Path.join(mirror, ".git"), 0o700)
-
-    for [key, value] <- [["user.name", "Factory Worker"], ["user.email", "factory@localhost"]] do
-      case System.cmd("git", ["-C", mirror, "config", key, value], stderr_to_stdout: true) do
-        {_, 0} -> :ok
-        _ -> raise("Mirror identity configuration failed; reconcile the run")
-      end
-    end
-
     state = %{
       "issue_id" => issue_id,
       "issue_key" => Enum.at(issue, 1),
@@ -165,17 +117,12 @@ defmodule FactoryRun do
       "base_sha" => prepared.commit,
       "scratch" => scratch,
       "work" => work,
-      "workspace" => Path.join(work, Enum.at(issue, 1)),
-      "mirror" => mirror
+      "workspace" => Path.join(work, Enum.at(issue, 1))
     }
 
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
-    hex_env =
-      [
-        {~c"FACTORY_EVAL_MIRROR", String.to_charlist(mirror)}
-        | FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
-      ]
+    hex_env = FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
 
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
@@ -545,8 +492,7 @@ defmodule FactoryRun do
       FactoryCommit.preview!(
         state["workspace"],
         state["issue_id"],
-        state["base_sha"],
-        state["mirror"]
+        state["base_sha"]
       )
     end
   end
@@ -626,8 +572,7 @@ defmodule FactoryRun do
           state["issue_id"],
           state["base_sha"],
           digest,
-          message,
-          state["mirror"]
+          message
         )
       end
 
@@ -773,6 +718,9 @@ defmodule FactoryRun do
   defp reject_unquarantined_container!(state) do
     if state["container"],
       do: raise("Container adoption disabled: worker Git metadata and tests require quarantine")
+
+    if Map.has_key?(state, "mirror"),
+      do: raise("Mirror adoption retired: worker-controlled Git metadata is not trusted")
   end
 
   defp state!(root) do
