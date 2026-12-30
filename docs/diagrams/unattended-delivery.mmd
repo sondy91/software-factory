@@ -1,0 +1,10 @@
+flowchart LR
+    Ticket["Linear issue with factory-run"] --> Worker["Codex worker"]
+    Worker --> Screen["Screen diff"]
+    Screen -->|flagged| Manual["Park for operator"]
+    Screen -->|clean| Draft["Commit and open draft PR"]
+    Draft --> CI["GitHub CI"]
+    CI -->|fail| Manual
+    CI -->|pass| Review["Independent review"]
+    Review -->|pass| Ready["Ready PR, In Review"]
+    Review -->|repair or hold| Manual
