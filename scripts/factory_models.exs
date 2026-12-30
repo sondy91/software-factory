@@ -7,11 +7,13 @@ defmodule FactoryModels do
   its installed model or holds the issue back. One configured local model can
   stand in for cloud harnesses that are out of usage (ADR 0008). Unlabeled
   issues run on hosted Codex unless "default" selects Grok (ADR 0009).
+  An optional "codex" block pins the hosted Codex worker and reviewer models.
   """
 
   @ollama "http://127.0.0.1:11434"
   @label ~r/\Amodel-[a-z0-9][a-z0-9._-]*\z/
   @model ~r|\A[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._:-]*){0,2}\z|
+  @codex_model ~r/\A(?:gpt|codex|o[0-9])[a-z0-9.-]{0,60}\z/
   @efforts ~w(none minimal low medium high xhigh)
   @timeout 3600
   @reserved %{"model-grok" => "grok", "model-codex" => "codex"}
@@ -47,11 +49,11 @@ defmodule FactoryModels do
       config = FactoryOps.read(path)
 
       unless is_map(config) and
-               Map.keys(config) -- ~w(models reviewer fallback cutoffs default grok) == [] and
+               Map.keys(config) -- ~w(models reviewer fallback cutoffs default codex grok) == [] and
                is_map(Map.get(config, "models", %{})),
              do:
                raise(
-                 ~s(models.json must be an object with "models" and optional "default", "grok", "reviewer", "fallback", and "cutoffs".)
+                 ~s(models.json must be an object with "models" and optional "default", "codex", "grok", "reviewer", "fallback", and "cutoffs".)
                )
 
       models =
@@ -81,6 +83,7 @@ defmodule FactoryModels do
         if "grok" in [default, review_harness] or Map.has_key?(config, "grok"),
           do: grok!(Map.get(config, "grok", %{}))
 
+      codex = codex!(Map.get(config, "codex", %{}))
       fallback = config["fallback"]
 
       unless is_nil(fallback) or (is_binary(fallback) and Map.has_key?(models, fallback)),
@@ -102,6 +105,7 @@ defmodule FactoryModels do
         cutoffs: cutoffs,
         default: default,
         review_harness: review_harness,
+        codex: codex,
         grok: grok
       }
     else
@@ -112,6 +116,7 @@ defmodule FactoryModels do
         cutoffs: %{},
         default: "codex",
         review_harness: "codex",
+        codex: %{},
         grok: nil
       }
     end
@@ -122,7 +127,19 @@ defmodule FactoryModels do
   def harnesses(_config), do: ["grok", "codex"]
 
   def harness_text(%{grok: %{"model" => model}}, "grok"), do: "Grok (#{model})"
+  def harness_text(%{codex: %{"model" => model}}, _harness), do: "hosted Codex (#{model})"
   def harness_text(_config, _harness), do: "hosted Codex"
+
+  defp codex!(entry) do
+    unless is_map(entry) and Map.keys(entry) -- ~w(model reviewer) == [] and
+             Enum.all?(Map.values(entry), &(is_binary(&1) and Regex.match?(@codex_model, &1))),
+           do:
+             raise(
+               ~s(models.json "codex" takes a "model" and a "reviewer", each a Codex model such as gpt-6.1-terra.)
+             )
+
+    entry
+  end
 
   defp grok!(entry) when is_map(entry) do
     grok = Map.merge(@grok, entry)
@@ -239,6 +256,7 @@ defmodule FactoryModels do
           {[], []} ->
             case config do
               {:ok, %{default: "grok"} = config} -> cloud(row, "grok", "hosted", config)
+              {:ok, %{codex: %{"model" => _}} = config} -> cloud(row, "codex", "hosted", config)
               # Routing reports an invalid configuration.
               _ -> row
             end
@@ -288,7 +306,7 @@ defmodule FactoryModels do
           choice
           |> Map.merge(config.grok)
           |> Map.put("cutoff", FactoryUsage.cutoff("grok", config.cutoffs)),
-        else: choice
+        else: Map.merge(choice, Map.take(config.codex, ["model"]))
 
     Map.merge(row, %{"harness" => harness, "cloud" => choice})
   end
@@ -326,7 +344,7 @@ defmodule FactoryModels do
     end
   end
 
-  # --- Per-run Grok settings ---
+  # --- Per-run cloud settings ---
 
   def prepare_cloud!(root, %{"harness" => harness, "label" => label} = choice, timeout) do
     unless label == "hosted" or @reserved[label] == harness, do: raise("Invalid model label")
@@ -338,7 +356,16 @@ defmodule FactoryModels do
 
     case harness do
       "codex" ->
-        {%{"harness" => "codex"}, [{~c"FACTORY_EVAL_GROK", false} | env]}
+        env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
+
+        case codex!(Map.take(choice, ["model"])) do
+          %{"model" => model} ->
+            {%{"harness" => "codex", "model" => model},
+             [{~c"FACTORY_EVAL_CODEX_MODEL", String.to_charlist(model)} | env]}
+
+          _ ->
+            {%{"harness" => "codex"}, env}
+        end
 
       "grok" ->
         grok = grok!(Map.take(choice, Map.keys(@grok)))
@@ -356,7 +383,8 @@ defmodule FactoryModels do
           "deadline" => System.os_time(:second) + timeout - min(60, div(timeout, 2))
         })
 
-        {%{"harness" => "grok", "model" => grok["model"]}, [{~c"FACTORY_EVAL_GROK", ~c"1"} | env]}
+        {%{"harness" => "grok", "model" => grok["model"]},
+         [{~c"FACTORY_EVAL_GROK", ~c"1"}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]}
     end
   end
 
@@ -411,7 +439,7 @@ defmodule FactoryModels do
           ],
           do: {String.to_charlist(name), String.to_charlist(value)}
 
-    env = [{~c"FACTORY_EVAL_GROK", false} | env]
+    env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
 
     {state, env}
   end
@@ -484,10 +512,11 @@ defmodule FactoryModels do
 
   # --- Reviewers ---
 
-  # :hosted (Codex), {:grok, model}, {:local, model}, or {:wait, reason}.
+  # :hosted (Codex), {:codex, model}, {:grok, model}, {:local, model}, or {:wait, reason}.
   def reviewer(opts \\ []) do
     case load!(opts[:path] || path()) do
       %{review_harness: "grok", grok: %{"model" => model}} -> grok_qualified(model, opts)
+      %{reviewer: nil, codex: %{"reviewer" => model}} -> {:codex, model}
       %{reviewer: nil} -> :hosted
       %{reviewer: model} -> qualified(model, opts)
     end
@@ -532,6 +561,13 @@ defmodule FactoryModels do
       {"FACTORY_REVIEW_HARNESS", nil}
     ]
 
+  def reviewer_env({:codex, model}, _opts),
+    do: [
+      {"FACTORY_REVIEW_BASE_URL", nil},
+      {"FACTORY_REVIEWER_MODEL", model},
+      {"FACTORY_REVIEW_HARNESS", nil}
+    ]
+
   def reviewer_env({:grok, model}, _opts),
     do: [
       {"FACTORY_REVIEW_BASE_URL", nil},
@@ -567,6 +603,9 @@ defmodule FactoryModels do
             (is_nil(opts[:name]) and config.review_harness == "grok")) do
       grok_trial!(grok, config, opts)
     else
+      if opts[:name] && opts[:name] in ["codex", "model-codex", config.codex["reviewer"]],
+        do: raise("Hosted Codex reviewers need no trial.")
+
       if opts[:name] in ["grok", "model-grok"],
         do: raise(~s(Grok is not set up. Add "grok": {} to ~/.software-factory/models.json.))
 

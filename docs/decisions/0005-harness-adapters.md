@@ -74,7 +74,9 @@ alone.
    label or an unavailable local model leaves the issue queued, and
    the factory never substitutes another model for a local one.
    Hosted Codex reviews by default. An optional local or Grok
-   reviewer must pass a trial first.
+   reviewer must pass a trial first. An optional `"codex"` block pins
+   the hosted worker `"model"` and `"reviewer"`. The launcher stops a
+   run that starts on another model, and `run.json` records the choice.
 
 ## Alternatives
 

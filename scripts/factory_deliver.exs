@@ -274,6 +274,7 @@ defmodule FactoryDeliver do
   def review_wait?(queue, reviewer \\ FactoryModels.reviewer()) do
     case reviewer do
       :hosted -> FactoryQueue.deferral(queue) != nil
+      {:codex, _} -> FactoryQueue.deferral(queue) != nil
       {:grok, _} -> FactoryUsage.deferral(queue, "grok") != nil
       {:local, _} -> false
       {:wait, _} -> true
@@ -296,7 +297,7 @@ defmodule FactoryDeliver do
     plain = %{plain | harness: harness}
     spare = config.fallback && FactoryModels.fallback_model(config)
     ledger = run && FactoryOps.read(Path.join(run, "independent-review.json"))
-    cloud? = reviewer == :hosted or harness == "grok"
+    cloud? = reviewer == :hosted or match?({:codex, _}, reviewer) or harness == "grok"
 
     cond do
       match?(%{"rounds" => [], "handoffs" => [%{"to" => _}]}, ledger) ->

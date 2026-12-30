@@ -45,6 +45,16 @@ install -m 600 /dev/null ~/.software-factory/linear-key
 
 The Linear key needs read and write access to team AS. To use a separate writer key, store it in the login Keychain as `software-factory-linear-write` under your macOS username. Keep the dedicated Codex home free of other tools and credentials, and never put keys in the repository or an issue.
 
+To choose the Codex models, add a `"codex"` block at the top level of `~/.software-factory/models.json`. Create the file if you have none:
+
+```json
+{
+  "codex": { "model": "gpt-6.1-terra", "reviewer": "gpt-6.2-sol" }
+}
+```
+
+`"model"` implements issues and `"reviewer"` reviews them. Both are optional. Without `"model"`, Codex picks its own default. Without `"reviewer"`, `gpt-6.3-astra` reviews. Check the names with `CODEX_HOME=~/.software-factory/codex codex`, because a misspelled model fails only once work starts. These settings apply to issues the queue runs and reviews. Manual continuations use the Codex default, and a first manual review round needs `FACTORY_REVIEWER_MODEL=gpt-6.2-sol`.
+
 ## 4. Install the service
 
 ```sh
@@ -149,21 +159,20 @@ install -d -m 700 ~/.software-factory/grok
 GROK_HOME=~/.software-factory/grok grok login
 ```
 
-Add these keys at the top level of `~/.software-factory/models.json`:
+Add this key at the top level of `~/.software-factory/models.json`:
 
 ```json
 {
-  "default": "grok",
-  "reviewer": "grok",
   "grok": { "model": "grok-4.7" }
 }
 ```
 
-- `"default"` picks the harness for issues without a model label. `"reviewer"` picks the reviewer.
-- `"grok"` also takes `effort`, `max_turns` (default 100), and `timeout` in seconds (default 1200). `"grok": {}` alone enables the `model-grok` label.
-- Create the `model-grok` and `model-codex` labels in Linear to choose per issue.
+- Codex stays the default. Create the `model-grok` label in Linear and add it to an issue to run that issue on Grok.
+- To make Grok the default, add `"default": "grok"`. A `model-codex` label then sends one issue to Codex.
+- To review with Grok, add `"reviewer": "grok"` and run `factory models trial grok` once.
+- `"grok"` also takes `effort`, `max_turns` (default 100), and `timeout` in seconds (default 1200).
 
-Run `factory models trial grok` once, then `factory doctor`. Grok work moves to the fallback, or waits, at 80% used. Change that with `"cutoffs": { "grok": 70 }`. The factory rewrites the profile's configuration before every session, so do not edit it. To return to Codex, remove the three keys and any `grok` cutoff.
+Run `factory doctor`. Grok work moves to the fallback, or waits, at 80% used. Change that with `"cutoffs": { "grok": 70 }`. The factory rewrites the profile's configuration before every session, so do not edit it. To remove Grok, delete those keys and any `grok` cutoff.
 
 ## Worker boundary
 
