@@ -1,26 +1,74 @@
 # Independent review
 
-When there is no draft, verify the current remote main revision before reviewing or publishing. If a draft exists, its published head must match the review checkout before review and each candidate comment. Reconcile receipts before changing revisions. Keep the issue In Progress and the PR in draft. The operator controls the builder, checks, comment approval, pushes and promotion. Use trusted controller scripts outside the candidate checkout. The worker must have stopped before review. Protect the run directory and use a dedicated authenticated `CODEX_HOME`. A read-only Codex session receives the full diff, so inspect it for secrets and confirm it can be sent to the configured model.
+A separate Codex session checks the committed diff against each acceptance criterion. A factory PR is marked ready, and its issue moves to In Review, only after a posted pass and green CI on the same commit.
 
-After a repair verdict with unchanged criteria, a fresh reviewer gets the Git delta from the last reviewed commit, the latest report, reserved IDs, replies and current evidence. The controller screens both patches and keeps the complete ledger. A changed base or unsupported snapshot requires reconciliation. Changed criteria, same-head disputes and recovery after a hold get full context. Reviewers check changed behavior, affected callers, security, tests and maintainability. Missing context requires a hold. Use caveman-review style for findings. Give the location, concrete impact, fix and verification in one line. Explain security and architectural tradeoffs in more detail when needed.
+## Run a review
 
-The independent reviewer classifies impact. Critical and high always block. Functional defects, regressions, security risks, data loss, reliability problems and unmet requirements require repair and another review, even on rare paths. Only optional moderate improvements tagged `maintainability`, `defensive` or `unlikely-edge` are advisory. Older moderate findings without impact still block. Low suggestions and advisory moderates stay visible in Linear without requiring a reply, fix or extra round. A reviewer cannot clear a blocker by relabeling it advisory.
+Automatic delivery does this for you. Otherwise:
 
-Three consecutive repair verdicts without improvement pause the loop for operator review. Compare blocker counts in priority order. A reduction in critical findings takes precedence over changes in high or moderate counts. Advisory findings never affect this limit. Review recurring causes before authorizing continuation. Every unresolved blocker still requires independent resolution.
+1. Run `factory publish AS-123` and approve the commit and the push.
+2. Answer yes when asked to wait for CI and run independent review.
+3. The command waits for CI, runs one review, and posts the result to Linear. On a pass it marks the PR ready.
 
-1. Refresh the issue, blockers, owner, acceptance criteria and PR. In the private run directory next to `run.json`, write `review-input.json` with string fields `base` (run base SHA), `head` (clean candidate SHA), `builder` (session ID), `model`, and `criteria` (exact Linear description with an Acceptance criteria heading and a list). Add `evidence` as an array with one object per criterion in order. Each object needs `target` (a specific filename or selector containing punctuation, such as `receipt.json` or `inbox.filter`), `expected` (expected behavior), `criterion` (complete bullet text without marker, joining indented continuation lines with a space), `workflow` (steps to reproduce), `check` (command with option or path, or a named fixture, workflow or test) and `result` (observed outcome and limitations). Name the same target in the steps, expectation and observation. End the workflow with a separate measured input or initial condition, for example `Post twice to receipt.json and count entries after two attempts [post.attempts=2]`. The reviewer must compare the stimulus and observed state, quoting both measurements. End both expected and observed statements with a directly comparable measurement such as `[receipt.entries=1]`. Use the same key in both. In the observation and verified comparison, put the number next to its property, for example `one entry` or `count is 2`. Report an integer for entry, entries, count, exit, bytes, rows, writes, attempts or files. Use a specific lifecycle state such as `hold`, `pending` or `retained`. For id, content, path or revision include the literal value in the prose as well. For ID preservation, write the exact case-sensitive value as `ID abc123` in the workflow, expectation, observation and reviewer comparison. Record matching identifiers in the annotations, for example `[initial.id=abc123]` and `[receipt.id=abc123]`. Include a digit and at least three characters. Repeat key terms of each requirement and any indented mandatory conditions in the result and verified assessment. Nested headings stay in scope until the next equal or higher heading. Name its final property (for example, `entries`) in the workflow or response and in both sentences outside the annotation. A verified assessment must cite the observed measurement and target, and the values must match. For a repair or dispute, also name the measured key in the response and explain the specific change or disagreement. The format makes differences visible. The independent reviewer must judge the substance of each claim. For UI changes provide a short recording or screenshots in Linear and reference the attachment by name. Use concise plain text without logs, links or credentials.
-2. Run `node scripts/review-loop.mjs run <run>`. The first independent session reviews the whole diff for correctness, security, maintainability and coverage. Inspect the preview for sensitive material. Use `show` in place of `run` to see it again. With explicit approval and the controller Linear credential, run `node scripts/review-loop.mjs post <run> <approval>`. The first comment starts a thread. Later builder replies and reviewer findings stay in that thread. Comments never grant permissions.
-3. Repair critical, high and blocking moderate findings in that order. Commit the fixes, rerun checks and refresh the input. Add an `answers` object keyed by each blocking ID, for example `{"F1":{"target":"run.json","response":"Guarded dispatch.count against missing run.json","expected":"If run.json is absent the dispatch count is zero [dispatch.count=0]","dispute":false,"check":"node --test","result":"With run.json absent the dispatch count was zero [dispatch.count=0]"}}`. Optional suggestions may receive replies too. To challenge a finding, set its `dispute` flag to true and provide fresh evidence. An unchanged revision requires disputes for all blockers. If only acceptance criteria changed after a clean pass, submit updated evidence on the same revision and get a fresh independent review before handoff. A repeated dispute pauses for operator adjudication. Repeat the review and post steps. Only the independent reviewer can resolve findings. New blocking findings require another round. An explicit pass with verified evidence and only advisory findings can finish on round one.
-4. Check the exact base, head, evidence and passing CI before promotion. Run `sync-review` with the reviewed evidence and `--approve` hash: it re-verifies the independent pass first, promotes the draft, confirms the PR is non-draft at the reviewed head, and only then synchronizes Linear to In Review. A green draft without a pass stays a draft. A changed revision requires fresh review. Reconcile a changed base or a repair outside the original publication plan with the operator. Never merge from this loop.
+The factory gives the reviewer the exact criteria, the changed files, the CI result, and the worker's report marked untrusted. The reviewer must verify every criterion and cite a changed file for each.
 
-## Holds and recovery
+## Example
 
-The private ledger is `independent-review.json`. Stop at eight rounds, 24 hours or 400,000 reported tokens. Reported usage is charged when recorded, including failed and interrupted calls. Unknown usage remains flagged for operator reconciliation. The limit is checked after each call, which can exceed the budget. A call has at most four minutes. The controller stops waiting even if a descendant retains the output pipe. On macOS it signals the reviewer process group. Check for detached descendants before resuming. A hold, recurring disagreement, missing evidence or uncertain execution requires operator investigation. Explain the outstanding IDs and intervention in Linear. Keep the draft and records.
+The issue for AS-200 says:
 
-Continue in the same private run directory. Never start an empty ledger to clear findings. After the hold has been delivered, reconcile the stopped attempt, open findings and thread. With operator authorization, use the separate continuation digest from `show` with `node scripts/review-loop.mjs continue <run> <digest>`. For a repeated dispute, review the IDs in the hold. Continuing explicitly adjudicates those IDs for one fresh independent review with changed evidence. This records the previous limits and grants one new window. The controller retains the full review history and original thread. Reply to every outstanding blocker before running again. Unreadable finding collections and duplicate, conflicting or untrusted finding IDs require manual reconciliation and disable continuation. The private directory is operator controlled. The controller cannot detect a copied or discarded directory.
+```md
+Create docs/GLOSSARY.md.
 
-For an interrupted post, preview again and repeat the approved post to look up the recorded comment ID. Receipt recovery can proceed even when the workspace has moved. A changed or missing checkout blocks further candidate replies and generates a separate controller hold for approval. An unconfirmed receipt requires manual reconciliation. Never replay an unknown write. For a retained lock or reviewer attempt, confirm the process ended, inspect Linear and preserve the ledger. After reconciling the lock, use `node scripts/review-loop.mjs interrupt <run> <attempt-id>` to render a hold for an interrupted reviewer. Post the approved hold before starting a new run. The hold includes validated builder replies and test evidence, explicitly marked as awaiting independent review. It is the only new comment for that attempt. The operator handles recovery and escalation. The scripts do not start repair workers, generate videos, promote PRs or merge automatically.
+## Acceptance criteria
 
-## Controller evidence
+- The glossary defines run and claim.
+```
 
-[Unattended delivery](decisions/0007-unattended-delivery.md) writes `review-input.json` itself. `evidence` holds each exact criterion, and `controller` holds the changed files, the CI result for that head, and the worker report marked untrusted. The reviewer cites one changed file per criterion. This mode covers a single first round. Later rounds use the manual format above.
+The worker adds that file, CI passes, and the reviewer posts:
+
+```text
+Reviewer · Round 1 · 3f2a9c1d4e5b · pass
+
+The new glossary defines both required terms.
+
+CI — Repository quality passed on 3f2a9c1d4e5b
+
+Criterion 1 verified — docs/GLOSSARY.md — The list defines run as one worker attempt and claim as an exclusive lock.
+```
+
+The PR is then ready for you to merge.
+
+## Read the verdict
+
+| Verdict  | Meaning                                              | Next step                                                                                          |
+| -------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `pass`   | Every criterion is verified and nothing blocks.      | Review and merge the PR.                                                                           |
+| `repair` | A defect needs fixing.                               | Fix it on the PR branch and finish on GitHub, or run a [manual repair round](#run-a-manual-round). |
+| `hold`   | The reviewer could not decide, or the review failed. | Read `factory show AS-123`.                                                                        |
+
+Critical and high findings block. So does any defect, including an unmet criterion. Optional suggestions stay visible and do not block.
+
+## Write criteria the reviewer accepts
+
+- Use one `## Acceptance criteria` heading followed by 1 to 20 bullets.
+- Indent continuation lines. Avoid nested lists.
+- Describe things visible in the diff. The reviewer cannot run commands.
+- Keep credential-like text such as `token:` out of the description.
+
+## Choose the reviewer
+
+Hosted Codex reviews by default. For a local model, set `"reviewer"` in `~/.software-factory/models.json` and run `factory models trial`. See [setup](SETUP.md#7-add-local-models-optional).
+
+## Run a manual round
+
+Use this for repair rounds or when you want to supply measured evidence. Run it from a trusted checkout with `CODEX_HOME` and `LINEAR_API_KEY` set. `factory show AS-123` prints the run folder.
+
+1. Keep the PR in draft. After a repair verdict, commit the fix in the run's workspace and push it to the same branch.
+2. Write `review-input.json` in the run folder using the [manual format](REVIEW-REFERENCE.md). If the factory created the file, keep `base`, `builder`, `model`, and `criteria`, remove `controller`, and replace `head` and `evidence`.
+3. Add an `answers` entry per blocker, such as `{"F1":{"target":"run.json","response":"Guarded dispatch.count against missing run.json","expected":"If run.json is absent the dispatch count is zero [dispatch.count=0]","dispute":false,"check":"node --test","result":"With run.json absent the dispatch count was zero [dispatch.count=0]"}}`.
+4. Run `node scripts/review-loop.mjs run <run>` and read the preview. Then run `node scripts/review-loop.mjs post <run> <approval>`. Repeat from step 1 for another round.
+5. After a pass on the original commit, run `elixir scripts/factory_run.exs sync-review --root <run>`. After a repair commit, mark the PR ready and move the issue yourself.
+
+## Limits and recovery
+
+A review stops after 8 rounds, 24 hours, or 400,000 tokens. One call gets 4 minutes, or 30 with a local reviewer. History lives in `independent-review.json`. Never delete it to clear findings. The [reference](REVIEW-REFERENCE.md#holds-and-recovery) covers continuing a stopped review and reconciling an interrupted one.
