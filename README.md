@@ -17,7 +17,7 @@ Add a glossary page at docs/GLOSSARY.md. Change nothing else.
 
 The service picks it up within a minute. To check it first, run `factory check AS-123`. To start it yourself, run `factory run AS-123`.
 
-Hosted Codex runs by default. Add `model-qwen` or `model-muse` to use a local Ollama model. `factory models` lists the choices.
+Hosted Codex runs by default. Add `model-qwen` or `model-muse` to use a local Ollama model. `factory models` lists the choices. If you set a [local fallback](docs/SETUP.md#7-add-local-models-optional), it takes over while cloud usage is exhausted.
 
 ## 2. Check on it
 
@@ -43,6 +43,7 @@ You get a macOS notification when a run finishes, parks, or holds the queue.
 | `parked (worker needs input)` | Read `factory show AS-123`, fix the issue or setup, then `factory retry AS-123`.                                                   |
 | `HELD`                        | Read `factory show AS-123` and `factory logs AS-123`. Then `factory release` and, if you want another try, `factory retry AS-123`. |
 | `Hosted deferred until ...`   | Nothing. Codex hit its usage limit and resumes after the reset. Local models keep running.                                         |
+| `Fallback ... covers ...`     | Nothing. The local fallback runs cloud work until usage resets. If usage is unknown, check the cloud login with `factory doctor`.  |
 | Nothing happens               | `factory check AS-123`, then `factory doctor`.                                                                                     |
 
 `factory retry` works only before a PR exists. After that, open a new issue. If the service is running, a retried issue starts on the next poll.

@@ -13,7 +13,7 @@ Phases 0 and 1 are complete. The current scope is reliable daily operation on on
 ## Current status
 
 - A LaunchAgent [service](FACTORY-SERVICE.md) dispatches one `factory-run` issue at a time on this repository through pinned, patched Symphony and Codex.
-- Runs keep private file-based records. Uncertain failures hold the queue, and a hosted usage limit defers hosted work.
+- Runs keep private file-based records. Uncertain failures hold the queue, and a cloud usage limit defers cloud work or moves it to an optional [local fallback](decisions/0008-local-fallback.md).
 - The `factory` command covers status, logs, pause, release, retry, and publishing.
 - Opt-in [unattended delivery](decisions/0007-unattended-delivery.md) commits, opens a draft PR, waits for CI, and runs one independent review. Merging and repair stay manual.
 - A `model-` label selects a local Ollama model behind Codex ([ADR 0005](decisions/0005-harness-adapters.md)).

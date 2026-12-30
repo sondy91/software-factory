@@ -16,7 +16,7 @@ Start a new session with `G'day Govna!`. Apply `/Users/austinsonderman/AGENTS.md
 - Scope: team `AS`, project `Software Factory` (`eb5a33c5-cf4e-4c51-8c61-fe60d117b537`).
 - Owner: Austin Sonderman (`5d1cde63-c19f-4de7-b168-031ea547bee4`). Assign every factory issue to this ID; caller-relative `me` may resolve to a bot. Do not reassign unrelated workspace issues.
 - Normal: `Backlog -> Todo -> In Progress -> In Review -> Done`.
-- Rework: `In Review -> In Progress`. Requeue: `In Progress -> Todo` for an unpublished run, on `factory retry` or after a hosted usage limit left the workspace untouched. Defer: `Todo | In Progress | In Review -> Backlog` on Austin's instruction, after execution stops/reconciles.
+- Rework: `In Review -> In Progress`. Requeue: `In Progress -> Todo` for an unpublished run, on `factory retry` or after a cloud usage limit stopped the run cleanly (untouched workspace, or any partial work when a local fallback is set). Defer: `Todo | In Progress | In Review -> Backlog` on Austin's instruction, after execution stops/reconciles.
 - Austin may choose `Canceled` or `Duplicate`; stop/reconcile execution first. Never automatically reopen terminal issues. There is no `Analysis` or `Blocked` status.
 - Dispatch only explicitly selected/opted-in, unblocked `Todo` issues in this project assigned to Austin, with acceptance criteria and an exclusive run claim.
 - `In Review` requires a linked non-draft PR, an independent pass on the current base and head, evidence, and passing required checks. `Done` requires an observed approved merge. A finished agent turn, commit, or opened PR alone is insufficient.
@@ -26,7 +26,7 @@ The local controller enforces owner and status checks for queue claims, requeues
 
 ## Scope and engineering
 
-The factory runs natively on this Mac as a LaunchAgent service. One Elixir controller dispatches `factory-run` issues in this repository through pinned, patched Symphony and Codex. A `model-` label selects a local Ollama model, with no fallback. `factory` is the operator command. Opt-in unattended delivery ([ADR 0007](docs/decisions/0007-unattended-delivery.md)) commits, opens a draft PR, and runs independent review; merging stays manual. Container dispatch is disabled. Linux/Kubernetes, Go/Charm controls, gRPC, and additional harnesses are later gated work.
+The factory runs natively on this Mac as a LaunchAgent service. One Elixir controller dispatches `factory-run` issues in this repository through pinned, patched Symphony and Codex. A `model-` label selects a local Ollama model. An optional local fallback covers exhausted cloud usage ([ADR 0008](docs/decisions/0008-local-fallback.md)); nothing else switches models automatically. `factory` is the operator command. Opt-in unattended delivery ([ADR 0007](docs/decisions/0007-unattended-delivery.md)) commits, opens a draft PR, and runs independent review; merging stays manual. Container dispatch is disabled. Linux/Kubernetes, Go/Charm controls, gRPC, and additional harnesses are later gated work.
 
 - Prefer upstream reuse until evidence justifies custom code. A worker starts as an execution role, not a new microservice.
 - The controller owns eligibility, policy, claims, retries, and authoritative state. Clients request operations; harness adapters translate native protocols.

@@ -10,16 +10,16 @@ The existing Linear status names are `Backlog`, `Todo`, `In Progress`, `In Revie
 
 ## Transition gates
 
-| From                         | To                  | Gate and actor                                                                                                                                              |
-| ---------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                                     |
-| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim.          |
-| In Progress                  | In Review           | A linked non-draft PR has a current independent pass, evidence and passing required CI.                                                                     |
-| In Progress                  | Todo                | The controller requeues an unpublished run after a hosted usage limit left the workspace untouched, or Austin runs `factory retry` after execution stopped. |
-| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.                       |
-| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.                    |
-| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Workers and the controller do not merge.                         |
-| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                                        |
+| From                         | To                  | Gate and actor                                                                                                                                                                                                                |
+| ---------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                                                                                                       |
+| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim.                                                                            |
+| In Progress                  | In Review           | A linked non-draft PR has a current independent pass, evidence and passing required CI.                                                                                                                                       |
+| In Progress                  | Todo                | The controller requeues an unpublished run after a cloud usage limit, when the workspace is untouched or a local fallback is set and the worker stopped cleanly. Austin can also run `factory retry` after execution stopped. |
+| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.                                                                                         |
+| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.                                                                                      |
+| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Workers and the controller do not merge.                                                                                           |
+| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                                                                                                          |
 
 All other transitions are denied by this policy until explicitly decided. Terminal states are not automatically reopened. A temporary outage does not justify changing the issue to Backlog or Done; pause/reconcile the attempt and report the condition.
 

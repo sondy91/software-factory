@@ -129,13 +129,16 @@ Install Ollama, pull the models, and create matching labels in Linear. Labels mu
   "models": {
     "model-qwen": "qwen4:35b-a3b-nvfp4-155k",
     "model-muse": { "model": "muse-glimmer-1.5:30b-nvfp4-262k", "effort": "medium" }
-  }
+  },
+  "fallback": "model-muse"
 }
 ```
 
 An entry can be a model name or an object with `model` and optional `effort` and `context`. Without `context`, the factory reads `num_ctx` from the Ollama model. Ollama cloud models are refused. Check the result with `factory models`.
 
 Hosted Codex reviews by default. To review locally, add `"reviewer": "<model>"` at the top level and run `factory models trial`. Reviews wait until that exact model passes. The trial checks that the model accepts one correct change and rejects one wrong change.
+
+`"fallback"` is optional. It names the local model that takes over runs and reviews while cloud usage is exhausted ([ADR 0008](decisions/0008-local-fallback.md)). Run `factory models trial model-muse` once so it can review too. Codex switches at 90% used. To change that, add `"cutoffs": { "codex": 95 }`. To test the switch, run `FACTORY_SIMULATE_EXHAUSTED=codex factory check AS-123`.
 
 ## Worker boundary
 

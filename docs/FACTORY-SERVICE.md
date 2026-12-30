@@ -30,7 +30,7 @@ flowchart LR
 | Clear a held queue                   | `factory release`                 |
 | Try an unpublished issue again       | `factory retry AS-123`            |
 | Publish or continue delivery by hand | `factory publish AS-123`          |
-| List local models                    | `factory models`                  |
+| List models and cloud usage          | `factory models`                  |
 
 `factory release` refuses while any process from the run is alive. If it reports a leftover claim, confirm the worker is gone and run `factory release --stale-claim`.
 
@@ -47,8 +47,10 @@ Only runs that start afterward are delivered automatically. Remove the setting t
 
 - Issues run by priority, then age. Each issue gets one attempt unless you retry it.
 - Hosted runs get 15 minutes. Local runs get 60 minutes and a 20-minute stall timeout.
-- If hosted Codex hits its usage limit before changing anything, the issue returns to Todo and hosted pickup waits for the reset. Any other failure holds the queue and records the cause in `failure.json`.
-- An issue with an unknown or conflicting `model-` label, or a model Ollama lacks, waits without using its attempt. The factory never substitutes another model.
+- Without a fallback, if hosted Codex hits its usage limit before changing anything, the issue returns to Todo and hosted pickup waits for the reset.
+- With a [local fallback](decisions/0008-local-fallback.md), cloud work runs on that model while usage is exhausted or unknown. If a limit interrupts a run, the partial attempt stays in its folder and the issue restarts once on the fallback. `factory show AS-123` gives the reason.
+- Any other failure holds the queue and records the cause in `failure.json`.
+- An issue with an unknown or conflicting `model-` label, or a local model Ollama lacks, waits without using its attempt. The factory never substitutes another model for a local one.
 - Workers get cached `node_modules`, which are removed after the run.
 
 ## Update or roll back
@@ -89,6 +91,7 @@ Everything is under `~/Library/Application Support/SoftwareFactory/`. Keep it pr
 - `service/` holds settings, status, and releases.
 - `queue/runs/` holds one folder per run. `queue/dispatches/` records attempts.
 - `queue-reconciled/` and `queue/retired/` hold released holds and retried attempts.
+- `queue/deferral*.json` and `queue/handoffs/` track usage limits. `reviewer-trials/` holds passed reviewer trials.
 
 ## Uninstall
 

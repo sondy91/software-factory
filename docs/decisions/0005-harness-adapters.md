@@ -57,17 +57,20 @@ alone.
    report contract exists. Pi is the first candidate for a second
    worker harness, gated on a spike that proves launch, sandbox, and
    report collection on macOS.
-6. **No automatic fallback between harnesses.** A failed Codex run is
-   reconciled, not silently retried on pi or Hermes. Harness choice
-   is part of the run record and evidence.
+6. **No automatic fallback between harnesses, except for usage.** A
+   failed Codex run is reconciled, not silently retried on pi or
+   Hermes. Harness choice is part of the run record and evidence. The
+   one exception is [ADR 0008](0008-local-fallback.md): when a cloud
+   harness is out of usage, the controller moves work to one
+   configured local model and records why.
 7. **Local models are providers behind Codex.** A single `model-`
    label on a Linear issue selects an installed Ollama model mapped in
    `~/.software-factory/models.json`. No label means hosted Codex.
    Each local run gets its own `CODEX_HOME` inside the run folder,
    with a loopback provider and no hosted credentials. `run.json`
    records the label, provider, and model. An unknown or conflicting
-   label or an unavailable model leaves the issue queued, and the
-   factory never substitutes another model. Hosted Codex reviews by
+   label or an unavailable local model leaves the issue queued, and
+   the factory never substitutes another model for a local one. Hosted Codex reviews by
    default. An optional local reviewer must pass a trial first.
 
 ## Alternatives

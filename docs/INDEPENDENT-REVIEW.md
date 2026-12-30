@@ -57,7 +57,7 @@ Critical and high findings block. So does any defect, including an unmet criteri
 
 ## Choose the reviewer
 
-Hosted Codex reviews by default. For a local model, set `"reviewer"` in `~/.software-factory/models.json` and run `factory models trial`. See [setup](SETUP.md#7-add-local-models-optional).
+Hosted Codex reviews by default. For a local model, set `"reviewer"` in `~/.software-factory/models.json` and run `factory models trial`. With a [local fallback](decisions/0008-local-fallback.md), that model reviews while cloud usage is exhausted, including once after a limit interrupts a review. See [setup](SETUP.md#7-add-local-models-optional).
 
 ## Run a manual round
 

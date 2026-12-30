@@ -39,7 +39,7 @@ flowchart LR
 
 ## Failure
 
-Each service tick advances a run by one step and records progress in `delivery.json`. A flagged diff, failed or stalled CI, a moved base or head, a repair or hold verdict, or an interrupted or uncertain write parks that run and notifies the operator. Other runs continue. Writes are recorded before they start and are never repeated automatically.
+Each service tick advances a run by one step and records progress in `delivery.json`. A flagged diff, failed or stalled CI, a moved base or head, a repair or hold verdict, or an interrupted or uncertain write parks that run and notifies the operator. Other runs continue. Writes are recorded before they start and are never repeated automatically. The one exception is a review: with a [local fallback](0008-local-fallback.md), a cloud review cut off by a confirmed usage limit before any verdict runs once more on the qualified local reviewer.
 
 ## Worker read access
 
