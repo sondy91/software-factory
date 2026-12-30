@@ -164,6 +164,7 @@ defmodule FactoryRun do
           "Controller exited with status #{result}; preserve the run and reconcile processes and logs"
         )
 
+    if local, do: FactoryModels.tidy_report(root, state["workspace"])
     {_, report} = validate_run!(root, opts[:queue] == true)
 
     if opts[:queue] == true and report["status"] == "blocked" do
@@ -344,9 +345,6 @@ defmodule FactoryRun do
     report_path = Path.join(state["workspace"], ".factory-worker-report.json")
     report = read_object!(report_path, 16_384)
     required = ~w(issue status summary tests improvement)
-
-    report =
-      if state["provider"] == "ollama", do: FactoryModels.flatten_report(report), else: report
 
     unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
              report["issue"] == state["issue_key"] and

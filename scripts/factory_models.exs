@@ -230,6 +230,21 @@ defmodule FactoryModels do
     |> Enum.join("\n")
   end
 
+  # Rewrite the report in place so validation and cleanup read the same content.
+  # The worker's original stays beside the run record.
+  def tidy_report(root, workspace) do
+    path = Path.join(workspace, ".factory-worker-report.json")
+
+    with {:ok, %{type: :regular, size: size}} when size in 1..16_384 <- File.lstat(path),
+         %{} = report <- FactoryOps.read(path),
+         tidy when tidy != report <- flatten_report(report) do
+      FactoryOps.write!(Path.join(root, "report.raw.json"), report)
+      FactoryOps.write!(path, tidy)
+    end
+
+    :ok
+  end
+
   # Local models often write lists or line breaks in free-text report fields.
   # Fold those into one line. The usual validation still applies afterward.
   def flatten_report(report) do
