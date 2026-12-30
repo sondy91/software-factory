@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { deniedPaths, guardRequest, profileArgs, refusal } from "./codex-sandbox.mjs";
+import { deniedPaths, guardRequest, profileArgs, refusal, wrongModel } from "./codex-sandbox.mjs";
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "sandbox-")));
@@ -133,4 +133,11 @@ test("the relay stops when Codex ignores the profile", async (t) => {
   const r = relay(f, ":workspace");
   r.send({ id: 1, method: "thread/start", params: { cwd: f.workspace } });
   assert.equal(await r.exit, 1);
+});
+
+test("a local run must start on the selected model and provider", () => {
+  assert.ok(!wrongModel({ model: "gpt", modelProvider: "openai" }, undefined));
+  assert.ok(!wrongModel({ model: "qwen", modelProvider: "local" }, "qwen"));
+  assert.ok(wrongModel({ model: "gpt", modelProvider: "local" }, "qwen"));
+  assert.ok(wrongModel({ model: "qwen", modelProvider: "openai" }, "qwen"));
 });

@@ -62,6 +62,19 @@ else
   node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
 fi
 
+workflow="$factory_root/eval/WORKFLOW.md"
+if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" ]]; then
+  # Local models load slowly and generate slowly. Only the timeouts differ.
+  if [[ "$(cd -- "$CODEX_HOME" && pwd -P)" != "$(dirname -- "$work_root")/codex-home" || -e "$CODEX_HOME/auth.json" ]]; then
+    echo "A local model needs its own credential-free CODEX_HOME beside the work root." >&2
+    exit 2
+  fi
+  workflow="$(dirname -- "$work_root")/WORKFLOW.local.md"
+  awk '{ print } $0 == "codex:" && !done { print "  stall_timeout_ms: 1200000"; print "  read_timeout_ms: 60000"; print "  turn_timeout_ms: 3600000"; done = 1 } END { if (!done) exit 1 }' \
+    "$factory_root/eval/WORKFLOW.md" > "$workflow"
+  chmod 600 "$workflow"
+fi
+
 source "$factory_root/scripts/factory_claim.sh"
 claim_registry="$HOME/Library/Application Support/SoftwareFactory/claims"
 factory_claim_acquire "$claim_registry" "$FACTORY_EVAL_ISSUE_ID" "$work_root" "$$"
@@ -98,7 +111,7 @@ mise exec -- mix build
 if [[ "$FACTORY_EVAL_MODE" == queue ]]; then
   node "$factory_root/scripts/factory-preflight.mjs" --claim "$FACTORY_EVAL_ISSUE_ID" "$issue_key"
 fi
-mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md" &
+mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$workflow" &
 controller_pid=$!
 if wait "$controller_pid"; then
   controller_status=0

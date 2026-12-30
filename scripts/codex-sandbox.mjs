@@ -2,7 +2,7 @@
 // legacy sandbox fields, which allow reads anywhere. This relay swaps them for
 // a named permission profile that hides the home directory from the worker.
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -120,6 +120,11 @@ export function guardRequest(message, workspace) {
   return { ...message, params: { ...kept, approvalPolicy: "never", permissions: PROFILE } };
 }
 
+// A local run must start on the selected model and provider.
+export function wrongModel(result, expected) {
+  return Boolean(expected) && (result.model !== expected || result.modelProvider !== "local");
+}
+
 // Symphony approves escalation requests when the policy is "never". Refuse them here.
 export function refusal(message) {
   if (message.id === undefined || !/approv/i.test(message.method ?? "")) return null;
@@ -137,7 +142,7 @@ function lines(stream, each) {
   });
 }
 
-function relay(command, workspace) {
+function relay(command, workspace, expected) {
   const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
   const stop = (code, reason) => {
     stopping = true;
@@ -189,6 +194,8 @@ function relay(command, workspace) {
     if (starting !== undefined && message.id === starting && !message.method && message.result) {
       if (message.result.activePermissionProfile?.id !== PROFILE)
         return stop(1, "Codex did not apply the factory permission profile");
+      if (wrongModel(message.result, expected))
+        return stop(1, "Codex did not start the selected local model");
       confirmed = true;
     }
     const answer = refusal(message);
@@ -218,7 +225,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(real(process.argv[1])).
       process.exitCode = result.status ?? 1;
     } else {
       const args = profileArgs(deniedPaths(settings(process.env, mode, workspace)));
-      relay([mode, ...rest, ...args], workspace);
+      const expected = process.env.FACTORY_EVAL_LOCAL_MODEL;
+      if (expected && existsSync(join(process.env.CODEX_HOME, "auth.json")))
+        throw Error("A local model run cannot use hosted credentials");
+      relay([mode, ...rest, ...args], workspace, expected);
     }
   } catch (error) {
     process.stderr.write("factory sandbox: " + error.message + "\n");

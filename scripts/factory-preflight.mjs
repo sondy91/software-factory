@@ -410,7 +410,7 @@ export async function transition(
   if (
     (!synchronized && issue.state?.name !== from) ||
     blocked(issue) ||
-    (claim && eligibility(issue, "queue").length !== 0) ||
+    (claim && (eligibility(issue, "queue").length !== 0 || modelChanged(issue))) ||
     (requeue && eligibility({ ...issue, state: { name: "Todo" } }, "queue").length !== 0)
   ) {
     throw new Error("Linear issue no longer meets the transition requirements.");
@@ -465,6 +465,26 @@ export function controllerWriteKey(configuredKey, readKeychain = keychainWriteKe
   throw new Error("Configure LINEAR_API_KEY with read and write access to team AS.");
 }
 
+// Labels that select a local model. Keep in step with FactoryModels.model_labels/1.
+export function modelLabels(labels) {
+  const names = (labels ?? [])
+    .filter((name) => typeof name === "string")
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => /^model[-_:\/]/.test(name));
+  return [...new Set(names)];
+}
+const issueModels = (issue) =>
+  modelLabels((completeNodes(issue.labels) ?? []).map((label) => label?.name));
+
+// The controller binds its model choice so a later label edit cannot change it.
+function modelChanged(issue) {
+  const bound = process.env.FACTORY_MODEL_LABEL;
+  if (!bound) return false;
+  const found = issueModels(issue);
+  return bound === "hosted" ? found.length > 0 : found.length !== 1 || found[0] !== bound;
+}
+const modelDrift = "The model label changed after selection.";
+
 export async function preflight(issueId, token, request = fetch, mode = "manual") {
   if (!UUID.test(issueId ?? "")) {
     throw new Error("Pass the Linear UUID of the selected evaluation issue.");
@@ -482,6 +502,7 @@ export async function preflight(issueId, token, request = fetch, mode = "manual"
   }
 
   const reasons = eligibility(issue, mode);
+  if (mode === "queue" && modelChanged(issue)) reasons.push(modelDrift);
   return { issue: issue.identifier, eligible: reasons.length === 0, reasons };
 }
 
@@ -595,6 +616,7 @@ export async function queueCandidates(token, request = fetch) {
         id: issue.id,
         issue: issue.identifier,
         reasons,
+        labels: issueModels(issue),
         created,
         priority: issue.priority,
       });
@@ -607,7 +629,9 @@ export async function queueCandidates(token, request = fetch) {
             a.created - b.created ||
             a.id.localeCompare(b.id),
         )
-        .map(({ id, issue, reasons }) => ({ id, issue, reasons }));
+        .map(({ id, issue, reasons, labels }) =>
+          labels.length ? { id, issue, reasons, labels } : { id, issue, reasons },
+        );
     }
     if (
       pageInfo?.hasNextPage !== true ||
