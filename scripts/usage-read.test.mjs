@@ -23,6 +23,8 @@ test("Codex windows and exhaustion are normalized", () => {
     exhausted: false,
   });
   assert.equal(codexReading({ ...result, ordinaryUsageAllowed: false }).exhausted, true);
+  const timed = { primary: { usedPercent: 5, resetsAt: 2000, windowDurationMins: 300 } };
+  assert.equal(codexReading({ rateLimits: timed }).windows[0].minutes, 300);
   assert.ok(codexReading({}).error);
   assert.ok(codexReading({ rateLimits: { primary: null } }).error);
   assert.ok(codexReading({ rateLimits: { primary: { usedPercent: 5, resetsAt: null } } }).error);

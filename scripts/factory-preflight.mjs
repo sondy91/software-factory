@@ -615,6 +615,7 @@ export async function queueCandidates(token, request = fetch) {
       rows.push({
         id: issue.id,
         issue: issue.identifier,
+        title: issue.title,
         reasons,
         labels: issueModels(issue),
         created,
@@ -629,9 +630,13 @@ export async function queueCandidates(token, request = fetch) {
             a.created - b.created ||
             a.id.localeCompare(b.id),
         )
-        .map(({ id, issue, reasons, labels }) =>
-          labels.length ? { id, issue, reasons, labels } : { id, issue, reasons },
-        );
+        .map(({ id, issue, title, reasons, labels }) => ({
+          id,
+          issue,
+          reasons,
+          ...(labels.length ? { labels } : {}),
+          ...(typeof title === "string" && title.trim() ? { title } : {}),
+        }));
     }
     if (
       pageInfo?.hasNextPage !== true ||
@@ -644,6 +649,27 @@ export async function queueCandidates(token, request = fetch) {
     after = pageInfo.endCursor;
   }
   throw new Error("Queue lookup exceeded its 500-issue limit; nothing was dispatched.");
+}
+
+// Titles for display only. Issues outside the project are left out.
+export async function titles(ids, token, request = fetch) {
+  if (!ids.length || ids.length > 100 || !ids.every((id) => UUID.test(id)))
+    throw new Error("Pass 1 to 100 issue UUIDs.");
+  const { nodes } = await readIssues(
+    `query FactoryTitles($ids: [ID!], $projectSlug: String!) {
+      issues(filter: {id: {in: $ids}, project: {slugId: {eq: $projectSlug}}}, first: 100, includeArchived: true) {
+        nodes { id identifier title }
+      }
+    }`,
+    { ids, projectSlug: PROJECT_SLUG },
+    token,
+    request,
+  );
+  return Object.fromEntries(
+    nodes
+      .filter((n) => /^AS-[0-9]+$/.test(n?.identifier ?? "") && typeof n.title === "string")
+      .map((n) => [n.identifier, n.title]),
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -711,6 +737,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       );
     } else if (value === "--lookup" && mode && extra.length === 0) {
       console.log(JSON.stringify(await lookup(mode, process.env.LINEAR_API_KEY)));
+    } else if (value === "--titles" && mode) {
+      console.log(JSON.stringify(await titles([mode, ...extra], process.env.LINEAR_API_KEY)));
     } else if (value === "--queue" && !mode) {
       console.log(JSON.stringify(await queueCandidates(process.env.LINEAR_API_KEY)));
     } else {

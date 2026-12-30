@@ -12,6 +12,7 @@ import {
   preflight,
   queueCandidates,
   reviewCheck,
+  titles,
   transition,
   verifyCleanup,
 } from "./factory-preflight.mjs";
@@ -259,6 +260,19 @@ test("queue pages rank opted-in work by priority, age and stable ID without expo
   );
   assert.ok(rows.every((row) => Object.keys(row).length === 3));
   await assert.rejects(queueCandidates(token, reply([])), /pagination/);
+});
+
+test("titles travel with queue rows and can be looked up", async () => {
+  const node = issue({ title: "Add a glossary", priority: 2, createdAt: "2026-11-01T12:00:00Z" });
+  const [row] = await queueCandidates(token, async () => ({
+    ok: true,
+    json: async () => ({
+      data: { issues: { nodes: [node], pageInfo: { hasNextPage: false } } },
+    }),
+  }));
+  assert.equal(row.title, "Add a glossary");
+  assert.deepEqual(await titles([issueId], token, reply([node])), { "AS-999": "Add a glossary" });
+  await assert.rejects(titles(["AS-999"], token, reply([])), /UUIDs/);
 });
 
 test("selected queue preflight rejects a label removal, status change and unresolved blocker", async () => {

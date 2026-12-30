@@ -164,7 +164,7 @@ defmodule FactoryGrokTest do
     status = cli(c, usage(c, 42), ["status"])
     assert status =~ "Default    Grok (grok-4.7)"
     assert status =~ "Grok subscription signed in"
-    assert status =~ "42% used, switches at 80%"
+    assert status =~ "58% left, switches at 20% left"
     assert status =~ "factory models trial grok"
 
     models = cli(c, usage(c, 85), ["models"])

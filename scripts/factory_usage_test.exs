@@ -89,6 +89,55 @@ defmodule FactoryUsageTest do
     assert FactoryUsage.available?(FactoryUsage.check(c.queue, "grok", later))
   end
 
+  test "display shows usage left, also while deferred", c do
+    show = &FactoryUsage.describe(FactoryUsage.observe(c.queue, "codex", &1))
+    assert show.(usage(c, 40)) == "60% left, switches at 10% left"
+
+    timed = %{
+      "windows" => [
+        %{"used" => 100, "resets_at" => c.reset, "minutes" => 300},
+        %{"used" => 61, "resets_at" => c.reset + 9, "minutes" => 10_080}
+      ]
+    }
+
+    until = FactoryUsage.local_time(c.reset)
+    expected = "5h 0% left, weekly 39% left, out of usage until #{until}."
+    assert show.([read: fn _ -> timed end] ++ c.opts) == expected
+    assert show.([read: fn _ -> timed end] ++ c.opts) == expected
+    assert show.([read: fn _ -> %{"error" => "x"} end] ++ c.opts) =~ "0% left, out of usage"
+    assert show.([read: fn _ -> reading(0, c.reset) end] ++ c.opts) =~ "out of usage"
+  end
+
+  test "doctor warns about usage and passes an active run", c do
+    ctx = %{queue: c.queue, service: c.base, config: %{}, models: usage(c, 95)}
+    check = FactoryCLI.usage_check(ctx, "codex")
+
+    assert capture_io(fn -> assert FactoryCLI.report([check]) == :ok end) =~
+             "WARN  Hosted Codex usage: 5% left, out of usage until"
+
+    capture_io(fn ->
+      assert_raise RuntimeError, ~r/1 check/, fn ->
+        FactoryCLI.report([check, {"x", fn -> false end}])
+      end
+    end)
+
+    # Looking at usage without a fallback starts no deferral.
+    File.rm!(Path.join(c.queue, "deferral.json"))
+    FactoryOps.write!(c.path, %{models: %{}})
+    assert {_, warn} = FactoryCLI.usage_check(ctx, "codex")
+    assert warn.() == :warn and is_nil(FactoryQueue.deferral(c.queue))
+
+    launch = fn _ ->
+      assert {"Queue is running AS-980", ok} = FactoryCLI.queue_check(ctx)
+      assert ok.()
+      raise "stop"
+    end
+
+    FactoryQueue.run_once!(c.queue, "/u", fn -> [@row] end, launch)
+    assert {"Queue is clear", clear} = FactoryCLI.queue_check(ctx)
+    refute clear.()
+  end
+
   test "cutoffs are configurable and validated", c do
     config = %{models: %{"model-muse" => "muse:30b"}, fallback: "model-muse"}
     FactoryOps.write!(c.path, Map.put(config, :cutoffs, %{codex: 50}))

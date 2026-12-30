@@ -48,11 +48,14 @@ defmodule FactoryCLI do
     current = FactoryOps.read(Path.join(ctx.service, "current.json")) || %{}
     held = held(ctx)
     running? = held && running?(held)
+    runs = FactoryQueue.dispatches(ctx.queue)
+    titles = titles(ctx, Enum.take(runs, 5) ++ List.wrap(held))
+    named = &FactoryOps.named(&1, titles[&1])
 
     state =
       cond do
-        running? -> "running #{held["issue"]}"
-        held -> "HELD on #{held["issue"] || "an unknown run"}"
+        running? -> "running #{named.(held["issue"])}"
+        held -> "HELD on #{named.(held["issue"]) || "an unknown run"}"
         File.exists?(Path.join(ctx.service, "paused")) -> "paused"
         ctx.config == %{} -> "not installed"
         true -> status["phase"] || "unknown"
@@ -61,7 +64,7 @@ defmodule FactoryCLI do
     line("Service", state)
     if current["sha"], do: line("Release", String.slice(current["sha"], 0, 8))
     if status["time"], do: line("Last poll", when_text(status["time"]))
-    if status["message"] && !held, do: line("Message", status["message"])
+    if status["message"] && !held, do: line("Message", named.(status["message"]))
 
     if match?(%{"result" => "failed"}, status["update"]),
       do: line("Update", status["update"]["error"])
@@ -81,12 +84,12 @@ defmodule FactoryCLI do
       line("Next", "factory show #{held["issue"]}, then factory release")
     end
 
-    case FactoryQueue.dispatches(ctx.queue) do
-      [latest | _] -> line("Latest", "#{latest["issue"]} #{label(latest)}")
+    case runs do
+      [latest | _] -> line("Latest", "#{named.(latest["issue"])} #{label(latest)}")
       [] -> line("Latest", "no runs yet")
     end
 
-    extra_status(ctx)
+    extra_status(ctx, titles)
   end
 
   def main(["doctor"], ctx) do
@@ -121,8 +124,8 @@ defmodule FactoryCLI do
            creds!(ctx)
            is_list(FactoryQueue.discover!())
          end},
-        {"Queue is clear", fn -> is_nil(held(ctx)) end},
-        {"Hosted Codex not deferred", fn -> is_nil(FactoryQueue.deferral(ctx.queue)) end}
+        queue_check(ctx),
+        usage_check(ctx, "codex")
       ] ++
         for(
           tool <- ~w(codex node npm git gh),
@@ -130,20 +133,7 @@ defmodule FactoryCLI do
         ) ++
         extra_checks(ctx)
 
-    failed =
-      Enum.count(checks, fn {name, check} ->
-        passed =
-          try do
-            check.() == true
-          rescue
-            _ -> false
-          end
-
-        IO.puts("#{if passed, do: "ok  ", else: "FAIL"}  #{name}")
-        !passed
-      end)
-
-    if failed > 0, do: raise("#{failed} check(s) failed")
+    report(checks)
   end
 
   def main(["queue"], ctx) do
@@ -158,14 +148,16 @@ defmodule FactoryCLI do
 
     case preview.candidate do
       nil -> IO.puts("Nothing is ready to run.")
-      row -> IO.puts("Next: #{row["issue"]}#{model_note(row)}")
+      row -> IO.puts("Next: #{FactoryOps.named(row["issue"], row["title"])}#{model_note(row)}")
     end
+
+    titles = Map.new(rows, &{&1["issue"], &1["title"]})
 
     # Hide issues that were never offered to the factory.
     for %{issue: issue, reasons: reasons} <- preview.skipped,
         not Enum.any?(reasons, &(&1 =~ "opt-in label")),
         "Issue must be in Todo." not in reasons do
-      IO.puts("  #{issue}: #{Enum.join(reasons, " ")}")
+      IO.puts("  #{FactoryOps.named(issue, titles[issue])}: #{Enum.join(reasons, " ")}")
     end
 
     :ok
@@ -191,9 +183,19 @@ defmodule FactoryCLI do
         IO.puts("No runs yet.")
 
       runs ->
-        for run <- runs do
+        titles = titles(ctx, runs)
+
+        rows =
+          for run <- runs,
+              do: {run, FactoryOps.title(titles[run["issue"]], 60) || "", label(run)}
+
+        width = rows |> Enum.map(&String.length(elem(&1, 1))) |> Enum.max()
+
+        for {run, title, state} <- rows do
+          title = if width > 0, do: String.pad_trailing(title, width) <> "  ", else: ""
+
           IO.puts(
-            "#{String.pad_trailing(run["issue"], 8)} #{when_text(run["started_at"])}  #{label(run)}"
+            "#{String.pad_trailing(run["issue"], 8)} #{title}#{when_text(run["started_at"])}  #{state}"
           )
         end
     end
@@ -207,6 +209,7 @@ defmodule FactoryCLI do
     state = FactoryOps.read(Path.join(dir, "run.json")) || %{}
     report = FactoryOps.read(Path.join(dir, "report.json"))
     line("Issue", "#{issue}  #{label(run)}")
+    if title = titles(ctx, [run])[issue], do: line("Title", title)
     line("Started", when_text(run["started_at"]))
     line("Folder", dir)
     if state["workspace"], do: line("Workspace", state["workspace"])
@@ -328,15 +331,18 @@ defmodule FactoryCLI do
   end
 
   def main(["release" | flags], ctx) when flags in [[], ["--stale-claim"]] do
+    name = FactoryOps.named((held(ctx) || %{})["issue"], (held(ctx) || %{})["title"])
     {issue, archive} = FactoryQueue.release!(ctx.queue, stale_claim: flags != [])
-    IO.puts("Released the hold on #{issue}. Archived at #{archive}")
+    IO.puts("Released the hold on #{name || issue}. Archived at #{archive}")
     IO.puts("To try again: factory retry #{issue}")
   end
 
   def main(["retry", issue], ctx) do
     creds!(ctx)
+    runs = Enum.filter(FactoryQueue.dispatches(ctx.queue), &(&1["issue"] == issue))
     FactoryQueue.retry!(ctx.queue, valid!(issue))
-    IO.puts("#{issue} is back in Todo and will run on a later poll.")
+    name = FactoryOps.named(issue, titles(ctx, runs)[issue])
+    IO.puts("#{name} is back in Todo and will run on a later poll.")
   end
 
   def main(["publish", issue | rest], ctx) do
@@ -381,18 +387,67 @@ defmodule FactoryCLI do
 
   def main(_, _ctx), do: raise("Unknown command.\n\n" <> @help)
 
+  # A check passes with true or warns with :warn. Only failures fail the command.
+  def report(checks) do
+    failed =
+      Enum.count(checks, fn {name, check} ->
+        result =
+          try do
+            check.()
+          rescue
+            _ -> false
+          end
+
+        mark =
+          case result do
+            true -> "ok  "
+            :warn -> "WARN"
+            _ -> "FAIL"
+          end
+
+        IO.puts("#{mark}  #{name}")
+        mark == "FAIL"
+      end)
+
+    if failed > 0, do: raise("#{failed} check(s) failed")
+    :ok
+  end
+
+  def queue_check(ctx) do
+    held = held(ctx)
+
+    if held && running?(held),
+      do:
+        {"Queue is running #{FactoryOps.named(held["issue"], titles(ctx, [held])[held["issue"]])}",
+         fn -> true end},
+      else: {"Queue is clear", fn -> is_nil(held) end}
+  end
+
+  # Exhausted usage clears by itself, so it is a warning.
+  def usage_check(ctx, harness) do
+    opts = model_opts(ctx)
+    config = try_load(opts[:path]) || %{fallback: nil, cutoffs: %{}}
+    # Without a fallback the queue ignores the Codex cutoff, so only look.
+    record? = harness != "codex" or is_binary(config.fallback)
+    opts = Keyword.merge(opts, cutoffs: config.cutoffs, record: record?)
+    answer = FactoryUsage.observe(ctx.queue, harness, opts)
+    text = "#{FactoryUsage.name(harness)} usage: #{FactoryUsage.describe(answer)}"
+    {text, fn -> FactoryUsage.available?(answer) or :warn end}
+  end
+
   defp run(ctx, issue, again?) do
     for h <- FactoryUsage.harnesses(), do: Process.delete({:usage, h})
     [found] = FactoryModels.annotate([lookup!(ctx, issue)], model_opts(ctx))
+    name = FactoryOps.named(issue, found["title"])
 
     found =
       case route(ctx, found) do
         {:ok, row} -> row
-        {:error, reasons} -> raise "#{issue} cannot run: #{Enum.join(reasons, " ")}"
+        {:error, reasons} -> raise "#{name} cannot run: #{Enum.join(reasons, " ")}"
       end
 
     IO.puts(
-      "Running #{issue}#{String.trim_trailing(model_note(found), ".")}. Follow along with: factory logs #{issue}"
+      "Running #{name}#{String.trim_trailing(model_note(found), ".")}. Follow along with: factory logs #{issue}"
     )
 
     result =
@@ -411,21 +466,21 @@ defmodule FactoryCLI do
       {:ready_for_review, _, run} ->
         if FactoryDeliver.active?(FactoryDeliver.read(run)),
           do: drive(ctx, run, issue),
-          else: IO.puts("#{issue} finished. Next: factory publish #{issue}")
+          else: IO.puts("#{name} finished. Next: factory publish #{issue}")
 
       {:blocked, _, _} ->
-        IO.puts("#{issue} is parked. See: factory show #{issue}")
+        IO.puts("#{name} is parked. See: factory show #{issue}")
 
       {:deferred, _, dir} ->
         if again? and FactoryQueue.handoff(ctx.queue, found["id"]) do
           IO.puts("Usage limit reached. The partial attempt stays in #{dir}.")
           run(ctx, issue, false)
         else
-          IO.puts("Usage limit reached. #{issue} will retry later.")
+          IO.puts("Usage limit reached. #{name} will retry later.")
         end
 
       {_, _, _} ->
-        raise "Queue held on #{issue}. See: factory show #{issue}"
+        raise "Queue held on #{name}. See: factory show #{issue}"
     end
   end
 
@@ -553,6 +608,63 @@ defmodule FactoryCLI do
     end
   end
 
+  # Titles by issue. Runs recorded before titles were kept are looked up once.
+  defp titles(ctx, runs) do
+    cache = Path.join(ctx.queue, "titles.json")
+
+    cached =
+      case FactoryOps.read(cache) do
+        %{} = map -> map
+        _ -> %{}
+      end
+
+    known =
+      for %{"issue" => issue, "title" => title} <- runs,
+          title = FactoryOps.title(title),
+          into: cached,
+          do: {issue, title}
+
+    missing =
+      for %{"issue" => issue, "issue_id" => id} <- runs,
+          is_binary(id) and not Map.has_key?(known, issue),
+          uniq: true,
+          do: id
+
+    found = if missing == [], do: %{}, else: fetch_titles(ctx, Enum.take(missing, 100))
+
+    found =
+      for {issue, title} <- found, title = FactoryOps.title(title), into: %{}, do: {issue, title}
+
+    if found != %{} do
+      try do
+        FactoryOps.write!(cache, Map.merge(cached, found))
+      rescue
+        _ -> :ok
+      end
+    end
+
+    Map.merge(known, found)
+  end
+
+  defp fetch_titles(%{titles: fetch}, ids), do: fetch.(ids)
+
+  defp fetch_titles(ctx, ids) do
+    with file when is_binary(file) <- ctx.config["key_file"],
+         {:ok, key} <- File.read(file),
+         {out, 0} <-
+           System.cmd("node", [Path.join(__DIR__, "factory-preflight.mjs"), "--titles" | ids],
+             stderr_to_stdout: true,
+             env: [{"LINEAR_API_KEY", String.trim(key)}]
+           ),
+         {:ok, %{} = found} <- JSON.decode(out) do
+      found
+    else
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
   defdelegate default_message(diff, issue, title), to: FactoryOps, as: :commit_message
 
   defp confirm!(ctx, question), do: unless(yes?(ctx, question), do: raise("Cancelled."))
@@ -603,7 +715,7 @@ defmodule FactoryCLI do
       when is_binary(label) or is_map(grok) ->
         answers =
           for h <- FactoryModels.harnesses(config),
-              do: FactoryUsage.check(ctx.queue, h, Keyword.put(opts, :cutoffs, cutoffs))
+              do: FactoryUsage.observe(ctx.queue, h, Keyword.put(opts, :cutoffs, cutoffs))
 
         usage =
           for a <- answers, do: {FactoryUsage.short(a["harness"]), FactoryUsage.describe(a)}
@@ -650,7 +762,7 @@ defmodule FactoryCLI do
 
   defp codex_default(_config), do: []
 
-  defp extra_status(ctx) do
+  defp extra_status(ctx, titles) do
     line("Delivery", if(ctx.config["auto_deliver"] == true, do: "automatic", else: "manual"))
 
     if match?(%{"ok" => false}, FactoryOps.read(Path.join(ctx.service, "delivery-status.json"))) and
@@ -669,7 +781,9 @@ defmodule FactoryCLI do
     end
 
     for {_, d} <- Enum.take(FactoryDeliver.all(ctx.queue), 5), d["step"] != "done" do
-      line(d["issue"], String.trim("#{delivery_label(d)} #{d["reason"]}"))
+      state = String.trim("#{delivery_label(d)} #{d["reason"]}")
+      title = titles[d["issue"]]
+      line(d["issue"], if(title, do: "#{title}: #{state}", else: state))
     end
 
     :ok
@@ -719,13 +833,12 @@ defmodule FactoryCLI do
 
   defp grok_checks(ctx, config, opts) do
     problem = FactoryModels.grok_login(opts)
-    answer = FactoryUsage.check(ctx.queue, "grok", Keyword.put(opts, :cutoffs, config.cutoffs))
     model = config.grok["model"]
 
     [
       {"Default harness: #{FactoryModels.harness_text(config, config.default)}", fn -> true end},
       {problem || "Grok login", fn -> is_nil(problem) end},
-      {"Grok usage: #{FactoryUsage.describe(answer)}", fn -> FactoryUsage.available?(answer) end}
+      usage_check(ctx, "grok")
     ] ++
       if(config.review_harness == "grok",
         do: [

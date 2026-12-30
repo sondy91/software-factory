@@ -48,6 +48,30 @@ defmodule FactoryOps do
     |> String.slice(0, limit)
   end
 
+  # An issue title on one safe line, or nil.
+  def title(text, limit \\ 120)
+
+  def title(text, limit) when is_binary(text) do
+    case text |> clean(1000) |> String.split() |> Enum.join(" ") do
+      "" ->
+        nil
+
+      line ->
+        if String.length(line) > limit,
+          do: String.trim_trailing(String.slice(line, 0, limit - 3)) <> "...",
+          else: line
+    end
+  end
+
+  def title(_, _), do: nil
+
+  def named(issue, text) do
+    case title(text) do
+      nil -> issue
+      title -> "#{issue} (#{title})"
+    end
+  end
+
   # --- Failure diagnosis ---
 
   def session_file(codex_home, session_id) when is_binary(codex_home) and is_binary(session_id) do

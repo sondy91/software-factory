@@ -59,6 +59,34 @@ defmodule FactoryCLITest do
     assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
   end
 
+  test "issue titles appear beside identifiers", %{ctx: ctx} do
+    row = Map.put(@row, "title", "Add a\nglossary")
+    owner = self()
+
+    launch = fn _ ->
+      assert cli(ctx, ["status"]) =~ "running AS-991 (Add a glossary)"
+      raise "stop"
+    end
+
+    hooks = %{notify: fn _, body -> send(owner, {:note, body}) end}
+    FactoryQueue.run_once!(ctx.queue, "/u", fn -> [row] end, launch, hooks)
+    assert_received {:note, "Add a glossary. " <> _}
+    assert cli(ctx, ["status"]) =~ "Latest     AS-991 (Add a glossary) failed"
+    assert cli(ctx, ["runs"]) =~ ~r/AS-991 +Add a glossary +\d{4}/
+    assert cli(ctx, ["show", "AS-991"]) =~ "Title      Add a glossary"
+    assert FactoryOps.title(String.duplicate("a", 80), 10) == "aaaaaaa..."
+  end
+
+  test "older runs look up their titles once", %{ctx: ctx} do
+    FactoryQueue.run_once!(ctx.queue, "/u", fn -> [@row] end, fn _ -> :ok end)
+    assert cli(ctx, ["status"]) =~ "AS-991 ready to publish"
+    id = @row["id"]
+    lookup = Map.put(ctx, :titles, fn [^id] -> %{"AS-991" => "Older work"} end)
+    assert cli(lookup, ["runs"]) =~ "Older work"
+    again = Map.put(ctx, :titles, fn _ -> flunk("looked up again") end)
+    assert cli(again, ["show", "AS-991"]) =~ "Older work"
+  end
+
   test "commit messages follow the changed files" do
     assert FactoryCLI.default_message(
              "diff --git a/docs/A.md b/docs/A.md\n",

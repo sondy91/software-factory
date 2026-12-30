@@ -28,16 +28,19 @@ defmodule FactoryUsage do
     end
   end
 
-  def defer!(root, harness, resets_at, reason, now \\ System.os_time(:second)) do
+  def defer!(root, harness, resets_at, reason, now \\ System.os_time(:second), used \\ nil) do
     # Never spin on a stale reset, and recheck at least daily.
     until = resets_at |> max(now + 300) |> min(now + 86_400)
 
-    FactoryOps.write!(deferral_path(root, harness), %{
+    record = %{
       "until" => until,
       "until_text" => local_time(until),
       "resets_at" => resets_at,
       "reason" => FactoryOps.clean(reason, 300)
-    })
+    }
+
+    record = if is_number(used), do: Map.put(record, "used", used), else: record
+    FactoryOps.write!(deferral_path(root, harness), record)
   end
 
   def local_time(unix) do
@@ -76,6 +79,8 @@ defmodule FactoryUsage do
             _ -> {stored["until"], stored["until_text"]}
           end
 
+        base = if is_number(stored["used"]), do: Map.put(base, "used", stored["used"]), else: base
+
         Map.merge(base, %{
           "state" => "limited",
           "until" => until,
@@ -86,10 +91,27 @@ defmodule FactoryUsage do
       true ->
         answer = Map.merge(base, judge(harness, read(harness, opts), limit, now))
 
-        if answer["state"] == "limited" and File.dir?(root) do
-          defer!(root, harness, answer["until"], answer["reason"], now)
+        if answer["state"] == "limited" and opts[:record] != false and File.dir?(root) do
+          defer!(root, harness, answer["until"], answer["reason"], now, answer["used"])
         end
 
+        answer
+    end
+  end
+
+  # The same answer for display, with current percentages even while deferred.
+  # `record: false` keeps the reading from starting a deferral.
+  def observe(root, harness, opts \\ []) do
+    now = opts[:now] || System.os_time(:second)
+    reading = if simulated?(harness, opts), do: nil, else: read(harness, opts)
+    opts = Keyword.merge(opts, read: fn _ -> reading end, now: now)
+    answer = check(root, harness, opts)
+
+    case reading && judge(harness, reading, answer["cutoff"], now) do
+      %{"used" => used} ->
+        Map.merge(answer, %{"used" => used, "windows" => reading["windows"]})
+
+      _ ->
         answer
     end
   end
@@ -178,12 +200,36 @@ defmodule FactoryUsage do
 
   defp percent(used), do: "#{round(used)}%"
 
-  def describe(%{"state" => "available", "used" => used, "cutoff" => cutoff}),
-    do: "#{percent(used)} used, switches at #{percent(cutoff)}"
+  defp left(used), do: "#{percent(max(100 - used, 0))} left"
 
-  def describe(%{"reason" => reason, "harness" => harness}),
+  # Usage as the share remaining, the way Codex reports it.
+  def describe(%{"state" => "available", "used" => used, "cutoff" => cutoff} = answer),
+    do: "#{remaining(answer, used)}, switches at #{left(cutoff)}"
+
+  def describe(%{"state" => "limited", "used" => used, "reason" => reason} = answer)
+      when is_number(used) do
+    why = reason |> bare(answer["harness"]) |> String.replace(~r/ \(\d+% used\)/, "")
+    "#{remaining(answer, used)}, #{why}"
+  end
+
+  def describe(%{"reason" => reason, "harness" => harness}), do: bare(reason, harness)
+
+  defp bare(reason, harness),
     do:
       String.replace_prefix(reason, name(harness) <> " ", "") |> String.replace_prefix("is ", "")
+
+  defp remaining(%{"windows" => [_, _ | _] = windows}, used) do
+    if Enum.all?(windows, &is_integer(&1["minutes"])),
+      do: Enum.map_join(windows, ", ", &"#{span(&1["minutes"])} #{left(&1["used"])}"),
+      else: left(used)
+  end
+
+  defp remaining(_answer, used), do: left(used)
+
+  defp span(10_080), do: "weekly"
+  defp span(minutes) when rem(minutes, 1440) == 0, do: "#{div(minutes, 1440)}d"
+  defp span(minutes) when rem(minutes, 60) == 0, do: "#{div(minutes, 60)}h"
+  defp span(minutes), do: "#{minutes}m"
 
   def short(harness), do: String.capitalize(harness)
 end
