@@ -57,6 +57,12 @@ defmodule FactoryPublishTest do
     assert Agent.get(c.state, &{&1.pushes, &1.creates}) == {1, 1}
   end
 
+  test "approval hash is stable across processes", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    encoded = :erlang.term_to_binary(plan, [:deterministic])
+    assert digest == :crypto.hash(:sha256, encoded) |> Base.encode16(case: :lower)
+  end
+
   test "rejects a changed base or unexpected remote branch before push", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
