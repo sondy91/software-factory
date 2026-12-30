@@ -8,6 +8,7 @@ import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
+  lookup,
   preflight,
   queueCandidates,
   reviewCheck,
@@ -20,6 +21,7 @@ const token = "fixture-token";
 const teamId = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
 const projectId = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const progressId = "55555555-5555-5555-5555-555555555555";
+const todoId = "77777777-7777-7777-7777-777777777777";
 const reviewId = "66666666-6666-6666-6666-666666666666";
 
 function issue(overrides) {
@@ -48,6 +50,7 @@ function transitionIssue(overrides = {}) {
       states: {
         nodes: [
           { id: progressId, name: "In Progress" },
+          { id: todoId, name: "Todo" },
           { id: reviewId, name: "In Review" },
         ],
         pageInfo: { hasNextPage: false },
@@ -77,7 +80,10 @@ test("the configured key can write and an optional Keychain item overrides it", 
 });
 
 test("transition verifies project UUID and permits the same key for reads and writes", async () => {
-  for (const [action, from, to, stateId] of [["claim", "Todo", "In Progress", progressId]]) {
+  for (const [action, from, to, stateId] of [
+    ["claim", "Todo", "In Progress", progressId],
+    ["requeue", "In Progress", "Todo", todoId],
+  ]) {
     const selected = transitionIssue({ state: { name: from } });
     const calls = [];
     const acknowledge = (project) => async (_url, options) => {
@@ -126,6 +132,9 @@ test("denies stale claims and unsafe reviews before making a mutation", async ()
     ["claim", transitionIssue({ labels: issue().labels })],
     ["claim", transitionIssue({ project: { id: issueId } })],
     ["claim", transitionIssue({ state: { name: "In Progress" } })],
+    ["requeue", transitionIssue({ state: { name: "Done" } })],
+    ["requeue", transitionIssue({ state: { name: "In Review" } })],
+    ["requeue", transitionIssue({ state: { name: "In Progress" }, labels: issue().labels })],
     ["review", transitionIssue()],
     ["review", transitionIssue({ state: { name: "Done" } })],
     ["review", transitionIssue({ state: { name: "In Review" }, assignee: null })],
@@ -443,4 +452,15 @@ test("live GitHub verification rejects stale or incomplete review evidence", asy
     if (Object.keys(patch).length) assert.throws(verify, /matching ready PR/);
     else assert.doesNotThrow(verify);
   }
+});
+
+test("lookup resolves an identifier only inside the factory project", async () => {
+  const found = (node) => async () => ({ ok: true, json: async () => ({ data: { issue: node } }) });
+  const result = await lookup("AS-999", token, found(transitionIssue({ title: "Task" })));
+  assert.equal(result.id, issueId);
+  assert.deepEqual(result.reasons, []);
+  await assert.rejects(
+    lookup("AS-999", token, found(transitionIssue({ project: { id: issueId } }))),
+  );
+  await assert.rejects(lookup("../x", token, found(transitionIssue())));
 });

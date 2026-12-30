@@ -387,11 +387,13 @@ export async function transition(
   if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? "")) {
     throw new Error("Invalid transition issue identity.");
   }
-  if (action !== "claim" && action !== "review") throw new Error("Invalid transition action.");
+  if (!["claim", "review", "requeue"].includes(action))
+    throw new Error("Invalid transition action.");
 
   const claim = action === "claim";
+  const requeue = action === "requeue";
   const from = claim ? "Todo" : "In Progress";
-  const to = claim ? "In Progress" : "In Review";
+  const to = claim ? "In Progress" : requeue ? "Todo" : "In Review";
   const { nodes } = await readIssues(
     TRANSITION_ISSUE,
     { id: issueId, projectSlug: PROJECT_SLUG },
@@ -407,7 +409,8 @@ export async function transition(
   if (
     (!synchronized && issue.state?.name !== from) ||
     blocked(issue) ||
-    (claim && eligibility(issue, "queue").length !== 0)
+    (claim && eligibility(issue, "queue").length !== 0) ||
+    (requeue && eligibility({ ...issue, state: { name: "Todo" } }, "queue").length !== 0)
   ) {
     throw new Error("Linear issue no longer meets the transition requirements.");
   }
@@ -416,11 +419,11 @@ export async function transition(
     throw new Error("Could not verify the target Linear workflow state.");
   }
   const stateId = targets[0].id;
-  if (!claim) {
+  if (action === "review") {
     await verifyIndependentReview(issue, review);
     confirmPR(issueId, identifier, review.base, review.head);
-    if (synchronized) return to;
   }
+  if (synchronized) return to;
   const { issueUpdate } = await linear(UPDATE_STATE, { id: issueId, stateId }, writeToken, request);
   const updated = issueUpdate?.issue;
   if (
@@ -479,6 +482,33 @@ export async function preflight(issueId, token, request = fetch, mode = "manual"
 
   const reasons = eligibility(issue, mode);
   return { issue: issue.identifier, eligible: reasons.length === 0, reasons };
+}
+
+export async function lookup(identifier, token, request = fetch) {
+  if (!/^AS-[0-9]+$/.test(identifier ?? ""))
+    throw new Error("Pass an issue identifier like AS-123.");
+  const { issue } = await linear(
+    `query FactoryLookup($id: String!) { issue(id: $id) { ${DETAILS} url project { id } team { id } } }`,
+    { id: identifier },
+    token,
+    request,
+    "Linear did not return a usable issue lookup.",
+  );
+  if (
+    !UUID.test(issue?.id ?? "") ||
+    issue.identifier !== identifier ||
+    issue.project?.id !== PROJECT_ID
+  )
+    throw new Error("The selected issue was not found in the Software Factory project.");
+  return {
+    id: issue.id,
+    issue: issue.identifier,
+    title: issue.title,
+    url: issue.url,
+    state: issue.state?.name,
+    labels: (completeNodes(issue.labels) ?? []).map((label) => label.name),
+    reasons: eligibility(issue, "queue"),
+  };
 }
 
 function eligibility(issue, mode) {
@@ -604,7 +634,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         ),
       );
     } else if (
-      ((value === "--claim" && extra.length === 1) ||
+      (((value === "--claim" || value === "--requeue") && extra.length === 1) ||
         (value === "--review" && extra.length === 4)) &&
       mode
     ) {
@@ -613,7 +643,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         await transition(
           mode,
           extra[0],
-          value === "--claim" ? "claim" : "review",
+          value.slice(2),
           process.env.LINEAR_API_KEY || writeKey,
           writeKey,
           fetch,
@@ -638,6 +668,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           description: issue.description,
         }),
       );
+    } else if (value === "--lookup" && mode && extra.length === 0) {
+      console.log(JSON.stringify(await lookup(mode, process.env.LINEAR_API_KEY)));
     } else if (value === "--queue" && !mode) {
       console.log(JSON.stringify(await queueCandidates(process.env.LINEAR_API_KEY)));
     } else {
