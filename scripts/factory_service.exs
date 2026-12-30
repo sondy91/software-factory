@@ -92,7 +92,7 @@ defmodule FactoryService do
       record(root, "running", update)
       {phase, message} = ops.dispatch.(sha)
 
-      if phase in ["ready_for_review", "needs_attention", "blocked"] do
+      if phase in ["ready_for_review", "needs_attention", "blocked", "deferred"] do
         write!(root, "last-dispatch.json", %{
           phase: phase,
           issue: message,
@@ -476,7 +476,7 @@ defmodule FactoryService do
 
               {output, exit_status} ->
                 case Regex.run(
-                       ~r/^(ready_for_review|blocked|needs_attention): (AS-[0-9]+) \(/m,
+                       ~r/^(ready_for_review|blocked|needs_attention|deferred): (AS-[0-9]+) \(/m,
                        output
                      ) do
                   [_, phase, issue] ->

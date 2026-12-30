@@ -21,6 +21,8 @@ defmodule FactoryQueue do
   end
 
   def preview(root, rows) do
+    deferred = deferral(root)
+
     {candidate, skipped} =
       Enum.reduce(rows, {nil, []}, fn row, {candidate, skipped} ->
         %{"id" => id, "issue" => issue, "reasons" => reasons} = row
@@ -31,6 +33,11 @@ defmodule FactoryQueue do
         reasons =
           if occupied?(dispatch_path(root, id)),
             do: reasons ++ ["Already attempted; inspect the dispatch record."],
+            else: reasons
+
+        reasons =
+          if deferred && reasons == [],
+            do: ["Hosted Codex is deferred until #{deferred["until_text"]} (usage limit)."],
             else: reasons
 
         cond do
@@ -55,7 +62,14 @@ defmodule FactoryQueue do
     %{candidate: preview.candidate, busy: preview.busy, skipped: shown, omitted: length(omitted)}
   end
 
-  def run_once!(root, upstream, discover \\ &discover!/0, launch \\ &launch!/1) do
+  def deferral(root, now \\ System.os_time(:second)) do
+    case FactoryOps.read(Path.join(root, "deferral.json")) do
+      %{"until" => until} = record when is_integer(until) and until > now -> record
+      _ -> nil
+    end
+  end
+
+  def run_once!(root, upstream, discover \\ &discover!/0, launch \\ &launch!/1, hooks \\ %{}) do
     private_dir!(root)
     private_dir!(Path.join(root, "dispatches"))
     private_dir!(Path.join(root, "runs"))
@@ -72,7 +86,7 @@ defmodule FactoryQueue do
     end
 
     try do
-      handle_candidate!(root, upstream, preview(root, discover.()).candidate, launch)
+      handle_candidate!(root, upstream, preview(root, discover.()).candidate, launch, hooks)
     after
       # An empty lock means no dispatch intent was recorded. Otherwise a crash/error
       # must leave it in place until an operator has reconciled the entire process tree.
@@ -80,12 +94,29 @@ defmodule FactoryQueue do
     end
   end
 
-  defp handle_candidate!(_root, _upstream, nil, _launch), do: :idle
+  def live_hooks do
+    %{notify: &FactoryOps.notify/2, requeue: &requeue!/2}
+  end
 
-  defp handle_candidate!(root, upstream, %{"id" => id, "issue" => issue}, launch) do
+  def requeue!(id, issue) do
+    case System.cmd(
+           "node",
+           [Path.join(__DIR__, "factory-preflight.mjs"), "--requeue", id, issue],
+           stderr_to_stdout: true
+         ) do
+      {"Todo" <> _, 0} -> :ok
+      {message, _} -> raise "Could not return #{issue} to Todo: #{String.trim(message)}"
+    end
+  end
+
+  defp handle_candidate!(_root, _upstream, nil, _launch, _hooks), do: :idle
+
+  defp handle_candidate!(root, upstream, %{"id" => id, "issue" => issue}, launch, hooks) do
     dispatch = dispatch_path(root, id)
-    claim = Path.join([Path.dirname(root), "claims", id])
+    claim = claim_path(root, id)
     unless File.lstat(claim) == {:error, :enoent}, do: raise("Issue already claimed")
+    notify = Map.get(hooks, :notify, fn _, _ -> :ok end)
+    requeue = Map.get(hooks, :requeue, fn _, _ -> :ok end)
 
     run =
       Path.join([
@@ -106,7 +137,7 @@ defmodule FactoryQueue do
     File.mkdir!(dispatch)
     write_new!(Path.join(dispatch, "intent.json"), intent)
 
-    outcome =
+    {outcome, failure} =
       try do
         opts = %{
           issue_id: id,
@@ -120,25 +151,270 @@ defmodule FactoryQueue do
         }
 
         case launch.(opts) do
-          :blocked -> :blocked
-          _ -> :ready_for_review
+          :blocked -> {:blocked, nil}
+          _ -> {:ready_for_review, nil}
         end
       rescue
-        _ -> :needs_attention
+        error ->
+          failure = FactoryOps.diagnose(run, Exception.message(error))
+
+          if deferrable?(root, id, run, failure) do
+            try do
+              defer!(root, failure)
+              requeue.(id, issue)
+              {:deferred, failure}
+            rescue
+              problem ->
+                {:needs_attention,
+                 Map.put(failure, "reason", FactoryOps.clean(Exception.message(problem)))}
+            end
+          else
+            {:needs_attention, failure}
+          end
       end
 
-    write_new!(Path.join(dispatch, "outcome.json"), %{status: outcome})
+    if failure do
+      target = if match?({:ok, %{type: :directory}}, File.lstat(run)), do: run, else: dispatch
+      FactoryOps.write!(Path.join(target, "failure.json"), Map.put(failure, "issue", issue))
+    end
 
-    if outcome in [:ready_for_review, :blocked],
+    write_new!(Path.join(dispatch, "outcome.json"), %{status: outcome})
+    if outcome == :deferred, do: retire!(root, id, run)
+
+    if outcome in [:ready_for_review, :blocked, :deferred],
       do: File.rm!(Path.join(active_path(root), "intent.json"))
+
+    case outcome do
+      :ready_for_review ->
+        notify.("#{issue} finished", "Review it with: factory publish #{issue}")
+
+      :blocked ->
+        notify.("#{issue} is parked", "The worker needs input: factory show #{issue}")
+
+      :deferred ->
+        notify.("Hosted Codex deferred", "Usage limit reached. #{issue} will retry later.")
+
+      :needs_attention ->
+        notify.("Queue held on #{issue}", failure["message"])
+    end
 
     {outcome, issue, run}
   end
 
-  defp launch!(opts) do
-    case FactoryRun.start!(opts) do
-      {:blocked, _} -> :blocked
-      _ -> FactoryRun.snapshot!(opts.root)
+  defp deferrable?(root, id, run, failure) do
+    failure["code"] == "usage_limit_exceeded" and failure["untouched"] == true and
+      is_integer(failure["resets_at"]) and not occupied?(claim_path(root, id)) and
+      not occupied?(Path.join([run, "work", ".controller-lock"]))
+  end
+
+  defp defer!(root, failure) do
+    now = System.os_time(:second)
+    # Never spin on a stale reset, and recheck at least daily.
+    until = failure["resets_at"] |> max(now + 300) |> min(now + 86_400)
+
+    FactoryOps.write!(Path.join(root, "deferral.json"), %{
+      "until" => until,
+      "until_text" => local_time(until),
+      "reason" => failure["message"]
+    })
+  end
+
+  def local_time(unix) do
+    {{y, mo, d}, {h, mi, _}} = :calendar.system_time_to_local_time(unix, :second)
+    :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B", [y, mo, d, h, mi]) |> to_string()
+  end
+
+  defp retire!(root, id, run) do
+    retired = Path.join(root, "retired")
+    private_dir!(retired)
+    target = Path.join(retired, Path.basename(run))
+    File.rename!(dispatch_path(root, id), target)
+    target
+  end
+
+  def launch!(opts) do
+    FactoryOps.awake(fn ->
+      case FactoryRun.start!(opts) do
+        {:blocked, _} -> :blocked
+        _ -> FactoryRun.snapshot!(opts.root)
+      end
+    end)
+  end
+
+  # --- Operator recovery ---
+
+  def dispatches(root) do
+    dir = Path.join(root, "dispatches")
+
+    case File.ls(dir) do
+      {:ok, ids} ->
+        for id <- ids,
+            Regex.match?(@uuid, id),
+            %{"issue_id" => ^id, "issue" => issue, "run" => run} = intent <-
+              [FactoryOps.read(Path.join([dir, id, "intent.json"]))],
+            owned_run?(root, issue, run) do
+          outcome = FactoryOps.read(Path.join([dir, id, "outcome.json"])) || %{}
+
+          Map.merge(intent, %{
+            "status" => outcome["status"] || "unknown",
+            "failure" =>
+              FactoryOps.read(Path.join(run, "failure.json")) ||
+                FactoryOps.read(Path.join([dir, id, "failure.json"]))
+          })
+        end
+        |> Enum.sort_by(& &1["started_at"], :desc)
+
+      _ ->
+        []
+    end
+  end
+
+  defp owned_run?(root, issue, run) do
+    is_binary(issue) and is_binary(run) and Regex.match?(~r/\AAS-[0-9]+\z/, issue) and
+      Path.dirname(run) == Path.join(root, "runs") and
+      Regex.match?(~r/\A#{issue}-[a-f0-9]{16}\z/, Path.basename(run))
+  end
+
+  def busy_processes(run, pid) do
+    alive =
+      if is_binary(pid) and Regex.match?(~r/\A[0-9]+\z/, pid) and
+           match?({_, 0}, System.cmd("kill", ["-0", pid], stderr_to_stdout: true)),
+         do: ["runner PID #{pid}"],
+         else: []
+
+    {table, 0} = System.cmd("ps", ["-axo", "pid=,command="], stderr_to_stdout: true)
+
+    matching =
+      for line <- String.split(table, "\n"),
+          String.contains?(line, run),
+          [found, command] <- [String.split(String.trim(line), " ", parts: 2)],
+          found != System.pid(),
+          do: "PID #{found}: #{String.slice(command, 0, 80)}"
+
+    open =
+      if File.dir?(run) and matching == [] do
+        case System.cmd("lsof", ["-t", "+D", run], stderr_to_stdout: true) do
+          {"", 1} -> []
+          {pids, 0} -> ["open files held by PID #{pids |> String.split() |> Enum.join(", ")}"]
+          _ -> ["process inspection failed"]
+        end
+      else
+        []
+      end
+
+    alive ++ matching ++ open
+  end
+
+  defp ensure_stopped!(run, pid, inspect) do
+    case inspect.(run, pid) do
+      [] -> :ok
+      found -> raise "Processes are still active: #{Enum.join(found, "; ")}"
+    end
+  end
+
+  def release!(root, opts \\ []) do
+    inspect = Keyword.get(opts, :inspect, &busy_processes/2)
+    active = active_path(root)
+    unless occupied?(active), do: raise("The queue is not held.")
+
+    case FactoryOps.read(Path.join(active, "intent.json")) do
+      %{"issue_id" => id, "issue" => issue, "run" => run} = intent ->
+        unless Regex.match?(@uuid, id) and owned_run?(root, issue, run),
+          do: raise("The hold record is invalid; inspect #{active}")
+
+        ensure_stopped!(run, intent["runner_pid"], inspect)
+        claim = claim_path(root, id)
+        lock = Path.join([run, "work", ".controller-lock"])
+
+        if occupied?(claim) or occupied?(lock) do
+          unless opts[:stale_claim],
+            do:
+              raise(
+                "#{issue} still has a claim or controller lock. Confirm the worker stopped, then run: factory release --stale-claim"
+              )
+
+          if occupied?(claim) do
+            case System.cmd(
+                   "bash",
+                   [
+                     "-c",
+                     ~S(source "$1"; factory_claim_reconcile "$2" "$3" "$4"),
+                     "release",
+                     Path.join(__DIR__, "factory_claim.sh"),
+                     Path.dirname(claim),
+                     id,
+                     "Released by operator after process inspection"
+                   ],
+                   stderr_to_stdout: true
+                 ) do
+              {_, 0} -> :ok
+              {message, _} -> raise "Claim not released: #{String.trim(message)}"
+            end
+          end
+
+          if occupied?(lock), do: File.rmdir!(lock)
+        end
+
+        archive = Path.join(Path.dirname(root), "queue-reconciled")
+        private_dir!(archive)
+        target = Path.join(archive, Path.basename(run))
+        if occupied?(target), do: raise("Archive already exists: #{target}")
+        File.rename!(active, target)
+        {issue, target}
+
+      _ ->
+        raise "The hold has no readable intent record; inspect #{active}"
+    end
+  end
+
+  def retry!(root, issue, opts \\ []) do
+    inspect = Keyword.get(opts, :inspect, &busy_processes/2)
+    requeue = Keyword.get(opts, :requeue, &requeue!/2)
+    published = Keyword.get(opts, :published, &published?/1)
+
+    %{"issue_id" => id, "run" => run} =
+      Enum.find(dispatches(root), &(&1["issue"] == issue)) ||
+        raise("#{issue} has no previous attempt.")
+
+    if occupied?(active_path(root)),
+      do: raise("The queue is busy or held. Wait for it, or run: factory release")
+
+    if occupied?(claim_path(root, id)) or
+         occupied?(Path.join([run, "work", ".controller-lock"])),
+       do: raise("#{issue} still has a claim or controller lock.")
+
+    ensure_stopped!(run, nil, inspect)
+
+    if published.(id),
+      do: raise("#{issue} already has a published branch or PR. Handle it on GitHub instead.")
+
+    requeue.(id, issue)
+    retire!(root, id, run)
+  end
+
+  defp published?(id) do
+    branch = "factory-eval/#{id}"
+
+    case System.cmd(
+           "gh",
+           ["api", "repos/#{@repo}/pulls?state=all&head=sondy91:#{branch}", "--jq", "length"],
+           stderr_to_stdout: true
+         ) do
+      {"0\n", 0} ->
+        case System.cmd(
+               "git",
+               ["ls-remote", "--refs", "git@github.com:#{@repo}.git", "refs/heads/#{branch}"],
+               stderr_to_stdout: true
+             ) do
+          {refs, 0} -> String.trim(refs) != ""
+          _ -> raise "Could not check GitHub for an existing branch."
+        end
+
+      {count, 0} when count != "" ->
+        true
+
+      _ ->
+        raise "Could not check GitHub for an existing PR."
     end
   end
 
@@ -151,6 +427,7 @@ defmodule FactoryQueue do
   end
 
   defp active_path(root), do: Path.join(root, "active")
+  defp claim_path(root, id), do: Path.join([Path.dirname(root), "claims", id])
   defp dispatch_path(root, id), do: Path.join([root, "dispatches", id])
 
   defp private_dir!(path) do
@@ -171,7 +448,7 @@ defmodule FactoryQueue do
   end
 
   def watch!(root, upstream) do
-    case run_once!(root, upstream) do
+    case run_once!(root, upstream, &discover!/0, &launch!/1, live_hooks()) do
       {:needs_attention, _, _} = result ->
         result
 
@@ -194,7 +471,9 @@ if System.get_env("FACTORY_QUEUE_TEST") != "1" do
       ["dry-run"] ->
         IO.puts(JSON.encode!(FactoryQueue.dry_run(root, FactoryQueue.discover!())))
 
-      [mode, upstream] when mode in ["run-once", "watch"] ->
+      [mode, upstream | only]
+      when (mode in ["run-once", "watch"] and only == []) or
+             (mode == "run-once" and length(only) == 1) ->
         unless Path.type(upstream) == :absolute and File.dir?(upstream),
           do: raise("Provide the absolute path to the pinned and patched Symphony checkout.")
 
@@ -207,16 +486,28 @@ if System.get_env("FACTORY_QUEUE_TEST") != "1" do
           {message, _} -> raise String.trim(message)
         end
 
+        discover = fn ->
+          rows = FactoryQueue.discover!()
+          if only == [], do: rows, else: Enum.filter(rows, &(&1["issue"] in only))
+        end
+
         result =
           if mode == "watch",
             do: FactoryQueue.watch!(root, upstream),
-            else: FactoryQueue.run_once!(root, upstream)
+            else:
+              FactoryQueue.run_once!(
+                root,
+                upstream,
+                discover,
+                &FactoryQueue.launch!/1,
+                FactoryQueue.live_hooks()
+              )
 
         FactoryQueue.show(result)
         if match?({:needs_attention, _, _}, result), do: System.halt(1)
 
       _ ->
-        raise "Use dry-run, run-once <patched-symphony>, or watch <patched-symphony>."
+        raise "Use dry-run, run-once <patched-symphony> [AS-123], or watch <patched-symphony>."
     end
   rescue
     error ->
