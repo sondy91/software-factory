@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
+import { reviewableCriteria } from "./review-loop.mjs";
 
 const PROJECT_SLUG = "software-factory-e5edc669c648";
 const PROJECT_ID = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
@@ -532,6 +533,22 @@ function eligibility(issue, mode) {
     reasons.push(
       "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
     );
+  }
+  if (
+    mode === "queue" &&
+    process.env.FACTORY_AUTO_DELIVER === "1" &&
+    typeof issue.description === "string" &&
+    issue.description.trim()
+  ) {
+    try {
+      reviewableCriteria(issue.description);
+    } catch (error) {
+      reasons.push(
+        error.message === "Unsafe criterion text"
+          ? "The description has text the reviewer treats as sensitive."
+          : 'The reviewer needs one "## Acceptance criteria" heading followed by 1 to 20 bullets.',
+      );
+    }
   }
   const labels = completeNodes(issue.labels);
   if (
