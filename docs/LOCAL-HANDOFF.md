@@ -1,5 +1,7 @@
 # Continue a stopped task with MTPLX
 
+This is the manual path. For automatic switching of queued work, see [ADR 0008](decisions/0008-local-fallback.md).
+
 Run from a trusted operator checkout on the Mac. Stop hosted Codex and inspect its children, pending commands, edits and external effects. Keep the controller paused during reconciliation. Never confirm while any writer may still be alive. Interactive sessions outside the factory rely on this manual check.
 
 For interactive Codex work, run these commands in the task repository, setting `handoff` to the absolute path of the trusted script.

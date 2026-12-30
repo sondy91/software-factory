@@ -1,0 +1,11 @@
+flowchart LR
+    Queue["Queue picks Grok"] --> Usage{"Grok usage below 80%?"}
+    Usage -->|no or unknown| Local["Local fallback"]
+    Usage -->|yes| Symphony["Symphony"]
+    Symphony -->|app server requests| Adapter["Grok adapter"]
+    Adapter -->|headless turn| Grok["Sandboxed Grok session"]
+    Grok -->|native events| Adapter
+    Adapter -->|limit hit| Local
+    Adapter -->|turn result| Symphony
+    Symphony --> Deliver["Existing delivery gates"]
+    Deliver --> Review["Tool-less Grok review"]

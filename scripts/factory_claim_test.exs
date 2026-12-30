@@ -221,6 +221,7 @@ defmodule FactoryClaimTest do
           {"CODEX_HOME", codex_home},
           {"FACTORY_EVAL_CODEX_BIN", Path.join(bin, "codex")},
           {"FACTORY_EVAL_RUN_BINDING", "binding"},
+          {"FACTORY_EVAL_CODEX_MODEL", "gpt-6.1-terra"},
           {"LINEAR_API_KEY", "fixture"},
           {"SSH_AUTH_SOCK", "/tmp/fixture"},
           {"UNRELATED_SECRET", "fixture"}
@@ -231,6 +232,7 @@ defmodule FactoryClaimTest do
     assert output =~ "CODEX_HOME=#{codex_home}"
     assert output =~ ~s(ARG default_permissions="factory")
     assert output =~ "FACTORY_EVAL_RUN_BINDING=binding"
+    assert output =~ "FACTORY_EVAL_CODEX_MODEL=gpt-6.1-terra"
     refute output =~ "LINEAR_API_KEY"
     refute output =~ "SSH_AUTH_SOCK"
     refute output =~ "UNRELATED_SECRET"
