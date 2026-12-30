@@ -245,7 +245,7 @@ There is no automatic publication, report replacement, resolution or tracker cha
 After the continuation and its descendants have stopped, the operator can inspect
 the new report, event log, changes and tests alongside the preserved original records.
 If the work is complete, use the standalone `commit_factory_result.exs` preview and
-reviewed-hash handoff described in [the evaluation preflight](AS-56-PREFLIGHT.md#hand-the-result-to-review),
+reviewed-hash handoff described in [the evaluation reference](AS-56-PREFLIGHT.md#hand-the-result-to-review),
 then use the standalone publisher with explicit reviewed evidence. This manual route
 does not modify or remove the continuation fence; it is not an automatic resume of
 the coordinator's delivery gates. If anything is uncertain, preserve the workspace

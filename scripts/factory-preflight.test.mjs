@@ -464,3 +464,46 @@ test("lookup resolves an identifier only inside the factory project", async () =
   );
   await assert.rejects(lookup("../x", token, found(transitionIssue())));
 });
+
+test("model labels reach the queue and stay bound through preflight and claim", async (t) => {
+  t.after(() => delete process.env.FACTORY_MODEL_LABEL);
+  const labels = (...names) => ({
+    nodes: ["factory-run", "docs", ...names].map((name) => ({ name })),
+    pageInfo: { hasNextPage: false },
+  });
+  const queued = issue({
+    labels: labels("Model-Qwen"),
+    priority: 1,
+    createdAt: "2026-11-01T12:00:00Z",
+  });
+  const [row] = await queueCandidates(token, async () => ({
+    ok: true,
+    json: async () => ({
+      data: { issues: { nodes: [queued], pageInfo: { hasNextPage: false } } },
+    }),
+  }));
+  assert.deepEqual(row.labels, ["model-qwen"]);
+  const eligible = async (bound, ...names) => {
+    process.env.FACTORY_MODEL_LABEL = bound;
+    return (await preflight(issueId, token, reply([issue({ labels: labels(...names) })]), "queue"))
+      .eligible;
+  };
+  assert.ok(await eligible("hosted"));
+  assert.ok(await eligible("model-qwen", "model-qwen"));
+  assert.ok(!(await eligible("hosted", "model-qwen")));
+  assert.ok(!(await eligible("model-qwen")));
+  assert.ok(!(await eligible("model-qwen", "model-muse")));
+  assert.ok(!(await eligible("model-qwen", "model-qwen", "model-muse")));
+  process.env.FACTORY_MODEL_LABEL = "hosted";
+  await assert.rejects(
+    transition(
+      issueId,
+      "AS-999",
+      "claim",
+      token,
+      token,
+      reply([transitionIssue({ labels: labels("model-qwen") })]),
+    ),
+    /no longer meets/,
+  );
+});

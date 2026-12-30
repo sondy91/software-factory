@@ -102,7 +102,7 @@ defmodule FactoryDeliver do
 
   def advance(run, %{"step" => step} = d, ops) do
     d =
-      if step in @writes and not (step == "review" and ops.review_wait.()),
+      if step in @writes and not (step == "review" and waiting?(ops.review_wait, run)),
         do: save!(run, Map.put(d, "inflight", step)),
         else: d
 
@@ -129,6 +129,9 @@ defmodule FactoryDeliver do
       error -> park(run, d, "#{step} failed: #{Exception.message(error)}", ops)
     end
   end
+
+  defp waiting?(wait, run) when is_function(wait, 1), do: wait.(run)
+  defp waiting?(wait, _run), do: wait.()
 
   defp step("screen", run, _d, ops) do
     {digest, message} = ops.screen.(run)
@@ -166,8 +169,14 @@ defmodule FactoryDeliver do
 
   defp step("review", run, d, ops) do
     if d["inflight"] do
-      %{"decision" => decision, "approval" => approval} = ops.review.(run)
-      {:next, "post", %{"decision" => decision, "review_approval" => approval}}
+      case ops.review.(run) do
+        # The ledger moved to the local reviewer. Review again on the next tick.
+        %{"decision" => "handoff", "reviewer" => reviewer} when not is_map_key(d, "handoff") ->
+          {:next, "review", %{"handoff" => reviewer}}
+
+        %{"decision" => decision, "approval" => approval} ->
+          {:next, "post", %{"decision" => decision, "review_approval" => approval}}
+      end
     else
       {:wait, %{}}
     end
@@ -221,6 +230,7 @@ defmodule FactoryDeliver do
   # --- Live operations ---
 
   def live_ops(queue) do
+    # Choose once per run, so the review uses the reviewer that was cleared.
     %{
       screen: &screen!/1,
       commit: &FactoryRun.commit_unattended!/3,
@@ -231,8 +241,12 @@ defmodule FactoryDeliver do
       ci: fn run ->
         run |> FactoryRun.publication!(nil) |> elem(0) |> FactoryPublish.ci_status!()
       end,
-      review_wait: fn -> FactoryQueue.deferral(queue) != nil end,
-      review: &review!/1,
+      review_wait: fn run ->
+        choice = choose(queue, run)
+        Process.put({__MODULE__, run}, choice)
+        review_wait?(queue, choice.reviewer)
+      end,
+      review: fn run -> review!(queue, run, Process.delete({__MODULE__, run})) end,
       post: fn run, approval -> review_loop!(["post", run, approval])["decision"] end,
       promote: fn run ->
         {plan, _} = FactoryRun.publication!(run, nil)
@@ -257,7 +271,115 @@ defmodule FactoryDeliver do
     {digest, FactoryOps.commit_message(diff, state["issue_key"], issue!(state)["title"] || "")}
   end
 
-  defp review!(run) do
+  def review_wait?(queue, reviewer \\ FactoryModels.reviewer()) do
+    case reviewer do
+      :hosted -> FactoryQueue.deferral(queue) != nil
+      {:codex, _} -> FactoryQueue.deferral(queue) != nil
+      {:grok, _} -> FactoryUsage.deferral(queue, "grok") != nil
+      {:local, _} -> false
+      {:wait, _} -> true
+    end
+  end
+
+  # Pick this run's reviewer. `move` explains a switch to the local fallback.
+  def choose(queue, run, opts \\ []) do
+    reviewer = FactoryModels.reviewer(opts)
+    plain = %{reviewer: reviewer, move: nil, spare: nil, resume: false, harness: "codex"}
+
+    config =
+      try do
+        FactoryModels.load!(opts[:path] || FactoryModels.path())
+      rescue
+        _ -> %{fallback: nil, review_harness: "codex"}
+      end
+
+    harness = config.review_harness
+    plain = %{plain | harness: harness}
+    spare = config.fallback && FactoryModels.fallback_model(config)
+    ledger = run && FactoryOps.read(Path.join(run, "independent-review.json"))
+    cloud? = reviewer == :hosted or match?({:codex, _}, reviewer) or harness == "grok"
+
+    cond do
+      match?(%{"rounds" => [], "handoffs" => [%{"to" => _}]}, ledger) ->
+        [%{"to" => model}] = ledger["handoffs"]
+
+        choice =
+          if model == spare,
+            do: FactoryModels.qualified(model, opts),
+            else: {:wait, "The fallback reviewer #{model} is no longer configured."}
+
+        %{plain | reviewer: choice, resume: true}
+
+      not cloud? or (is_nil(spare) and harness != "grok") ->
+        plain
+
+      true ->
+        answer = FactoryUsage.check(queue, harness, Keyword.put(opts, :cutoffs, config.cutoffs))
+
+        cond do
+          FactoryUsage.available?(answer) ->
+            %{plain | spare: spare}
+
+          is_nil(spare) ->
+            %{plain | reviewer: {:wait, answer["reason"]}}
+
+          true ->
+            move = FactoryQueue.record(answer)
+
+            case FactoryModels.qualified(spare, opts) do
+              {:wait, why} -> %{plain | reviewer: {:wait, "#{move["reason"]} #{why}"}}
+              local -> %{plain | reviewer: local, move: move}
+            end
+        end
+    end
+  end
+
+  defp move_env(nil), do: [{"FACTORY_REVIEW_FALLBACK", nil}]
+
+  defp move_env(move),
+    do: [{"FACTORY_REVIEW_FALLBACK", JSON.encode!(Map.take(move, ~w(from reason until)))}]
+
+  defp review!(queue, run, choice) do
+    reviewer = FactoryModels.reviewer_env(choice.reviewer, []) ++ move_env(choice.move)
+    handoff = [{"FACTORY_REVIEW_HANDOFF", if(choice.spare, do: "1")}]
+
+    review = fn ->
+      FactoryOps.awake(fn -> node!(["review-loop.mjs", "run", run], reviewer ++ handoff) end)
+    end
+
+    if choice.resume do
+      review.()
+    else
+      prepare_review!(run)
+
+      case review.() do
+        %{"decision" => "interrupted", "attempt" => attempt} ->
+          settle(queue, run, attempt, choice.spare, harness: choice.harness)
+
+        result ->
+          result
+      end
+    end
+  end
+
+  # After a failed cloud review, switch only when a fresh reading confirms the limit.
+  def settle(queue, run, attempt, spare, opts \\ []) do
+    loop = opts[:loop] || (&node!/2)
+    config = FactoryModels.load!(opts[:path] || FactoryModels.path())
+    harness = opts[:harness] || "codex"
+    answer = FactoryUsage.check(queue, harness, [fresh: true, cutoffs: config.cutoffs] ++ opts)
+
+    if FactoryUsage.limited?(answer) do
+      env =
+        FactoryModels.reviewer_env({:local, spare}, opts) ++ move_env(FactoryQueue.record(answer))
+
+      loop.(["review-loop.mjs", "handoff", run, attempt], env)
+    else
+      loop.(["review-loop.mjs", "abandon", run, attempt], [])
+    end
+  end
+
+  defp prepare_review!(run) do
     if File.exists?(Path.join(run, "independent-review.json")),
       do: raise("This run already had an independent review")
 
@@ -275,15 +397,17 @@ defmodule FactoryDeliver do
     }
 
     with_file(run, JSON.encode!(facts), &node!(["delivery-screen.mjs", "prepare", run, &1]))
-    FactoryOps.awake(fn -> review_loop!(["run", run]) end)
   end
 
   defp review_loop!(args), do: node!(["review-loop.mjs" | args])
 
   defp issue!(state), do: node!(["factory-preflight.mjs", "--description", state["issue_id"]])
 
-  defp node!([script | args]) do
-    case System.cmd("node", [Path.join(__DIR__, script) | args], stderr_to_stdout: true) do
+  defp node!([script | args], env \\ []) do
+    case System.cmd("node", [Path.join(__DIR__, script) | args],
+           stderr_to_stdout: true,
+           env: env
+         ) do
       {output, 0} -> JSON.decode!(output)
       {output, _} -> raise String.trim(output)
     end

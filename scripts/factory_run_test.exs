@@ -259,6 +259,25 @@ defmodule FactoryRunTest do
     assert_raise RuntimeError, ~r/unsafe/, fn -> FactoryRun.snapshot!(c.root) end
   end
 
+  test "tidied local model reports pass validation and keep the original", c do
+    path = Path.join(c.workspace, ".factory-worker-report.json")
+    tests = [%{"command" => "npm run qa", "result" => "passed"}, "git diff clean"]
+    report = %{c.report | "tests" => tests, "summary" => "Changed\ntask", "improvement" => nil}
+
+    File.write!(path, JSON.encode!(%{report | "tests" => ["token lin_api_abcdef"]}))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    assert_raise RuntimeError, ~r/sensitive-looking/, fn -> FactoryRun.snapshot!(c.root) end
+
+    File.write!(path, JSON.encode!(report))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    {_, saved} = FactoryRun.validate_run!(c.root)
+    assert saved["tests"] == "command: npm run qa, result: passed; git diff clean"
+    assert saved["summary"] == "Changed task"
+    assert saved["improvement"] == "none"
+    assert JSON.decode!(File.read!(path)) == saved
+    assert JSON.decode!(File.read!(Path.join(c.root, "report.raw.json"))) == report
+  end
+
   test "blocked report is retained but cannot advance", c do
     path = Path.join(c.workspace, ".factory-worker-report.json")
 

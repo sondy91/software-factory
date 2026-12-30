@@ -6,7 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { deniedPaths, guardRequest, profileArgs, refusal } from "./codex-sandbox.mjs";
+import {
+  deniedPaths,
+  guardRequest,
+  hostedModel,
+  profileArgs,
+  refusal,
+  wrongHostedModel,
+  wrongModel,
+} from "./codex-sandbox.mjs";
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "sandbox-")));
@@ -79,7 +87,7 @@ test("requests are pinned to the profile and escalations are refused", (t) => {
   assert.equal(refusal({ method: "turn/completed" }), null);
 });
 
-function relay(f, profile) {
+function relay(f, profile, env = {}, model = "seen") {
   const fake = join(f.home, "fake.mjs");
   writeFileSync(
     fake,
@@ -88,7 +96,7 @@ import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   const out = (v) => console.log(JSON.stringify(v));
-  if (m.method === "thread/start") out({ id: m.id, result: { activePermissionProfile: { id: ${JSON.stringify(profile)} }, seen: m.params } });
+  if (m.method === "thread/start") out({ id: m.id, result: { activePermissionProfile: { id: ${JSON.stringify(profile)} }, seen: m.params, model: ${model === "seen" ? "m.params.model" : JSON.stringify(model)}, modelProvider: "openai" } });
   else if (m.method === "turn/start") out({ id: 99, method: "item/commandExecution/requestApproval", params: {} });
   else out({ method: "echo", params: m });
 });
@@ -100,7 +108,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     [fileURLToPath(new URL("./codex-sandbox.mjs", import.meta.url)), fake],
     {
       cwd: f.workspace,
-      env: { HOME: f.home, CODEX_HOME: f.codexHome, PATH: process.env.PATH },
+      env: { HOME: f.home, CODEX_HOME: f.codexHome, PATH: process.env.PATH, ...env },
       stdio: ["pipe", "pipe", "ignore"],
     },
   );
@@ -133,4 +141,31 @@ test("the relay stops when Codex ignores the profile", async (t) => {
   const r = relay(f, ":workspace");
   r.send({ id: 1, method: "thread/start", params: { cwd: f.workspace } });
   assert.equal(await r.exit, 1);
+});
+
+test("a local run must start on the selected model and provider", () => {
+  assert.ok(!wrongModel({ model: "gpt", modelProvider: "openai" }, undefined));
+  assert.ok(!wrongModel({ model: "qwen", modelProvider: "local" }, "qwen"));
+  assert.ok(wrongModel({ model: "gpt", modelProvider: "local" }, "qwen"));
+  assert.ok(wrongModel({ model: "qwen", modelProvider: "openai" }, "qwen"));
+});
+
+test("a hosted run starts on the configured model or stops", async (t) => {
+  const f = fixture(t);
+  const env = { FACTORY_EVAL_CODEX_MODEL: "gpt-6.1-terra" };
+  const start = { id: 1, method: "thread/start", params: { cwd: f.workspace, model: "other" } };
+  const r = relay(f, "factory", env);
+  r.send(start);
+  assert.equal((await r.next()).result.seen.model, "gpt-6.1-terra");
+  r.child.stdin.end();
+  assert.equal(await r.exit, 0);
+
+  const other = relay(f, "factory", env, "gpt-6.3-astra");
+  other.send(start);
+  assert.equal(await other.exit, 1);
+
+  assert.equal(hostedModel({}), undefined);
+  assert.throws(() => hostedModel({ FACTORY_EVAL_CODEX_MODEL: 'x"y' }), /Invalid/);
+  assert.throws(() => hostedModel({ ...env, FACTORY_EVAL_LOCAL_MODEL: "qwen" }), /local run/);
+  assert.ok(wrongHostedModel({ model: "gpt-1", modelProvider: "local" }, "gpt-1"));
 });
