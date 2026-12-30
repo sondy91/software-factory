@@ -438,6 +438,30 @@ export async function transition(
   return to;
 }
 
+// The issue of a run that is still being delivered, with its Backlog state.
+export async function activeIssue(issueId, identifier, token, request = fetch) {
+  if (!UUID.test(issueId ?? "") || !/^AS-[0-9]+$/.test(identifier ?? ""))
+    throw new Error("Invalid issue identity.");
+  const { nodes } = await readIssues(
+    TRANSITION_ISSUE,
+    { id: issueId, projectSlug: PROJECT_SLUG },
+    token,
+    request,
+  );
+  const [issue] = nodes;
+  if (nodes.length !== 1 || !matchesRun(issue, issueId, identifier))
+    throw new Error("Linear issue identity, project or owner does not match the run.");
+  if (issue.state?.name !== "In Progress" || blocked(issue))
+    throw new Error("The Linear issue is blocked or no longer In Progress.");
+  const targets = completeNodes(issue.team.states)?.filter((state) => state?.name === "Backlog");
+  return {
+    title: issue.title,
+    description: issue.description,
+    scope: { teamId: TEAM_ID, projectId: PROJECT_ID, assigneeId: OWNER_ID },
+    backlog: targets?.length === 1 && UUID.test(targets[0]?.id ?? "") ? targets[0].id : null,
+  };
+}
+
 function keychainWriteKey() {
   return execFileSync(
     "/usr/bin/security",
