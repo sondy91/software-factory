@@ -93,6 +93,17 @@ Promotion requires the exact latest main SHA to match a merged PR into main and 
 
 The LaunchAgent runs under your macOS account. The existing workflow provides the Codex workspace sandbox and shell network policy. See the [evaluation runbook](AS-56-PREFLIGHT.md#preparing-the-symphony-checkout) for the worker's trust boundary.
 
+### Operator command
+
+Link the command once with `ln -sf "$PWD/scripts/factory" ~/.local/bin/factory`, then run `factory help`. It reads `service.json` and accepts identifiers such as `AS-123`.
+
+- A failed run records its cause in a private `failure.json`. `factory show AS-123` and `factory logs AS-123` display it.
+- When hosted Codex hits a usage limit before touching the workspace, the queue returns the issue to Todo and defers hosted dispatch until the reset time.
+- `factory release` archives a hold after confirming that no process, claim, or lock remains. `factory retry AS-123` returns an unpublished issue to Todo for one more attempt.
+- `factory publish AS-123` shows the diff, asks before committing and before pushing, and stores the evidence and approval hash in `publication.json`.
+- Runs send macOS notifications, keep the Mac awake with `caffeinate`, and stage cached `node_modules` that are removed afterward.
+- For idle polling, keep the Mac on AC power and run `sudo pmset -c sleep 0`.
+
 ### Verify the active release after a merge
 
 After the service has had a chance to poll, run the installed launcher:
