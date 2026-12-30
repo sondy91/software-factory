@@ -3,6 +3,9 @@ defmodule WorkerContinuation do
   @moduledoc "One fresh Codex continuation, with explicit lineage; never resumes a guessed native ID."
 
   def binding!(root, review, state) do
+    if state["harness"] == "grok",
+      do: raise("Continuation supports only Codex runs. Retry this Grok run instead.")
+
     path = Path.join(state["work"], ".factory-outcome.json")
     outcome = JSON.decode!(File.read!(path))
     session = outcome["session_id"]

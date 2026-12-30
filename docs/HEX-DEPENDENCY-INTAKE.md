@@ -4,7 +4,7 @@ The operator stages an exact public Hex lockfile through a local Nexus CE raw pr
 
 ## Start a factory run with Hex dependencies
 
-Add `--hex-project console` to the coordinator's [`start` command](AS-56-PREFLIGHT.md#coordinated-single-issue-run) for a project under `console/`. Use `--hex-project .` for a repository-root Mix project. Set the run root in the private factory data directory outside worker write access. The coordinator fetches the current base, checks and stages that project's `mix.lock` through local Nexus, and passes the bundle path to the sandboxed worker. Failed intake stops the run before the worker starts. The worker uses the verified offline installer from that project's directory.
+Add `--hex-project console` to the coordinator's [`start` command](AS-56-PREFLIGHT.md#coordinated-single-issue-run) (evaluation reference) for a project under `console/`. Use `--hex-project .` for a repository-root Mix project. Set the run root in the private factory data directory outside worker write access. The coordinator fetches the current base, checks and stages that project's `mix.lock` through local Nexus, and passes the bundle path to the sandboxed worker. Failed intake stops the run before the worker starts. The worker uses the verified offline installer from that project's directory.
 
 A dependency change made during a run needs a new intake for the changed lock. The manual staging commands below also support an existing stopped run.
 
