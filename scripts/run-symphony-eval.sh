@@ -64,7 +64,7 @@ fi
 
 workflow="$factory_root/eval/WORKFLOW.md"
 if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" ]]; then
-  # Local models load slowly and generate slowly. Only the timeouts differ.
+  # Local models load slowly and generate slowly, and follow a literal example best.
   if [[ "$(cd -- "$CODEX_HOME" && pwd -P)" != "$(dirname -- "$work_root")/codex-home" || -e "$CODEX_HOME/auth.json" ]]; then
     echo "A local model needs its own credential-free CODEX_HOME beside the work root." >&2
     exit 2
@@ -72,6 +72,15 @@ if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" ]]; then
   workflow="$(dirname -- "$work_root")/WORKFLOW.local.md"
   awk '{ print } $0 == "codex:" && !done { print "  stall_timeout_ms: 1200000"; print "  read_timeout_ms: 60000"; print "  turn_timeout_ms: 3600000"; done = 1 } END { if (!done) exit 1 }' \
     "$factory_root/eval/WORKFLOW.md" > "$workflow"
+  cat >> "$workflow" <<'EOF'
+
+Every value in `.factory-worker-report.json` must be one plain string on one line.
+Never use a list or an object for `tests`. Follow this shape exactly:
+
+```json
+{"issue": "{{ issue.identifier }}", "status": "ready", "summary": "What changed.", "tests": "npm run qa passed.", "improvement": "none"}
+```
+EOF
   chmod 600 "$workflow"
 fi
 

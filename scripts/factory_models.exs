@@ -230,6 +230,31 @@ defmodule FactoryModels do
     |> Enum.join("\n")
   end
 
+  # Local models often write lists or line breaks in free-text report fields.
+  # Fold those into one line. The usual validation still applies afterward.
+  def flatten_report(report) do
+    Enum.reduce(~w(summary tests improvement), report, fn key, acc ->
+      case acc do
+        %{^key => value} ->
+          text = flatten(value)
+          %{acc | key => if(key == "improvement" and text == "", do: "none", else: text)}
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp flatten(nil), do: ""
+  defp flatten(value) when is_binary(value), do: value |> String.split() |> Enum.join(" ")
+  defp flatten(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  defp flatten(value) when is_list(value), do: join_flat(Enum.map(value, &flatten/1), "; ")
+
+  defp flatten(value) when is_map(value),
+    do: join_flat(for({k, v} <- Enum.sort(value), do: "#{flatten(k)}: #{flatten(v)}"), ", ")
+
+  defp join_flat(parts, separator), do: parts |> Enum.reject(&(&1 == "")) |> Enum.join(separator)
+
   # --- Optional local reviewer ---
 
   # :hosted, {:local, model}, or {:wait, reason}.
