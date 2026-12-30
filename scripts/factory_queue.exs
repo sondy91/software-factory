@@ -17,12 +17,101 @@ defmodule FactoryQueue do
          ) do
       {output, 0} ->
         rows = FactoryModels.annotate(JSON.decode!(output))
-        if auto_deliver?(), do: limit(rows, directory(), &open_prs!/0), else: rows
+        rows = if auto_deliver?(), do: limit(rows, directory(), &open_prs!/0), else: rows
+        route(directory(), rows)
 
       _ ->
         raise "Queue lookup failed; check Linear connectivity and credentials"
     end
   end
+
+  # --- Local fallback (ADR 0008) ---
+
+  # Move cloud work to the configured local model while its harness is out of
+  # usage. Without a configured fallback the rows pass through unchanged.
+  def route(root, rows, opts \\ []) do
+    cloud? = fn row ->
+      row["reasons"] == [] and is_nil(row["local"]) and is_binary(row["id"]) and
+        Regex.match?(@uuid, row["id"]) and not occupied?(dispatch_path(root, row["id"]))
+    end
+
+    config =
+      if Enum.any?(rows, cloud?) do
+        try do
+          FactoryModels.load!(opts[:path] || FactoryModels.path())
+        rescue
+          error -> {:error, Exception.message(error)}
+        end
+      end
+
+    case config do
+      nil ->
+        rows
+
+      %{fallback: nil} ->
+        rows
+
+      {:error, reason} ->
+        for row <- rows, do: if(cloud?.(row), do: %{row | "reasons" => [reason]}, else: row)
+
+      config ->
+        usage = Keyword.put(opts, :cutoffs, config.cutoffs)
+
+        answers =
+          for row <- rows, cloud?.(row), is_nil(handoff(root, row["id"])), uniq: true do
+            harness(row)
+          end
+          |> Map.new(&{&1, FactoryUsage.check(root, &1, usage)})
+
+        moving? =
+          Enum.any?(rows, fn row ->
+            cloud?.(row) and
+              (handoff(root, row["id"]) != nil or
+                 not FactoryUsage.available?(answers[harness(row)]))
+          end)
+
+        local = if moving?, do: FactoryModels.fallback(config, opts)
+
+        for row <- rows do
+          pinned = if moving? and cloud?.(row), do: handoff(root, row["id"])
+          answer = if cloud?.(row), do: answers[harness(row)]
+
+          cond do
+            not cloud?.(row) or (is_nil(pinned) and FactoryUsage.available?(answer)) ->
+              row
+
+            true ->
+              move = Map.put(pinned || record(answer), "label", bound(row))
+
+              case local do
+                {:ok, model} -> Map.merge(row, %{"local" => model, "fallback" => move})
+                {:skip, why} -> %{row | "reasons" => ["#{move["reason"]} #{why}"]}
+              end
+          end
+        end
+    end
+  end
+
+  def harness(row), do: row["harness"] || "codex"
+  defp bound(row), do: List.first(FactoryModels.model_labels(row["labels"])) || "hosted"
+
+  def record(answer),
+    do: %{
+      "from" => answer["harness"],
+      "reason" => answer["reason"],
+      "until" => answer["until"],
+      "until_text" => answer["until_text"]
+    }
+
+  # A run cut off by a usage limit pins its next attempt to the fallback.
+  def handoff(root, id) do
+    case FactoryOps.read(handoff_path(root, id)) do
+      %{"from" => _, "reason" => _, "label" => _} = move -> move
+      _ -> nil
+    end
+  end
+
+  defp handoff_path(root, id), do: Path.join([root, "handoffs", id <> ".json"])
 
   # --- Unattended delivery (ADR 0007) ---
 
@@ -125,12 +214,8 @@ defmodule FactoryQueue do
     %{candidate: preview.candidate, busy: preview.busy, skipped: shown, omitted: length(omitted)}
   end
 
-  def deferral(root, now \\ System.os_time(:second)) do
-    case FactoryOps.read(Path.join(root, "deferral.json")) do
-      %{"until" => until} = record when is_integer(until) and until > now -> record
-      _ -> nil
-    end
-  end
+  def deferral(root, now \\ System.os_time(:second)),
+    do: FactoryUsage.deferral(root, "codex", now)
 
   def run_once!(root, upstream, discover \\ &discover!/0, launch \\ &launch!/1, hooks \\ %{}) do
     private_dir!(root)
@@ -159,7 +244,14 @@ defmodule FactoryQueue do
 
   def live_hooks do
     hooks = %{notify: &FactoryOps.notify/2, requeue: &requeue!/2}
+    hooks = if fallback?(), do: Map.put(hooks, :fallback, true), else: hooks
     if auto_deliver?(), do: Map.put(hooks, :deliver, true), else: hooks
+  end
+
+  defp fallback? do
+    FactoryModels.load!().fallback != nil
+  rescue
+    _ -> false
   end
 
   def requeue!(id, issue) do
@@ -201,6 +293,7 @@ defmodule FactoryQueue do
     write_new!(Path.join(active_path(root), "intent.json"), intent)
     File.mkdir!(dispatch)
     write_new!(Path.join(dispatch, "intent.json"), intent)
+    File.rm(handoff_path(root, id))
 
     {outcome, failure} =
       try do
@@ -220,6 +313,8 @@ defmodule FactoryQueue do
             do: Map.merge(opts, %{local: local, timeout: FactoryModels.timeout()}),
             else: opts
 
+        opts = if row["fallback"], do: Map.put(opts, :fallback, row["fallback"]), else: opts
+
         case launch.(opts) do
           :blocked -> {:blocked, nil}
           _ -> {:ready_for_review, nil}
@@ -228,11 +323,39 @@ defmodule FactoryQueue do
         error ->
           failure = FactoryOps.diagnose(run, Exception.message(error))
 
-          if is_nil(local) and deferrable?(root, id, run, failure) do
+          fallback? = hooks[:fallback] == true
+
+          if is_nil(local) and
+               if(fallback?,
+                 do: limited?(run, failure),
+                 else: deferrable?(root, id, run, failure)
+               ) do
             try do
-              defer!(root, failure)
+              if fallback? do
+                reconcile!(root, id, issue, run, failure, hooks)
+                defer!(root, harness(row), failure)
+
+                move =
+                  record(%{
+                    "harness" => harness(row),
+                    "reason" =>
+                      "#{FactoryUsage.name(harness(row))} hit its usage limit during the previous attempt.",
+                    "until" => failure["resets_at"],
+                    "until_text" => local_time(failure["resets_at"])
+                  })
+
+                private_dir!(Path.join(root, "handoffs"))
+
+                FactoryOps.write!(
+                  handoff_path(root, id),
+                  Map.merge(move, %{"label" => bound(row), "previous_run" => run})
+                )
+              else
+                defer!(root, harness(row), failure)
+              end
+
               requeue.(id, issue)
-              {:deferred, failure}
+              {:deferred, if(fallback?, do: Map.put(failure, "handoff", true), else: failure)}
             rescue
               problem ->
                 {:needs_attention,
@@ -275,7 +398,12 @@ defmodule FactoryQueue do
         notify.("#{issue} is parked", "The worker needs input: factory show #{issue}")
 
       :deferred ->
-        notify.("Hosted Codex deferred", "Usage limit reached. #{issue} will retry later.")
+        next = if failure["handoff"], do: "on the local fallback", else: "later"
+
+        notify.(
+          "#{FactoryUsage.name(harness(row))} deferred",
+          "Usage limit reached. #{issue} will retry #{next}."
+        )
 
       :needs_attention ->
         notify.("Queue held on #{issue}", failure["message"])
@@ -290,22 +418,46 @@ defmodule FactoryQueue do
       not occupied?(Path.join([run, "work", ".controller-lock"]))
   end
 
-  defp defer!(root, failure) do
-    now = System.os_time(:second)
-    # Never spin on a stale reset, and recheck at least daily.
-    until = failure["resets_at"] |> max(now + 300) |> min(now + 86_400)
-
-    FactoryOps.write!(Path.join(root, "deferral.json"), %{
-      "until" => until,
-      "until_text" => local_time(until),
-      "reason" => failure["message"]
-    })
+  defp limited?(run, failure) do
+    failure["code"] == "usage_limit_exceeded" and is_integer(failure["resets_at"]) and
+      not occupied?(Path.join([run, "work", ".controller-lock"]))
   end
 
-  def local_time(unix) do
-    {{y, mo, d}, {h, mi, _}} = :calendar.system_time_to_local_time(unix, :second)
-    :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B", [y, mo, d, h, mi]) |> to_string()
+  # Partial work stays in its own run folder. The next attempt starts clean.
+  defp reconcile!(root, id, issue, run, failure, hooks) do
+    inspect = Map.get(hooks, :inspect, &settled/2)
+    published = Map.get(hooks, :published, &published?/1)
+
+    unless owned_run?(root, issue, run) and failure["worker_outcome"] == "finished" and
+             not occupied?(claim_path(root, id)),
+           do: raise("#{issue} did not stop cleanly after the usage limit.")
+
+    ensure_stopped!(run, nil, inspect)
+
+    if Enum.any?(~w(commit.json delivery.json continuation.json), &occupied?(Path.join(run, &1))) or
+         published.(id),
+       do: raise("#{issue} already started delivery. Handle it by hand.")
   end
+
+  # Worker children can take a moment to exit after the controller.
+  defp settled(run, pid, tries \\ 5) do
+    case busy_processes(run, pid) do
+      [] ->
+        []
+
+      found when tries <= 1 ->
+        found
+
+      _ ->
+        Process.sleep(2_000)
+        settled(run, pid, tries - 1)
+    end
+  end
+
+  defp defer!(root, harness, failure),
+    do: FactoryUsage.defer!(root, harness, failure["resets_at"], failure["message"])
+
+  defdelegate local_time(unix), to: FactoryUsage
 
   defp retire!(root, id, run) do
     retired = Path.join(root, "retired")

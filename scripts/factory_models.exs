@@ -1,9 +1,11 @@
 unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
+unless Code.ensure_loaded?(FactoryUsage), do: Code.require_file("factory_usage.exs", __DIR__)
 
 defmodule FactoryModels do
   @moduledoc """
-  Label-selected local Ollama models. A model label either resolves to its
-  installed model or holds the issue back. Nothing falls back to another model.
+  Label-selected local Ollama models. A local model label either resolves to
+  its installed model or holds the issue back. One configured local model can
+  stand in for cloud harnesses that are out of usage (ADR 0008).
   """
 
   @ollama "http://127.0.0.1:11434"
@@ -12,7 +14,11 @@ defmodule FactoryModels do
   @efforts ~w(none minimal low medium high xhigh)
   @timeout 3600
 
-  def path, do: Path.join(System.user_home!(), ".software-factory/models.json")
+  def path,
+    do:
+      System.get_env("FACTORY_MODELS_FILE") ||
+        Path.join(System.user_home!(), ".software-factory/models.json")
+
   def base_url, do: @ollama <> "/v1/"
   def timeout, do: @timeout
   def configured?(path \\ path()), do: File.lstat(path) != {:error, :enoent}
@@ -32,9 +38,12 @@ defmodule FactoryModels do
     if configured?(path) do
       config = FactoryOps.read(path)
 
-      unless is_map(config) and Map.keys(config) -- ~w(models reviewer) == [] and
+      unless is_map(config) and Map.keys(config) -- ~w(models reviewer fallback cutoffs) == [] and
                is_map(Map.get(config, "models", %{})),
-             do: raise(~s(models.json must be an object with "models" and optional "reviewer".))
+             do:
+               raise(
+                 ~s(models.json must be an object with "models" and optional "reviewer", "fallback", and "cutoffs".)
+               )
 
       models =
         Map.new(Map.get(config, "models", %{}), fn {label, entry} ->
@@ -45,11 +54,28 @@ defmodule FactoryModels do
         end)
 
       reviewer = config["reviewer"] && entry!(config["reviewer"])["model"]
-      %{models: models, reviewer: reviewer}
+      fallback = config["fallback"]
+
+      unless is_nil(fallback) or (is_binary(fallback) and Map.has_key?(models, fallback)),
+        do: raise(~s(models.json "fallback" must name one of its model labels.))
+
+      cutoffs = Map.get(config, "cutoffs", %{})
+
+      unless is_map(cutoffs) and
+               Enum.all?(cutoffs, fn {harness, value} ->
+                 harness in FactoryUsage.harnesses() and is_number(value) and value > 0 and
+                   value <= 100
+               end),
+             do: raise(~s(models.json "cutoffs" maps a cloud harness to a percent from 1 to 100.))
+
+      %{models: models, reviewer: reviewer, fallback: fallback, cutoffs: cutoffs}
     else
-      %{models: %{}, reviewer: nil}
+      %{models: %{}, reviewer: nil, fallback: nil, cutoffs: %{}}
     end
   end
+
+  def fallback_model(%{fallback: nil}), do: nil
+  def fallback_model(%{fallback: label, models: models}), do: models[label]["model"]
 
   defp entry!(model) when is_binary(model), do: entry!(%{"model" => model})
 
@@ -150,6 +176,15 @@ defmodule FactoryModels do
     end
   end
 
+  # The configured fallback as {:ok, local} or {:skip, reason}.
+  def fallback(%{fallback: label} = config, opts \\ []) do
+    get = opts[:get] || (&http/2)
+
+    with {:ok, local} <- select([label], {:ok, config}, installed(get)) do
+      {:ok, Map.put_new_lazy(local, "context", fn -> context(local["model"], get) end)}
+    end
+  end
+
   defp select([_, _ | _] = labels, _, _),
     do: {:skip, "Conflicting model labels: #{Enum.join(labels, ", ")}. Keep one."}
 
@@ -176,9 +211,14 @@ defmodule FactoryModels do
 
   # --- Per-run Codex home ---
 
-  def prepare!(root, %{"label" => label} = local) do
+  # `bound` is the label the issue carried when the controller chose this model.
+  def prepare!(root, %{"label" => label} = local, bound \\ nil) do
+    bound = bound || label
     entry = entry!(Map.reject(Map.delete(local, "label"), fn {_, v} -> is_nil(v) end))
-    unless Regex.match?(@label, label), do: raise("Invalid model label")
+
+    unless Regex.match?(@label, label) and (bound == "hosted" or Regex.match?(@label, bound)),
+      do: raise("Invalid model label")
+
     home = Path.join(root, "codex-home")
     File.mkdir!(home)
     File.chmod!(home, 0o700)
@@ -197,7 +237,7 @@ defmodule FactoryModels do
       for {name, value} <- [
             {"CODEX_HOME", home},
             {"FACTORY_EVAL_LOCAL_MODEL", entry["model"]},
-            {"FACTORY_MODEL_LABEL", label}
+            {"FACTORY_MODEL_LABEL", bound}
           ],
           do: {String.to_charlist(name), String.to_charlist(value)}
 
@@ -275,29 +315,31 @@ defmodule FactoryModels do
   # :hosted, {:local, model}, or {:wait, reason}.
   def reviewer(opts \\ []) do
     case load!(opts[:path] || path()).reviewer do
-      nil ->
-        :hosted
-
-      model ->
-        available = installed(opts[:get] || (&http/2))
-        trial = FactoryOps.read(trial_path(opts)) || %{}
-
-        cond do
-          is_nil(available) ->
-            {:wait, "Ollama is not running, so reviewer #{model} is unavailable."}
-
-          not Map.has_key?(available, model) ->
-            {:wait, "Ollama does not have reviewer #{model} installed."}
-
-          trial["model"] != model or trial["digest"] != available[model] ->
-            {:wait, "Reviewer #{model} needs a passing trial: factory models trial"}
-
-          true ->
-            {:local, model}
-        end
+      nil -> :hosted
+      model -> qualified(model, opts)
     end
   rescue
     error -> {:wait, Exception.message(error)}
+  end
+
+  # {:local, model} once this exact model build passed a trial, else {:wait, reason}.
+  def qualified(model, opts \\ []) do
+    available = installed(opts[:get] || (&http/2))
+    trial = FactoryOps.read(trial_path(model, opts)) || legacy_trial(model, opts)
+
+    cond do
+      is_nil(available) ->
+        {:wait, "Ollama is not running, so reviewer #{model} is unavailable."}
+
+      not Map.has_key?(available, model) ->
+        {:wait, "Ollama does not have reviewer #{model} installed."}
+
+      trial["model"] != model or trial["digest"] != available[model] ->
+        {:wait, "Reviewer #{model} needs a passing trial: factory models trial #{model}"}
+
+      true ->
+        {:local, model}
+    end
   end
 
   def reviewer_env(choice, opts \\ [])
@@ -322,15 +364,22 @@ defmodule FactoryModels do
 
   def reviewer_env({:wait, reason}, _opts), do: raise(reason)
 
+  # Qualify the named model or label, else the configured or fallback reviewer.
   def trial!(opts \\ []) do
+    config = load!(opts[:path] || path())
+
     model =
-      load!(opts[:path] || path()).reviewer ||
-        raise(~s(Set "reviewer" in ~/.software-factory/models.json first.))
+      case opts[:name] do
+        nil -> config.reviewer || fallback_model(config)
+        name -> get_in(config.models, [name, "model"]) || entry!(name)["model"]
+      end ||
+        raise(~s(Set "reviewer" in ~/.software-factory/models.json first, or name a model.))
 
     available = installed(opts[:get] || (&http/2)) || raise("Ollama is not running.")
     digest = available[model] || raise("Ollama does not have #{model} installed.")
-    receipt = trial_path(opts)
+    receipt = trial_path(model, opts)
     File.rm(receipt)
+    if legacy_trial(model, opts) != %{}, do: File.rm(legacy_path(opts))
     env = reviewer_env({:local, model}, opts)
     result = (opts[:run] || (&run_trial/2)).(model, env)
 
@@ -338,6 +387,7 @@ defmodule FactoryModels do
       do: raise("#{model} failed the reviewer trial: #{result["reason"]}")
 
     File.mkdir_p!(Path.dirname(receipt))
+    File.chmod!(Path.dirname(receipt), 0o700)
 
     FactoryOps.write!(receipt, %{
       "model" => model,
@@ -358,6 +408,19 @@ defmodule FactoryModels do
     end)
   end
 
-  defp trial_path(opts),
+  # One receipt per reviewer. The single receipt from earlier releases still counts.
+  defp trial_path(model, opts) do
+    key = :crypto.hash(:sha256, model) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    Path.join([opts[:state] || FactoryOps.state_root(), "reviewer-trials", key <> ".json"])
+  end
+
+  defp legacy_path(opts),
     do: Path.join(opts[:state] || FactoryOps.state_root(), "reviewer-trial.json")
+
+  defp legacy_trial(model, opts) do
+    case FactoryOps.read(legacy_path(opts)) do
+      %{"model" => ^model} = trial -> trial
+      _ -> %{}
+    end
+  end
 end

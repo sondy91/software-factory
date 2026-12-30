@@ -80,7 +80,14 @@ defmodule FactoryRun do
 
     mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []
     local = opts[:local]
-    bound = if local, do: local["label"], else: "hosted"
+    fallback = opts[:fallback]
+
+    bound =
+      cond do
+        fallback -> fallback["label"]
+        local -> local["label"]
+        true -> "hosted"
+      end
 
     preflight =
       case System.cmd(
@@ -125,12 +132,7 @@ defmodule FactoryRun do
       "workspace" => Path.join(work, Enum.at(issue, 1))
     }
 
-    {model_state, model_env} =
-      if local,
-        do: FactoryModels.prepare!(root, local),
-        else:
-          {%{}, [{~c"FACTORY_MODEL_LABEL", ~c"hosted"}, {~c"FACTORY_EVAL_LOCAL_MODEL", false}]}
-
+    {model_state, model_env} = model_setup!(root, opts)
     state = Map.merge(state, model_state)
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
@@ -182,6 +184,20 @@ defmodule FactoryRun do
     else
       show_review!(root)
       state
+    end
+  end
+
+  def model_setup!(root, opts) do
+    case {opts[:local], opts[:fallback]} do
+      {nil, nil} ->
+        {%{}, [{~c"FACTORY_MODEL_LABEL", ~c"hosted"}, {~c"FACTORY_EVAL_LOCAL_MODEL", false}]}
+
+      {%{} = local, nil} ->
+        FactoryModels.prepare!(root, local)
+
+      {%{} = local, %{"label" => bound} = fallback} when is_binary(bound) ->
+        {state, env} = FactoryModels.prepare!(root, local, bound)
+        {Map.put(state, "fallback", fallback), env}
     end
   end
 
