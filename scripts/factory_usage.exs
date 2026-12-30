@@ -171,5 +171,9 @@ defmodule FactoryUsage do
   def describe(%{"state" => "available", "used" => used, "cutoff" => cutoff}),
     do: "#{percent(used)} used, switches at #{percent(cutoff)}"
 
-  def describe(%{"reason" => reason}), do: reason
+  def describe(%{"reason" => reason, "harness" => harness}),
+    do:
+      String.replace_prefix(reason, name(harness) <> " ", "") |> String.replace_prefix("is ", "")
+
+  def short(harness), do: String.capitalize(harness)
 end

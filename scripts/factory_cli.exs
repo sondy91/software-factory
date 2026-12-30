@@ -595,7 +595,7 @@ defmodule FactoryCLI do
               "#{model} covers #{Enum.map_join(out, ", ", &FactoryUsage.name(&1["harness"]))}"
           end
 
-        for(a <- answers, do: {FactoryUsage.name(a["harness"]), FactoryUsage.describe(a)}) ++
+        for(a <- answers, do: {FactoryUsage.short(a["harness"]), FactoryUsage.describe(a)}) ++
           [{"Fallback", cover}]
 
       _ ->
