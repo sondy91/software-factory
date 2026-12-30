@@ -327,8 +327,11 @@ defmodule FactoryPublish do
     end
   end
 
+  # Approvals outlive the process, so the encoding must not depend on atom order.
   defp hash(plan),
-    do: :crypto.hash(:sha256, :erlang.term_to_binary(plan)) |> Base.encode16(case: :lower)
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(plan, [:deterministic]))
+      |> Base.encode16(case: :lower)
 
   defp valid?(regex, value) when is_binary(value), do: Regex.match?(regex, value)
   defp valid?(_, _), do: false
