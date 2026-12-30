@@ -23,7 +23,66 @@ defmodule FactoryCommit do
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
     run!("npm", ["run", "qa"], cd: workspace, into: IO.stream(:stdio, :line))
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
+    record!(workspace, digest, ["commit", "-m", message])
+  end
 
+  # Unattended commit. No candidate code, hook, or signing program runs on the
+  # host; GitHub CI tests the published commit.
+  def commit_unattended!(workspace, issue, base, digest, message) do
+    unless valid?(@digest, digest) and valid?(@message, message),
+      do: raise("Provide a screened SHA-256 and conventional commit message")
+
+    verify_unattended_git!(workspace)
+    verify_digest!(preview!(workspace, issue, base), digest)
+
+    record!(workspace, digest, [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-m",
+      message
+    ])
+  end
+
+  def verify_unattended_git!(workspace) do
+    meta = Path.join(workspace, ".git")
+
+    unless match?({:ok, %{type: :directory}}, File.lstat(meta)),
+      do: raise("Workspace Git metadata is not a plain directory")
+
+    keys =
+      git!(workspace, [
+        "config",
+        "--no-includes",
+        "--file",
+        Path.join(meta, "config"),
+        "--name-only",
+        "--list"
+      ])
+      |> String.split("\n", trim: true)
+
+    allowed =
+      ~r/\A(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|branch\.main\.(remote|merge)|user\.(name|email))\z/
+
+    hooks =
+      case File.ls(Path.join(meta, "hooks")) do
+        {:ok, names} -> Enum.reject(names, &String.ends_with?(&1, ".sample"))
+        _ -> []
+      end
+
+    unless Enum.all?(keys, &Regex.match?(allowed, &1)) and hooks == [] and
+             not File.exists?(Path.join(meta, "info/attributes")),
+           do: raise("Workspace has unexpected Git configuration or hooks")
+
+    :ok
+  end
+
+  defp record!(workspace, digest, command) do
     git!(workspace, ["add", "-A", "--", "."])
     # If anything changes between verification and staging, retain the index for inspection.
     staged =
@@ -39,7 +98,7 @@ defmodule FactoryCommit do
       ])
 
     verify_digest!(staged, digest)
-    git!(workspace, ["commit", "-m", message])
+    git!(workspace, command)
     String.trim(git!(workspace, ["rev-parse", "HEAD"]))
   end
 

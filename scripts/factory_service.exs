@@ -258,6 +258,32 @@ defmodule FactoryService do
       else: {"held", "Reconcile interrupted cleanup"}
   end
 
+  # Opt-in unattended delivery. Revisions without the script keep manual delivery.
+  def deliver_then_dispatch(root, checkout, deliver, dispatch) do
+    enabled? =
+      read(root, "service.json")["auto_deliver"] == true and
+        File.regular?(Path.join(checkout, "scripts/factory_deliver.exs"))
+
+    if enabled? do
+      {output, status} =
+        try do
+          deliver.()
+        rescue
+          error -> {Exception.message(error), 1}
+        end
+
+      write!(root, "delivery-status.json", %{
+        time: DateTime.utc_now(),
+        ok: status == 0,
+        output: String.slice(String.replace_invalid(output), 0, 2000)
+      })
+
+      dispatch.([{"FACTORY_AUTO_DELIVER", "1"}])
+    else
+      dispatch.([{"FACTORY_AUTO_DELIVER", nil}])
+    end
+  end
+
   defp stop_tree(pid) do
     id = Integer.to_string(pid)
 
@@ -345,16 +371,18 @@ defmodule FactoryService do
       path
     end
 
-    queue_command = fn sha, args ->
+    script_command = fn sha, script, args, env ->
       key = key_file |> File.read!() |> String.trim()
       if key == "" or not File.dir?(codex_home), do: raise("Factory credentials are unavailable")
 
-      System.cmd("elixir", ["scripts/factory_queue.exs" | args],
+      System.cmd("elixir", ["scripts/" <> script | args],
         cd: revision.(sha),
-        env: [{"LINEAR_API_KEY", key}, {"CODEX_HOME", codex_home}],
+        env: [{"LINEAR_API_KEY", key}, {"CODEX_HOME", codex_home} | env],
         stderr_to_stdout: true
       )
     end
+
+    queue_command = fn sha, args -> script_command.(sha, "factory_queue.exs", args, []) end
 
     %{
       main: fn ->
@@ -470,22 +498,30 @@ defmodule FactoryService do
             )
           end,
           fn ->
-            case queue_command.(sha, ["run-once", symphony]) do
-              {"No eligible unattempted issue." <> _, 0} ->
-                {"idle", nil}
+            deliver_then_dispatch(
+              root,
+              checkout,
+              fn -> script_command.(sha, "factory_deliver.exs", ["tick"], []) end,
+              fn env ->
+                case script_command.(sha, "factory_queue.exs", ["run-once", symphony], env) do
+                  {"No eligible unattempted issue." <> _, 0} ->
+                    {"idle", nil}
 
-              {output, exit_status} ->
-                case Regex.run(
-                       ~r/^(ready_for_review|blocked|needs_attention|deferred): (AS-[0-9]+) \(/m,
-                       output
-                     ) do
-                  [_, phase, issue] ->
-                    {phase, issue}
+                  {output, exit_status} ->
+                    case Regex.run(
+                           ~r/^(ready_for_review|blocked|needs_attention|deferred): (AS-[0-9]+) \(/m,
+                           output
+                         ) do
+                      [_, phase, issue] ->
+                        {phase, issue}
 
-                  _ ->
-                    {"error", "Queue exited with status #{exit_status}; inspect the queue state"}
+                      _ ->
+                        {"error",
+                         "Queue exited with status #{exit_status}; inspect the queue state"}
+                    end
                 end
-            end
+              end
+            )
           end
         )
       end

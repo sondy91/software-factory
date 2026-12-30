@@ -2,7 +2,7 @@
 
 This sanitized note records the previously observed AS-68 trial (GitHub CLI
 readiness for factory publication), not a new execution or independent audit.
-See the [evaluation preflight](../AS-56-PREFLIGHT.md) and
+See the [evaluation reference](../AS-56-PREFLIGHT.md) and
 [quality and evidence guidance](../../CONTRIBUTING.md).
 
 ## Observed sequence

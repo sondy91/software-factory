@@ -186,10 +186,180 @@ defmodule FactoryOps do
 
   def untouched?(_), do: false
 
+  # --- Grok adapter records (ADR 0009) ---
+
+  def grok_result(run) do
+    case read(Path.join(run, "grok-result.json")) do
+      %{} = result -> result
+      _ -> %{}
+    end
+  end
+
+  # True when the adapter confirmed that this exact session and its processes ended.
+  def grok_ended?(run, session_id) do
+    is_binary(session_id) and session_id != "unavailable" and
+      match?(
+        %{"session_id" => ^session_id, "processes_ended" => true, "status" => status}
+        when status in ["finished", "failed"],
+        grok_result(run)
+      )
+  end
+
+  def grok_error(run, outcome) do
+    case grok_result(run) do
+      %{"status" => "failed", "code" => code, "session_id" => session} = result
+      when is_binary(code) ->
+        same? = outcome["session_id"] in [nil, "unavailable", session]
+        # Only a confirmed stop of this same session may count as a usage limit.
+        limit? =
+          code == "usage_limit_exceeded" and grok_ended?(run, outcome["session_id"]) and
+            is_integer(result["resets_at"])
+
+        if same? do
+          %{
+            "code" =>
+              if(code == "usage_limit_exceeded" and not limit?, do: "grok_error", else: code),
+            "message" => clean(result["message"] || "Grok reported an error"),
+            "resets_at" => if(limit?, do: result["resets_at"])
+          }
+        end
+
+      %{"status" => "running"} ->
+        %{
+          "code" => "grok_processes",
+          "message" => "The Grok adapter stopped without confirming cleanup.",
+          "resets_at" => nil
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  # Refuse to keep or pass on anything from a Grok run that may hold its login.
+  def grok_gate!(run, state) do
+    if state["harness"] == "grok" do
+      outcome = read(Path.join([run, "work", ".factory-outcome.json"])) || %{}
+      result = grok_result(run)
+
+      unless grok_ended?(run, outcome["session_id"]),
+        do: raise("The Grok adapter did not confirm that its processes ended.")
+
+      if result["code"] == "grok_leak",
+        do: raise("The Grok run exposed a Grok credential. Inspect it locally.")
+
+      files =
+        for name <- ~w(report proposals access),
+            do: Path.join(state["workspace"], ".factory-worker-#{name}.json")
+
+      grok_screen!(files ++ [Path.join(run, "report.json")])
+    end
+
+    :ok
+  end
+
+  def grok_finished!(run, state, outcome) do
+    if state["harness"] == "grok" do
+      unless grok_ended?(run, outcome["session_id"]) and
+               match?(%{"status" => "finished"}, grok_result(run)),
+             do: raise("The Grok adapter did not confirm a finished run.")
+    end
+
+    :ok
+  end
+
+  def grok_screen!(files, env \\ []) do
+    case System.cmd("node", [Path.join(__DIR__, "grok-session.mjs"), "screen" | files],
+           env: [{"LINEAR_API_KEY", nil} | env],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} ->
+        case JSON.decode(out) do
+          {:ok, %{"leak" => false}} -> :ok
+          {:ok, %{"leak" => true}} -> raise("Grok output contains a Grok credential.")
+          _ -> raise("Could not screen Grok output for credentials.")
+        end
+
+      _ ->
+        raise("Could not screen Grok output for credentials.")
+    end
+  end
+
+  def grok_screen_text!(run, %{"harness" => "grok"}, text) do
+    path = Path.join(run, "grok-screen.tmp")
+    File.write!(path, text)
+    File.chmod!(path, 0o600)
+
+    try do
+      grok_screen!([path])
+    after
+      File.rm(path)
+    end
+  end
+
+  def grok_screen_text!(_run, _state, _text), do: :ok
+
+  # Readable lines from the saved Grok events.
+  def grok_lines(run) do
+    path = Path.join(run, "grok-events.jsonl")
+
+    lines =
+      if match?({:ok, %{type: :regular}}, File.lstat(path)) do
+        path
+        |> File.stream!()
+        |> Stream.flat_map(fn line ->
+          case JSON.decode(line) do
+            {:ok, %{"type" => "assistant", "message" => %{"content" => blocks}}}
+            when is_list(blocks) ->
+              Enum.flat_map(blocks, &grok_line/1)
+
+            {:ok, %{"type" => "redacted", "note" => note}} ->
+              ["ERROR: " <> clean(note, 200)]
+
+            _ ->
+              []
+          end
+        end)
+        |> Enum.to_list()
+      else
+        []
+      end
+
+    case grok_result(run) do
+      %{"status" => "failed", "message" => message} -> lines ++ ["ERROR: " <> clean(message, 600)]
+      _ -> lines
+    end
+  rescue
+    _ -> []
+  end
+
+  defp grok_line(%{"type" => "text", "text" => text}) when is_binary(text),
+    do: [clean(text, 600)]
+
+  defp grok_line(%{"type" => "tool_use", "input" => %{"command" => command}})
+       when is_binary(command),
+       do: ["$ " <> clean(command, 200)]
+
+  defp grok_line(%{"type" => "tool_use", "name" => name, "input" => %{} = input})
+       when is_binary(name) do
+    target =
+      Enum.find_value(~w(target_file file_path path target_directory pattern), "", fn key ->
+        if is_binary(input[key]), do: input[key]
+      end)
+
+    [String.trim(clean("#{name} #{target}", 200))]
+  end
+
+  defp grok_line(_), do: []
+
   def diagnose(run, reason, codex_home \\ System.get_env("CODEX_HOME")) do
     state = read(Path.join(run, "run.json")) || %{}
     outcome = read(Path.join([run, "work", ".factory-outcome.json"])) || %{}
-    error = codex_error(session_file(state["codex_home"] || codex_home, outcome["session_id"]))
+
+    error =
+      if state["harness"] == "grok",
+        do: grok_error(run, outcome),
+        else: codex_error(session_file(state["codex_home"] || codex_home, outcome["session_id"]))
 
     %{
       "time" => DateTime.to_iso8601(DateTime.utc_now()),
@@ -199,7 +369,8 @@ defmodule FactoryOps do
       "resets_at" => error && error["resets_at"],
       "worker_outcome" => outcome["outcome"],
       "session_id" => outcome["session_id"],
-      "untouched" => not is_nil(error) and untouched?(state),
+      # Grok handoffs never depend on this, and its Git metadata is untrusted.
+      "untouched" => not is_nil(error) and state["harness"] != "grok" and untouched?(state),
       "log_tail" => tail(Path.join(run, "controller-output.log"), 15)
     }
   end
@@ -231,6 +402,28 @@ defmodule FactoryOps do
       _ ->
         ""
     end
+  end
+
+  # --- Commit messages ---
+
+  def commit_message(diff, issue, title) do
+    files = for [_, file] <- Regex.scan(~r/^diff --git a\/.+ b\/(.+)$/m, diff), do: file
+
+    words =
+      title |> String.downcase() |> String.replace(~r/[^a-z0-9 ._-]+/, " ") |> String.split()
+
+    subject = words |> Enum.join(" ") |> String.slice(0, 60) |> String.trim()
+    subject = if subject == "", do: "apply #{String.downcase(issue)}", else: subject
+
+    type =
+      cond do
+        files != [] and Enum.all?(files, &String.ends_with?(&1, ".md")) -> "docs"
+        files != [] and Enum.all?(files, &(&1 =~ ~r/test/)) -> "test"
+        hd(words ++ [""]) in ~w(fix repair correct prevent stop) -> "fix"
+        true -> "feat"
+      end
+
+    "#{type}: #{subject}"
   end
 
   # --- Host integration ---
