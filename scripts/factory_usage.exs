@@ -9,8 +9,8 @@ defmodule FactoryUsage do
   """
 
   # Percent used at which work moves to the local fallback.
-  @cutoffs %{"codex" => 90}
-  @names %{"codex" => "Hosted Codex"}
+  @cutoffs %{"codex" => 90, "grok" => 80}
+  @names %{"codex" => "Hosted Codex", "grok" => "Grok"}
 
   def harnesses, do: Map.keys(@cutoffs)
   def name(harness), do: Map.get(@names, harness, harness)

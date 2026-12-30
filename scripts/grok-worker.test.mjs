@@ -517,7 +517,8 @@ test("the Grok reviewer has no tools and must match the schema", async (t) => {
   assert.deepEqual(records, [{ session: done.session }, { tokens: 15 }]);
   const { args, prompt, files } = f.read("seen.json");
   assert.deepEqual(files, []);
-  assert.equal(args[args.indexOf("--tools") + 1], "");
+  const allowed = args[args.indexOf("--tools") + 1];
+  assert.ok(args[args.indexOf("--disallowed-tools") + 1].split(",").includes(allowed));
   assert.ok(!args.includes("--always-approve"));
   assert.match(prompt, /"additionalProperties":false/);
   assert.match(

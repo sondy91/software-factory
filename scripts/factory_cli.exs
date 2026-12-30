@@ -152,6 +152,10 @@ defmodule FactoryCLI do
     preview = FactoryQueue.preview(ctx.queue, rows)
     if preview.busy, do: IO.puts("The queue is busy or held. See: factory status")
 
+    if match?(%{grok: %{}}, try_load(model_opts(ctx)[:path])) do
+      for {name, value} <- usage_lines(ctx), do: line(name, value)
+    end
+
     case preview.candidate do
       nil -> IO.puts("Nothing is ready to run.")
       row -> IO.puts("Next: #{row["issue"]}#{model_note(row)}")
@@ -206,6 +210,7 @@ defmodule FactoryCLI do
     line("Started", when_text(run["started_at"]))
     line("Folder", dir)
     if state["workspace"], do: line("Workspace", state["workspace"])
+    if state["harness"], do: line("Harness", FactoryUsage.name(state["harness"]))
     if state["model"], do: line("Model", state["model"])
 
     if move = state["fallback"] do
@@ -237,7 +242,12 @@ defmodule FactoryCLI do
 
     if ledger = FactoryOps.read(Path.join(dir, "independent-review.json")) do
       last = List.last(ledger["rounds"] || []) || %{}
-      if ledger["reviewer"], do: line("Reviewer", ledger["reviewer"])
+
+      if ledger["reviewer"] do
+        via = if ledger["harness"] == "grok", do: " (Grok)", else: ""
+        line("Reviewer", ledger["reviewer"] <> via)
+      end
+
       if move = ledger["fallback"], do: line("Fallback", move["reason"])
 
       line(
@@ -284,16 +294,23 @@ defmodule FactoryCLI do
 
     home = state["codex_home"] || ctx.config["codex_home"]
 
+    lines =
+      if state["harness"] == "grok" do
+        FactoryOps.grok_lines(dir)
+      else
+        home
+        |> FactoryOps.session_file(session)
+        |> FactoryOps.session_events()
+        |> Enum.flat_map(&worker_line/1)
+      end
+
     worker =
-      home
-      |> FactoryOps.session_file(session)
-      |> FactoryOps.session_events()
-      |> Enum.flat_map(&worker_line/1)
+      lines
       |> Enum.take(-40)
       |> Enum.join("\n")
 
     section("Worker", worker)
-    if controller == "" and symphony_text == "", do: IO.puts("No logs yet.")
+    if controller == "" and symphony_text == "" and worker == "", do: IO.puts("No logs yet.")
     :ok
   end
 
@@ -336,9 +353,14 @@ defmodule FactoryCLI do
 
   def main(["models"], ctx) do
     opts = model_opts(ctx)
-    %{models: models} = FactoryModels.load!(opts[:path])
+    %{models: models} = config = FactoryModels.load!(opts[:path])
     available = if models != %{}, do: FactoryModels.installed(opts[:get]) || %{}
-    IO.puts("No model label: hosted Codex")
+    IO.puts("No model label: #{FactoryModels.harness_text(config, config.default)}")
+
+    if config.grok do
+      for h <- FactoryModels.harnesses(config),
+          do: IO.puts("model-#{h}: #{FactoryModels.harness_text(config, h)}")
+    end
 
     for {label, %{"model" => model}} <- Enum.sort(models) do
       note = if Map.has_key?(available, model), do: "available", else: "UNAVAILABLE"
@@ -567,36 +589,55 @@ defmodule FactoryCLI do
   end
 
   defp reviewer_text(:hosted), do: "hosted Codex"
+  defp reviewer_text({:grok, model}), do: "Grok (#{model})"
   defp reviewer_text({:local, model}), do: model
   defp reviewer_text({:wait, reason}), do: "waiting. #{reason}"
 
-  # Cloud usage and the fallback that covers it. Empty without a fallback.
+  # Cloud usage and the fallback that covers it. Empty without a fallback or Grok.
   defp usage_lines(ctx) do
     opts = model_opts(ctx)
 
     case try_load(opts[:path]) do
-      %{fallback: label, cutoffs: cutoffs} = config when is_binary(label) ->
+      %{fallback: label, cutoffs: cutoffs, grok: grok} = config
+      when is_binary(label) or is_map(grok) ->
         answers =
-          for h <- FactoryUsage.harnesses(),
+          for h <- FactoryModels.harnesses(config),
               do: FactoryUsage.check(ctx.queue, h, Keyword.put(opts, :cutoffs, cutoffs))
 
-        model = FactoryModels.fallback_model(config)
-        out = Enum.reject(answers, &FactoryUsage.available?/1)
+        usage =
+          for a <- answers, do: {FactoryUsage.short(a["harness"]), FactoryUsage.describe(a)}
 
         cover =
-          case {out, FactoryModels.fallback(config, opts)} do
-            {_, {:skip, why}} ->
-              "unavailable. #{why}"
+          if label do
+            model = FactoryModels.fallback_model(config)
+            out = Enum.reject(answers, &FactoryUsage.available?/1)
 
-            {[], _} ->
-              "#{model} (standby)"
+            text =
+              case {out, FactoryModels.fallback(config, opts)} do
+                {_, {:skip, why}} ->
+                  "unavailable. #{why}"
 
-            {_, _} ->
-              "#{model} covers #{Enum.map_join(out, ", ", &FactoryUsage.name(&1["harness"]))}"
+                {[], _} ->
+                  "#{model} (standby)"
+
+                {_, _} ->
+                  "#{model} covers #{Enum.map_join(out, ", ", &FactoryUsage.name(&1["harness"]))}"
+              end
+
+            [{"Fallback", text}]
+          else
+            []
           end
 
-        for(a <- answers, do: {FactoryUsage.short(a["harness"]), FactoryUsage.describe(a)}) ++
-          [{"Fallback", cover}]
+        setup =
+          if grok,
+            do: [
+              {"Default", FactoryModels.harness_text(config, config.default)},
+              {"Login", FactoryModels.grok_login(opts) || "Grok subscription signed in"}
+            ],
+            else: []
+
+        setup ++ usage ++ cover
 
       _ ->
         []
@@ -641,10 +682,11 @@ defmodule FactoryCLI do
             spare = FactoryModels.fallback_model(config)
             available = FactoryModels.installed(opts[:get]) || %{}
 
-            for(
-              {label, %{"model" => m}} <- Enum.sort(models),
-              do: {"#{label} (#{m}) available", fn -> Map.has_key?(available, m) end}
-            ) ++
+            grok_checks(ctx, config, opts) ++
+              for(
+                {label, %{"model" => m}} <- Enum.sort(models),
+                do: {"#{label} (#{m}) available", fn -> Map.has_key?(available, m) end}
+              ) ++
               if(reviewer,
                 do: [
                   {"Local reviewer #{reviewer} qualified",
@@ -665,6 +707,27 @@ defmodule FactoryCLI do
       end
 
     models ++ delivery_checks(ctx)
+  end
+
+  defp grok_checks(_ctx, %{grok: nil}, _opts), do: []
+
+  defp grok_checks(ctx, config, opts) do
+    problem = FactoryModels.grok_login(opts)
+    answer = FactoryUsage.check(ctx.queue, "grok", Keyword.put(opts, :cutoffs, config.cutoffs))
+    model = config.grok["model"]
+
+    [
+      {"Default harness: #{FactoryModels.harness_text(config, config.default)}", fn -> true end},
+      {problem || "Grok login", fn -> is_nil(problem) end},
+      {"Grok usage: #{FactoryUsage.describe(answer)}", fn -> FactoryUsage.available?(answer) end}
+    ] ++
+      if(config.review_harness == "grok",
+        do: [
+          {"Grok reviewer #{model} qualified",
+           fn -> match?({:grok, _}, FactoryModels.grok_qualified(model, opts)) end}
+        ],
+        else: []
+      )
   end
 
   defp try_load(path) do
@@ -720,6 +783,10 @@ defmodule FactoryCLI do
     do: " on #{model} (fallback). #{move["reason"]}"
 
   defp model_note(%{"local" => %{"model" => model}}), do: " on #{model}"
+
+  defp model_note(%{"cloud" => %{"harness" => "grok", "model" => model}}),
+    do: " on Grok (#{model})"
+
   defp model_note(_row), do: " on hosted Codex"
 
   # --- Helpers ---

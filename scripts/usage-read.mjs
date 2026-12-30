@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { readGrok } from "./grok-session.mjs";
 
 const fail = (error) => ({ error });
 const valid = (w) =>
@@ -83,7 +84,7 @@ export function readCodex({ bin = "codex", env = process.env, timeout = 20000 } 
   });
 }
 
-export const readers = { codex: readCodex };
+export const readers = { codex: readCodex, grok: readGrok };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const name = process.argv[2];

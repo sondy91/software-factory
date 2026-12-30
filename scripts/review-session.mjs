@@ -155,7 +155,7 @@ export async function grokReview({ prompt, rule, timeout, model, record, grok = 
       console.error(`grok-review ${outcome.code}: ${outcome.message}`);
     // Only a provider failure that ended cleanly may move to another reviewer.
     const exited = outcome.ended && ["grok_error", "grok_unavailable"].includes(outcome.code);
-    throw Object.assign(Error(failure), exited ? { exited: true } : {});
+    throw Object.assign(Error(failure), { detail: outcome.message }, exited && { exited: true });
   }
   if (!used) throw Error("Malformed reviewer event");
   return {

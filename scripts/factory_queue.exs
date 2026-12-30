@@ -28,7 +28,8 @@ defmodule FactoryQueue do
   # --- Local fallback (ADR 0008) ---
 
   # Move cloud work to the configured local model while its harness is out of
-  # usage. Without a configured fallback the rows pass through unchanged.
+  # usage. Without a configured fallback, Codex rows pass through unchanged and
+  # Grok rows wait, because Grok never starts without a usage check.
   def route(root, rows, opts \\ []) do
     cloud? = fn row ->
       row["reasons"] == [] and is_nil(row["local"]) and is_binary(row["id"]) and
@@ -48,8 +49,18 @@ defmodule FactoryQueue do
       nil ->
         rows
 
-      %{fallback: nil} ->
-        rows
+      %{fallback: nil} = config ->
+        grok? = &(cloud?.(&1) and harness(&1) == "grok")
+
+        answer =
+          if Enum.any?(rows, grok?),
+            do: FactoryUsage.check(root, "grok", Keyword.put(opts, :cutoffs, config.cutoffs))
+
+        for row <- rows do
+          if grok?.(row) and not FactoryUsage.available?(answer),
+            do: %{row | "reasons" => [answer["reason"]]},
+            else: row
+        end
 
       {:error, reason} ->
         for row <- rows, do: if(cloud?.(row), do: %{row | "reasons" => [reason]}, else: row)
@@ -84,8 +95,11 @@ defmodule FactoryQueue do
               move = Map.put(pinned || record(answer), "label", bound(row))
 
               case local do
-                {:ok, model} -> Map.merge(row, %{"local" => model, "fallback" => move})
-                {:skip, why} -> %{row | "reasons" => ["#{move["reason"]} #{why}"]}
+                {:ok, model} ->
+                  row |> Map.delete("cloud") |> Map.merge(%{"local" => model, "fallback" => move})
+
+                {:skip, why} ->
+                  %{row | "reasons" => ["#{move["reason"]} #{why}"]}
               end
           end
         end
@@ -173,8 +187,6 @@ defmodule FactoryQueue do
   end
 
   def preview(root, rows) do
-    deferred = deferral(root)
-
     {candidate, skipped} =
       Enum.reduce(rows, {nil, []}, fn row, {candidate, skipped} ->
         %{"id" => id, "issue" => issue, "reasons" => reasons} = row
@@ -187,9 +199,14 @@ defmodule FactoryQueue do
             do: reasons ++ ["Already attempted; inspect the dispatch record."],
             else: reasons
 
+        deferred =
+          if reasons == [] and is_nil(row["local"]), do: FactoryUsage.deferral(root, harness(row))
+
         reasons =
-          if deferred && reasons == [] && is_nil(row["local"]),
-            do: ["Hosted Codex is deferred until #{deferred["until_text"]} (usage limit)."],
+          if deferred,
+            do: [
+              "#{FactoryUsage.name(harness(row))} is deferred until #{deferred["until_text"]} (usage limit)."
+            ],
             else: reasons
 
         cond do
@@ -309,9 +326,16 @@ defmodule FactoryQueue do
         }
 
         opts =
-          if local,
-            do: Map.merge(opts, %{local: local, timeout: FactoryModels.timeout()}),
-            else: opts
+          cond do
+            local ->
+              Map.merge(opts, %{local: local, timeout: FactoryModels.timeout()})
+
+            row["cloud"] ->
+              Map.merge(opts, %{cloud: row["cloud"], timeout: row["cloud"]["timeout"] || 900})
+
+            true ->
+              opts
+          end
 
         opts = if row["fallback"], do: Map.put(opts, :fallback, row["fallback"]), else: opts
 
@@ -325,16 +349,20 @@ defmodule FactoryQueue do
 
           fallback? = hooks[:fallback] == true
 
+          grok? = harness(row) == "grok"
+
           if is_nil(local) and
-               if(fallback?,
+               if(fallback? or grok?,
                  do: limited?(run, failure),
                  else: deferrable?(root, id, run, failure)
                ) do
             try do
-              if fallback? do
-                reconcile!(root, id, issue, run, failure, hooks)
-                defer!(root, harness(row), failure)
+              if fallback? or grok?,
+                do: reconcile!(root, id, issue, run, failure, harness(row), hooks)
 
+              defer!(root, harness(row), failure)
+
+              if fallback? do
                 move =
                   record(%{
                     "harness" => harness(row),
@@ -350,8 +378,6 @@ defmodule FactoryQueue do
                   handoff_path(root, id),
                   Map.merge(move, %{"label" => bound(row), "previous_run" => run})
                 )
-              else
-                defer!(root, harness(row), failure)
               end
 
               requeue.(id, issue)
@@ -424,19 +450,89 @@ defmodule FactoryQueue do
   end
 
   # Partial work stays in its own run folder. The next attempt starts clean.
-  defp reconcile!(root, id, issue, run, failure, hooks) do
+  defp reconcile!(root, id, issue, run, failure, harness, hooks) do
     inspect = Map.get(hooks, :inspect, &settled/2)
     published = Map.get(hooks, :published, &published?/1)
+    claim = claim_path(root, id)
 
-    unless owned_run?(root, issue, run) and failure["worker_outcome"] == "finished" and
-             not occupied?(claim_path(root, id)),
-           do: raise("#{issue} did not stop cleanly after the usage limit.")
+    clean? =
+      owned_run?(root, issue, run) and
+        if harness == "grok",
+          do: grok_stopped?(id, run, failure, claim),
+          else: failure["worker_outcome"] == "finished" and not occupied?(claim)
+
+    unless clean?, do: raise("#{issue} did not stop cleanly after the usage limit.")
 
     ensure_stopped!(run, nil, inspect)
 
     if Enum.any?(~w(commit.json delivery.json continuation.json), &occupied?(Path.join(run, &1))) or
          published.(id),
        do: raise("#{issue} already started delivery. Handle it by hand.")
+
+    if harness == "grok",
+      do:
+        archive_claim!(
+          claim,
+          id,
+          "Archived after a Grok usage limit in session #{failure["session_id"]}; " <>
+            "the adapter and the queue confirmed that its processes ended"
+        )
+  end
+
+  # A failed Grok turn leaves its claim behind. Only the claim of this exact
+  # run, whose session the adapter confirmed ended, may be archived.
+  defp grok_stopped?(id, run, failure, claim) do
+    work = Path.join(run, "work")
+    state = FactoryOps.read(Path.join(run, "run.json")) || %{}
+    outcome = FactoryOps.read(Path.join(work, ".factory-outcome.json")) || %{}
+    session = outcome["session_id"]
+
+    state["harness"] == "grok" and outcome["issue_id"] == id and outcome["outcome"] == "failed" and
+      failure["session_id"] == session and FactoryOps.grok_ended?(run, session) and
+      match?(
+        %{"status" => "failed", "code" => "usage_limit_exceeded"},
+        FactoryOps.grok_result(run)
+      ) and
+      match?({:ok, %{type: :directory}}, File.lstat(claim)) and
+      claim_record(claim, "work-root") in [work, canonical(work)] and
+      Regex.match?(~r/\A[0-9]+\z/, claim_record(claim, "launcher-pid") || "")
+  end
+
+  defp claim_record(claim, name) do
+    path = Path.join(claim, name)
+
+    with {:ok, %{type: :regular}} <- File.lstat(path),
+         {:ok, text} <- File.read(path) do
+      String.trim_trailing(text, "\n")
+    else
+      _ -> nil
+    end
+  end
+
+  defp canonical(path) do
+    case System.cmd("sh", ["-c", ~S(cd -- "$1" && pwd -P), "sh", path], stderr_to_stdout: true) do
+      {out, 0} -> String.trim_trailing(out, "\n")
+      _ -> nil
+    end
+  end
+
+  defp archive_claim!(claim, id, note) do
+    case System.cmd(
+           "bash",
+           [
+             "-c",
+             ~S(source "$1"; factory_claim_reconcile "$2" "$3" "$4"),
+             "release",
+             Path.join(__DIR__, "factory_claim.sh"),
+             Path.dirname(claim),
+             id,
+             note
+           ],
+           stderr_to_stdout: true
+         ) do
+      {_, 0} -> :ok
+      {message, _} -> raise "Claim not released: #{String.trim(message)}"
+    end
   end
 
   # Worker children can take a moment to exit after the controller.
@@ -569,24 +665,8 @@ defmodule FactoryQueue do
                 "#{issue} still has a claim or controller lock. Confirm the worker stopped, then run: factory release --stale-claim"
               )
 
-          if occupied?(claim) do
-            case System.cmd(
-                   "bash",
-                   [
-                     "-c",
-                     ~S(source "$1"; factory_claim_reconcile "$2" "$3" "$4"),
-                     "release",
-                     Path.join(__DIR__, "factory_claim.sh"),
-                     Path.dirname(claim),
-                     id,
-                     "Released by operator after process inspection"
-                   ],
-                   stderr_to_stdout: true
-                 ) do
-              {_, 0} -> :ok
-              {message, _} -> raise "Claim not released: #{String.trim(message)}"
-            end
-          end
+          if occupied?(claim),
+            do: archive_claim!(claim, id, "Released by operator after process inspection")
 
           if occupied?(lock), do: File.rmdir!(lock)
         end

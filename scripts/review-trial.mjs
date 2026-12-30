@@ -61,7 +61,7 @@ export async function trial(model, run = reviewSession, harness) {
     if (rejected === "pass") return { passed: false, reason: "it passed a wrong change" };
     return { passed: true, reason: null };
   } catch (error) {
-    return { passed: false, reason: error.message };
+    return { passed: false, reason: error.detail || error.message };
   }
 }
 

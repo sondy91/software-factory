@@ -44,6 +44,7 @@ const WORKER_CALLS = [
   "delete_file",
   "get_command_or_subagent_output",
   "kill_command_or_subagent",
+  "wait_commands_or_subagents",
 ];
 const ALLOW = "read_file,grep,list_dir,search_replace,write,run_terminal_cmd";
 const MCP_TOOLS = "CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources";
@@ -870,9 +871,10 @@ export async function grokSession(options) {
       String(maxTurns),
       ...(effort ? ["--effort", effort] : []),
       "--tools",
-      worker ? ALLOW : "",
+      // An empty allowlist is ignored. Denying the one allowed tool leaves none.
+      worker ? ALLOW : "list_dir",
       "--disallowed-tools",
-      worker ? MCP_TOOLS : MCP_TOOLS + "," + ALLOW,
+      worker ? MCP_TOOLS : MCP_TOOLS + "," + ALLOW + ",todo_write,exit_plan_mode",
       "--no-subagents",
       "--disable-web-search",
       "--no-memory",
