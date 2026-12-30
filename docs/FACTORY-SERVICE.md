@@ -138,3 +138,18 @@ The service stops cleanup descendants on timeout. A retained per-issue claim req
 ## Unattended delivery
 
 Set `"auto_deliver": true` in `service.json` to let the service commit, publish, review, and promote finished runs under [ADR 0007](decisions/0007-unattended-delivery.md). Reinstall the supervisor files first and install `gitleaks`. `factory show AS-123` reports progress or the reason a run parked.
+
+## Local models
+
+Map `model-*` labels to installed Ollama models in `~/.software-factory/models.json`. An issue without a model label uses hosted Codex.
+
+```json
+{
+  "models": {
+    "model-qwen": "qwen4:35b-a3b-nvfp4-155k",
+    "model-muse": { "model": "muse-glimmer-1.5:30b-nvfp4-262k", "effort": "medium" }
+  }
+}
+```
+
+`factory models` shows what is available. An unknown or conflicting label, or an unavailable model, skips the issue without using its attempt. Each local run gets its own credential-free `CODEX_HOME`, up to 60 minutes, and a 20-minute stall timeout. To use a local reviewer for delivered runs, add `"reviewer": "<model>"` and run `factory models trial`.
