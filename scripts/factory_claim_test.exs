@@ -194,6 +194,7 @@ defmodule FactoryClaimTest do
     used = File.read!(Path.join(c.root, "used"))
     assert used =~ "codex:\n  stall_timeout_ms: 1200000\n"
     assert used =~ "Implement the selected scratch task"
+    assert used =~ ~s("tests": "npm run qa passed.")
 
     File.write!(Path.join(codex, "auth.json"), "{}")
     assert {message, 2} = System.cmd("bash", args, env: env, stderr_to_stdout: true)

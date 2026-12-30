@@ -345,6 +345,9 @@ defmodule FactoryRun do
     report = read_object!(report_path, 16_384)
     required = ~w(issue status summary tests improvement)
 
+    report =
+      if state["provider"] == "ollama", do: FactoryModels.flatten_report(report), else: report
+
     unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
              report["issue"] == state["issue_key"] and
              report["status"] in ["ready", "blocked"] and
