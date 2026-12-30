@@ -29,8 +29,8 @@ required CI, and evidence. A worker's own report is never a pass.
 In Codex `workspace-write`, `.git` is protected by the sandbox itself,
 so `git add` and `git commit` fail regardless of credentials. The
 factory workflow additionally sets `networkAccess: false`,
-`approval_policy: never`, and strips `LINEAR_API_KEY` and GitHub tokens
-from the worker environment. Interactive Codex sessions behave
+`approval_policy: never`, and starts Codex with an allowlisted
+environment that excludes `LINEAR_API_KEY` and GitHub tokens. Interactive Codex sessions behave
 differently because approvals are granted and network access and
 credentials are present. None of this is a Symphony restriction.
 

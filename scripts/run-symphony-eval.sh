@@ -46,6 +46,9 @@ fi
 done
 cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
 
+export CODEX_HOME
+export FACTORY_EVAL_CODEX_LAUNCHER="$factory_root/scripts/codex-worker.sh"
+export FACTORY_EVAL_CODEX_BIN="$(command -v codex || true)"
 export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"

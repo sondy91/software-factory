@@ -152,6 +152,35 @@ defmodule FactoryClaimTest do
     assert message =~ "already claimed"
   end
 
+  test "worker launcher passes only allowlisted variables and disables apps and plugins", c do
+    bin = Path.join(c.root, "worker-bin")
+    File.mkdir_p!(bin)
+    executable(bin, "codex", "/usr/bin/env\nprintf 'ARG %s\\n' \"$@\"")
+    workflow = File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md"))
+    assert workflow =~ ~s(command: /bin/bash "${FACTORY_EVAL_CODEX_LAUNCHER:?}")
+
+    {output, 0} =
+      System.cmd("bash", [Path.join(__DIR__, "codex-worker.sh")],
+        env: [
+          {"HOME", c.root},
+          {"CODEX_HOME", c.root},
+          {"FACTORY_EVAL_CODEX_BIN", Path.join(bin, "codex")},
+          {"FACTORY_EVAL_RUN_BINDING", "binding"},
+          {"LINEAR_API_KEY", "fixture"},
+          {"SSH_AUTH_SOCK", "/tmp/fixture"},
+          {"UNRELATED_SECRET", "fixture"}
+        ],
+        stderr_to_stdout: true
+      )
+
+    assert output =~ "CODEX_HOME=#{c.root}"
+    assert output =~ "FACTORY_EVAL_RUN_BINDING=binding"
+    refute output =~ "LINEAR_API_KEY"
+    refute output =~ "SSH_AUTH_SOCK"
+    refute output =~ "UNRELATED_SECRET"
+    assert output =~ "ARG --disable\nARG apps\nARG --disable\nARG plugins"
+  end
+
   defp executable(dir, name, contents) do
     path = Path.join(dir, name)
     File.write!(path, "#!/bin/bash\n" <> contents <> "\n")

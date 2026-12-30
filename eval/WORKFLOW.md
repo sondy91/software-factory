@@ -28,7 +28,7 @@ agent:
   max_concurrent_agents: 1
   max_turns: 1
 codex:
-  command: env -u LINEAR_API_KEY -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN codex app-server
+  command: /bin/bash "${FACTORY_EVAL_CODEX_LAUNCHER:?}"
   approval_policy: never
   thread_sandbox: workspace-write
   turn_sandbox_policy:
