@@ -8,6 +8,7 @@ import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
+  lookup,
   preflight,
   queueCandidates,
   reviewCheck,
@@ -20,6 +21,7 @@ const token = "fixture-token";
 const teamId = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
 const projectId = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const progressId = "55555555-5555-5555-5555-555555555555";
+const todoId = "77777777-7777-7777-7777-777777777777";
 const reviewId = "66666666-6666-6666-6666-666666666666";
 
 function issue(overrides) {
@@ -48,6 +50,7 @@ function transitionIssue(overrides = {}) {
       states: {
         nodes: [
           { id: progressId, name: "In Progress" },
+          { id: todoId, name: "Todo" },
           { id: reviewId, name: "In Review" },
         ],
         pageInfo: { hasNextPage: false },
@@ -77,7 +80,10 @@ test("the configured key can write and an optional Keychain item overrides it", 
 });
 
 test("transition verifies project UUID and permits the same key for reads and writes", async () => {
-  for (const [action, from, to, stateId] of [["claim", "Todo", "In Progress", progressId]]) {
+  for (const [action, from, to, stateId] of [
+    ["claim", "Todo", "In Progress", progressId],
+    ["requeue", "In Progress", "Todo", todoId],
+  ]) {
     const selected = transitionIssue({ state: { name: from } });
     const calls = [];
     const acknowledge = (project) => async (_url, options) => {
@@ -126,6 +132,9 @@ test("denies stale claims and unsafe reviews before making a mutation", async ()
     ["claim", transitionIssue({ labels: issue().labels })],
     ["claim", transitionIssue({ project: { id: issueId } })],
     ["claim", transitionIssue({ state: { name: "In Progress" } })],
+    ["requeue", transitionIssue({ state: { name: "Done" } })],
+    ["requeue", transitionIssue({ state: { name: "In Review" } })],
+    ["requeue", transitionIssue({ state: { name: "In Progress" }, labels: issue().labels })],
     ["review", transitionIssue()],
     ["review", transitionIssue({ state: { name: "Done" } })],
     ["review", transitionIssue({ state: { name: "In Review" }, assignee: null })],
@@ -443,4 +452,58 @@ test("live GitHub verification rejects stale or incomplete review evidence", asy
     if (Object.keys(patch).length) assert.throws(verify, /matching ready PR/);
     else assert.doesNotThrow(verify);
   }
+});
+
+test("lookup resolves an identifier only inside the factory project", async () => {
+  const found = (node) => async () => ({ ok: true, json: async () => ({ data: { issue: node } }) });
+  const result = await lookup("AS-999", token, found(transitionIssue({ title: "Task" })));
+  assert.equal(result.id, issueId);
+  assert.deepEqual(result.reasons, []);
+  await assert.rejects(
+    lookup("AS-999", token, found(transitionIssue({ project: { id: issueId } }))),
+  );
+  await assert.rejects(lookup("../x", token, found(transitionIssue())));
+});
+
+test("model labels reach the queue and stay bound through preflight and claim", async (t) => {
+  t.after(() => delete process.env.FACTORY_MODEL_LABEL);
+  const labels = (...names) => ({
+    nodes: ["factory-run", "docs", ...names].map((name) => ({ name })),
+    pageInfo: { hasNextPage: false },
+  });
+  const queued = issue({
+    labels: labels("Model-Qwen"),
+    priority: 1,
+    createdAt: "2026-11-01T12:00:00Z",
+  });
+  const [row] = await queueCandidates(token, async () => ({
+    ok: true,
+    json: async () => ({
+      data: { issues: { nodes: [queued], pageInfo: { hasNextPage: false } } },
+    }),
+  }));
+  assert.deepEqual(row.labels, ["model-qwen"]);
+  const eligible = async (bound, ...names) => {
+    process.env.FACTORY_MODEL_LABEL = bound;
+    return (await preflight(issueId, token, reply([issue({ labels: labels(...names) })]), "queue"))
+      .eligible;
+  };
+  assert.ok(await eligible("hosted"));
+  assert.ok(await eligible("model-qwen", "model-qwen"));
+  assert.ok(!(await eligible("hosted", "model-qwen")));
+  assert.ok(!(await eligible("model-qwen")));
+  assert.ok(!(await eligible("model-qwen", "model-muse")));
+  assert.ok(!(await eligible("model-qwen", "model-qwen", "model-muse")));
+  process.env.FACTORY_MODEL_LABEL = "hosted";
+  await assert.rejects(
+    transition(
+      issueId,
+      "AS-999",
+      "claim",
+      token,
+      token,
+      reply([transitionIssue({ labels: labels("model-qwen") })]),
+    ),
+    /no longer meets/,
+  );
 });

@@ -152,6 +152,93 @@ defmodule FactoryClaimTest do
     assert message =~ "already claimed"
   end
 
+  test "launcher gives local models longer timeouts and refuses hosted credentials", c do
+    bin = Path.join(c.root, "bin")
+    upstream = Path.join(c.root, "upstream")
+    scratch = Path.join(c.root, "scratch")
+    work = Path.join(c.root, "work")
+    codex = Path.join(c.root, "codex-home")
+    for dir <- [bin, Path.join(upstream, "elixir"), scratch, work, codex], do: File.mkdir_p!(dir)
+
+    executable(
+      bin,
+      "git",
+      "if [ \"$3\" = rev-parse ]; then echo be10a1b79df723d6d7612b5651c8522704dafb2e; fi\nexit 0"
+    )
+
+    executable(bin, "node", "exit 0")
+
+    executable(
+      bin,
+      "mise",
+      "case \"$*\" in *bin/symphony*) cat \"${@: -1}\" > \"$HOME/used\";; esac\nexit 0"
+    )
+
+    args = [
+      Path.join(__DIR__, "run-symphony-eval.sh"),
+      upstream,
+      scratch,
+      work,
+      @issue,
+      "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
+    ]
+
+    env = [
+      {"HOME", c.root},
+      {"CODEX_HOME", codex},
+      {"FACTORY_EVAL_LOCAL_MODEL", "qwen:1"},
+      {"PATH", bin <> ":/usr/bin:/bin:/usr/sbin:/sbin"}
+    ]
+
+    assert {_, 0} = System.cmd("bash", args, env: env, stderr_to_stdout: true)
+    used = File.read!(Path.join(c.root, "used"))
+    assert used =~ "codex:\n  stall_timeout_ms: 1200000\n"
+    assert used =~ "Implement the selected scratch task"
+    assert used =~ ~s("tests": "npm run qa passed.")
+
+    File.write!(Path.join(codex, "auth.json"), "{}")
+    assert {message, 2} = System.cmd("bash", args, env: env, stderr_to_stdout: true)
+    assert message =~ "credential-free"
+  end
+
+  test "worker launcher passes only allowlisted variables and disables apps and plugins", c do
+    bin = Path.join(c.root, "worker-bin")
+    File.mkdir_p!(bin)
+    executable(bin, "codex", "/usr/bin/env\nprintf 'ARG %s\\n' \"$@\"")
+    workflow = File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md"))
+    assert workflow =~ ~s(command: /bin/bash "${FACTORY_EVAL_CODEX_LAUNCHER:?}")
+
+    codex_home = Path.join(c.root, "codex-home")
+    workspace = Path.join(c.root, "workspace")
+    File.mkdir_p!(codex_home)
+    File.mkdir_p!(workspace)
+
+    {output, 0} =
+      System.cmd("bash", [Path.join(__DIR__, "codex-worker.sh")],
+        cd: workspace,
+        env: [
+          {"HOME", c.root},
+          {"CODEX_HOME", codex_home},
+          {"FACTORY_EVAL_CODEX_BIN", Path.join(bin, "codex")},
+          {"FACTORY_EVAL_RUN_BINDING", "binding"},
+          {"FACTORY_EVAL_CODEX_MODEL", "gpt-6.1-terra"},
+          {"LINEAR_API_KEY", "fixture"},
+          {"SSH_AUTH_SOCK", "/tmp/fixture"},
+          {"UNRELATED_SECRET", "fixture"}
+        ],
+        stderr_to_stdout: true
+      )
+
+    assert output =~ "CODEX_HOME=#{codex_home}"
+    assert output =~ ~s(ARG default_permissions="factory")
+    assert output =~ "FACTORY_EVAL_RUN_BINDING=binding"
+    assert output =~ "FACTORY_EVAL_CODEX_MODEL=gpt-6.1-terra"
+    refute output =~ "LINEAR_API_KEY"
+    refute output =~ "SSH_AUTH_SOCK"
+    refute output =~ "UNRELATED_SECRET"
+    assert output =~ "ARG --disable\nARG apps\nARG --disable\nARG plugins"
+  end
+
   defp executable(dir, name, contents) do
     path = Path.join(dir, name)
     File.write!(path, "#!/bin/bash\n" <> contents <> "\n")

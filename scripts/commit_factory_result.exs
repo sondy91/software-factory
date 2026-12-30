@@ -8,15 +8,12 @@ defmodule FactoryCommit do
     unless is_binary(workspace) and valid?(@uuid, issue) and valid?(@sha, base),
       do: raise("Provide a workspace, issue UUID and full base SHA")
 
-    unless is_nil(mirror) or (is_binary(mirror) and Path.type(mirror) == :absolute),
-      do: raise("Mirror path must be absolute")
+    unless is_nil(mirror),
+      do: raise("Mirror adoption retired: worker-controlled Git metadata is not trusted")
 
     verify_identity!(workspace, issue, base)
     verify_clean_index!(workspace)
-
-    if mirror,
-      do: elem(mirror_preview_head!(workspace, issue, base, mirror), 0),
-      else: snapshot!(workspace)
+    snapshot!(workspace)
   end
 
   def commit!(workspace, issue, base, digest, message, mirror \\ nil) do
@@ -26,104 +23,91 @@ defmodule FactoryCommit do
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
     run!("npm", ["run", "qa"], cd: workspace, into: IO.stream(:stdio, :line))
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
-
-    if mirror do
-      {diff, head} = mirror_preview_head!(workspace, issue, base, mirror)
-      verify_digest!(diff, digest)
-      # Fetch the branch ref, not a raw SHA: fetching an arbitrary SHA
-      # needs uploadpack.allowAnySHA1InWant on the mirror. The FETCH_HEAD
-      # check below rejects any mirror advance between preview and fetch.
-      git!(workspace, ["fetch", "--no-tags", mirror, "factory-eval/#{issue}"])
-
-      unless String.trim(git!(workspace, ["rev-parse", "FETCH_HEAD"])) == head,
-        do: raise("Mirror head changed during adoption; re-run the review")
-
-      git!(workspace, ["reset", "--hard", "FETCH_HEAD"])
-
-      unless String.trim(git!(workspace, ["rev-parse", "HEAD"])) == head,
-        do: raise("Mirror head changed during adoption; re-run the review")
-
-      head
-    else
-      git!(workspace, ["add", "-A", "--", "."])
-      # If anything changes between verification and staging, retain the index for inspection.
-      staged =
-        git!(workspace, [
-          "diff",
-          "--cached",
-          "--binary",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--no-renames",
-          "HEAD",
-          "--"
-        ])
-
-      verify_digest!(staged, digest)
-      git!(workspace, ["commit", "-m", message])
-      String.trim(git!(workspace, ["rev-parse", "HEAD"]))
-    end
+    record!(workspace, digest, ["commit", "-m", message])
   end
 
-  # Worker commits atomically into a controller-provisioned mirror clone
-  # (the workspace .git is protected by the sandbox). The reviewed object
-  # is the total diff base..mirror-HEAD; the workspace tree must match it.
-  defp mirror_preview_head!(workspace, issue, base, mirror) do
-    unless File.dir?(Path.join(mirror, ".git")),
-      do: raise("Worker mirror is missing; reconcile the run")
+  # Unattended commit. No candidate code, hook, or signing program runs on the
+  # host; GitHub CI tests the published commit.
+  def commit_unattended!(workspace, issue, base, digest, message) do
+    unless valid?(@digest, digest) and valid?(@message, message),
+      do: raise("Provide a screened SHA-256 and conventional commit message")
 
-    unless String.trim(git!(mirror, ["branch", "--show-current"])) ==
-             "factory-eval/#{issue}",
-           do: raise("Mirror branch does not match")
+    verify_unattended_git!(workspace)
+    verify_digest!(preview!(workspace, issue, base), digest)
 
-    head = String.trim(git!(mirror, ["rev-parse", "HEAD"]))
+    record!(workspace, digest, [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-m",
+      message
+    ])
+  end
 
-    if head == base do
-      raise("Mirror has no worker commits; commit checkpoints in the mirror")
-    end
+  def verify_unattended_git!(workspace) do
+    meta = Path.join(workspace, ".git")
 
-    try do
-      git!(mirror, ["merge-base", "--is-ancestor", base, "HEAD"])
-    rescue
-      RuntimeError -> raise("Mirror base does not match the recorded base")
-    end
+    unless match?({:ok, %{type: :directory}}, File.lstat(meta)),
+      do: raise("Workspace Git metadata is not a plain directory")
 
-    subjects =
-      String.split(String.trim(git!(mirror, ["log", "--format=%s", "#{base}..HEAD"])), "\n")
+    keys =
+      git!(workspace, [
+        "config",
+        "--no-includes",
+        "--file",
+        Path.join(meta, "config"),
+        "--name-only",
+        "--list"
+      ])
+      |> String.split("\n", trim: true)
 
-    unless Enum.all?(subjects, &Regex.match?(@message, &1)),
-      do: raise("Every mirror commit needs a semantic conventional message")
+    allowed =
+      ~r/\A(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|branch\.main\.(remote|merge)|user\.(name|email))\z/
 
-    parents =
-      String.split(String.trim(git!(mirror, ["log", "--format=%P", "#{base}..HEAD"])), "\n")
+    hooks =
+      case File.ls(Path.join(meta, "hooks")) do
+        {:ok, names} -> Enum.reject(names, &String.ends_with?(&1, ".sample"))
+        _ -> []
+      end
 
-    unless Enum.all?(parents, &(String.split(&1, " ") |> length() == 1)),
-      do: raise("Merge commits are not allowed in a worker run")
+    unless Enum.all?(keys, &Regex.match?(allowed, &1)) and hooks == [] and
+             not File.exists?(Path.join(meta, "info/attributes")),
+           do: raise("Workspace has unexpected Git configuration or hooks")
 
-    workspace_diff = snapshot!(workspace)
+    :ok
+  end
 
-    mirror_diff =
-      git!(mirror, [
+  defp record!(workspace, digest, command) do
+    git!(workspace, ["add", "-A", "--", "."])
+    # If anything changes between verification and staging, retain the index for inspection.
+    staged =
+      git!(workspace, [
         "diff",
+        "--cached",
         "--binary",
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
-        base,
         "HEAD",
         "--"
       ])
 
-    unless digest(workspace_diff) == digest(mirror_diff),
-      do: raise("Workspace tree differs from mirror HEAD; sync the mirror before handoff")
-
-    {mirror_diff, head}
+    verify_digest!(staged, digest)
+    git!(workspace, command)
+    String.trim(git!(workspace, ["rev-parse", "HEAD"]))
   end
 
   # Container workers commit directly on the issue branch. The reviewed
   # object is the total diff base..HEAD; the tree must be clean except
   # untracked .factory-* handoff files.
   def preview_container!(workspace, issue, base) do
+    ensure_container_quarantine_safe!()
+
     unless is_binary(workspace) and valid?(@uuid, issue) and valid?(@sha, base),
       do: raise("Provide a workspace, issue UUID and full base SHA")
 
@@ -173,6 +157,10 @@ defmodule FactoryCommit do
       "HEAD",
       "--"
     ])
+  end
+
+  defp ensure_container_quarantine_safe! do
+    raise "Container adoption disabled: worker Git metadata and tests require quarantine"
   end
 
   def commit_container!(workspace, issue, base, digest) do

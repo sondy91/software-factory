@@ -1,0 +1,30 @@
+#!/bin/bash
+# Operator command for the software factory. Link it into ~/.local/bin.
+set -euo pipefail
+
+source_path="${BASH_SOURCE[0]}"
+while [[ -L "$source_path" ]]; do
+  link="$(readlink "$source_path")"
+  case "$link" in
+    /*) source_path="$link" ;;
+    *) source_path="$(dirname -- "$source_path")/$link" ;;
+  esac
+done
+home_dir="$(cd -- "$(dirname -- "$source_path")/.." && pwd -P)"
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:${PATH:-/usr/bin:/bin}"
+export GIT_TERMINAL_PROMPT=0
+service="${FACTORY_SERVICE_ROOT:-"$HOME/Library/Application Support/SoftwareFactory/service"}"
+
+# Prefer the release the service runs, once that release ships this command.
+if [[ -n "${FACTORY_HOME:-}" ]]; then
+  home_dir="$FACTORY_HOME"
+elif [[ -f "$service/current.json" ]]; then
+  sha="$(sed -n 's/.*"sha":"\([0-9a-f]\{40\}\)".*/\1/p' "$service/current.json")"
+  if [[ -n "$sha" && -f "$service/revisions/$sha/scripts/factory_cli.exs" ]]; then
+    home_dir="$service/revisions/$sha"
+  fi
+fi
+
+cd -- "$home_dir"
+exec mise exec erlang@28 elixir@1.19.5-otp-28 -- elixir scripts/factory_cli.exs "$@"

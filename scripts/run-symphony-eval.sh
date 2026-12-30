@@ -46,6 +46,9 @@ fi
 done
 cd -- "$upstream/elixir" && mise exec -- elixir "$factory_root/scripts/prepare_factory_run.exs" --verify --scratch "$scratch" --issue-id "$4")
 
+export CODEX_HOME
+export FACTORY_EVAL_CODEX_LAUNCHER="$factory_root/scripts/codex-worker.sh"
+export FACTORY_EVAL_CODEX_BIN="$(command -v codex || true)"
 export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"
@@ -57,6 +60,38 @@ if [[ $# -eq 6 ]]; then
 else
   export FACTORY_EVAL_MODE=manual
   node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID"
+fi
+
+workflow="$factory_root/eval/WORKFLOW.md"
+grok_result=
+if [[ -n "${FACTORY_EVAL_GROK:-}" ]]; then
+  run_root="$(dirname -- "$work_root")"
+  if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" || -n "${FACTORY_EVAL_HEX_PROJECT:-}" || "$work_root" != "$run_root/work" || ! -f "$run_root/grok-settings.json" || -e "$run_root/grok-result.json" ]]; then
+    echo "A Grok run needs fresh Grok settings beside the work root, and supports no local model or Hex bundle." >&2
+    exit 2
+  fi
+  export FACTORY_EVAL_CODEX_LAUNCHER="$factory_root/scripts/grok-worker.sh"
+  grok_result="$run_root/grok-result.json"
+fi
+if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" ]]; then
+  # Local models load slowly and generate slowly, and follow a literal example best.
+  if [[ "$(cd -- "$CODEX_HOME" && pwd -P)" != "$(dirname -- "$work_root")/codex-home" || -e "$CODEX_HOME/auth.json" ]]; then
+    echo "A local model needs its own credential-free CODEX_HOME beside the work root." >&2
+    exit 2
+  fi
+  workflow="$(dirname -- "$work_root")/WORKFLOW.local.md"
+  awk '{ print } $0 == "codex:" && !done { print "  stall_timeout_ms: 1200000"; print "  read_timeout_ms: 60000"; print "  turn_timeout_ms: 3600000"; done = 1 } END { if (!done) exit 1 }' \
+    "$factory_root/eval/WORKFLOW.md" > "$workflow"
+  cat >> "$workflow" <<'EOF'
+
+Every value in `.factory-worker-report.json` must be one plain string on one line.
+Never use a list or an object for `tests`. Follow this shape exactly:
+
+```json
+{"issue": "{{ issue.identifier }}", "status": "ready", "summary": "What changed.", "tests": "npm run qa passed.", "improvement": "none"}
+```
+EOF
+  chmod 600 "$workflow"
 fi
 
 source "$factory_root/scripts/factory_claim.sh"
@@ -74,6 +109,17 @@ cleanup() {
   if [[ -n "$controller_pid" ]] && kill -0 "$controller_pid" 2>/dev/null; then
     kill -TERM "$controller_pid" 2>/dev/null || true
     wait "$controller_pid" 2>/dev/null || true
+  fi
+  # Keep the lock while the Grok adapter is still ending its processes.
+  if [[ -n "$grok_result" ]]; then
+    for _ in $(seq 1 60); do
+      grep -q '"status":"running"' "$grok_result" 2>/dev/null || break
+      sleep 0.5
+    done
+    if [[ -e "$grok_result" ]] && ! grep -q '"processes_ended":true' "$grok_result" 2>/dev/null; then
+      echo "Grok cleanup is unconfirmed; controller lock retained: $lock" >&2
+      return
+    fi
   fi
   rmdir -- "$lock"
   if [[ "$completed" == 1 ]]; then
@@ -95,7 +141,7 @@ mise exec -- mix build
 if [[ "$FACTORY_EVAL_MODE" == queue ]]; then
   node "$factory_root/scripts/factory-preflight.mjs" --claim "$FACTORY_EVAL_ISSUE_ID" "$issue_key"
 fi
-mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$factory_root/eval/WORKFLOW.md" &
+mise exec -- ./bin/symphony "$ack" --logs-root "$work_root/logs" "$workflow" &
 controller_pid=$!
 if wait "$controller_pid"; then
   controller_status=0

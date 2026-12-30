@@ -4,6 +4,10 @@
 # Usage: container_dispatch.sh <root> <workspace> <issue-id> <issue-key> \
 #        <repo> <base> <base-sha> <model:cloud|mtplx|ollama> [mtplx-model] [ollama-model]
 set -euo pipefail
+
+# Fail closed until worker credentials and publication approval are isolated.
+echo "Container dispatch disabled: worker can access broker credentials and publish without operator approval" >&2
+exit 1
 root=$1 workspace=$2 issue_id=$3 issue_key=$4 repo=$5 base=$6 base_sha=$7 model=${8:-cloud} mtplx_model=${9:-} ollama_model=${10:-}
 factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 run_id=$(printf '%s' "$root" | shasum -a 256 | cut -d ' ' -f 1)

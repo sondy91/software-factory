@@ -39,224 +39,57 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
-  test "container preview adopts worker commits on the issue branch", c do
-    git(c.root, ["add", "task.txt"])
-    git(c.root, ["commit", "-qm", "fix: update task value"])
-    head = String.trim(git(c.root, ["rev-parse", "HEAD"]))
-    diff = FactoryCommit.preview_container!(c.root, @issue, c.base)
-    assert diff =~ "after"
-
-    assert FactoryCommit.commit_container!(c.root, @issue, c.base, FactoryCommit.digest(diff)) ==
-             head
-  end
-
-  test "container preview rejects uncommitted work", c do
-    assert_raise RuntimeError, ~r/no commits/, fn ->
-      FactoryCommit.preview_container!(c.root, @issue, c.base)
-    end
-  end
-
-  test "adopts atomic commits from a mirror clone", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-    expected = String.trim(git(mirror, ["rev-parse", "HEAD"]))
-
-    assert FactoryCommit.digest(FactoryCommit.preview!(c.root, @issue, c.base, mirror)) ==
-             c.digest
-
-    commit =
-      FactoryCommit.commit!(
-        c.root,
-        @issue,
-        c.base,
-        c.digest,
-        "docs: improve instructions",
-        mirror
-      )
-
-    assert commit == expected
-    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == expected
+  @tag fail_qa: true
+  test "unattended commit records the screened diff without running QA", c do
+    commit = FactoryCommit.commit_unattended!(c.root, @issue, c.base, c.digest, "docs: task")
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == commit
     assert String.trim(git(c.root, ["rev-parse", "HEAD^"])) == c.base
   end
 
-  test "rejects adoption when the mirror advances after preview", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
+  test "unattended commit refuses hooks and unexpected Git configuration", c do
+    hook = Path.join(c.root, ".git/hooks/pre-commit")
+    File.mkdir_p!(Path.dirname(hook))
+    File.write!(hook, "#!/bin/sh\nexit 0\n")
 
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-    reviewed = String.trim(git(mirror, ["rev-parse", "HEAD"]))
+    attempt = fn ->
+      FactoryCommit.commit_unattended!(c.root, @issue, c.base, c.digest, "fix: x")
+    end
 
-    assert FactoryCommit.digest(FactoryCommit.preview!(c.root, @issue, c.base, mirror)) ==
-             c.digest
-
-    # Unreviewed advance after the previewed head was validated.
-    File.write!(Path.join(mirror, "task.txt"), "unreviewed\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: unreviewed change"])
-
-    assert String.trim(git(mirror, ["rev-parse", "HEAD"])) != reviewed
-
-    assert_raise RuntimeError,
-                 ~r/Workspace tree differs from mirror HEAD|differs from the reviewed hash|changed during adoption/,
-                 fn ->
-                   FactoryCommit.commit!(
-                     c.root,
-                     @issue,
-                     c.base,
-                     c.digest,
-                     "docs: improve instructions",
-                     mirror
-                   )
-                 end
-
+    assert_raise RuntimeError, ~r/unexpected Git configuration/, attempt
+    File.rm!(hook)
+    git(c.root, ["config", "core.fsmonitor", "true"])
+    assert_raise RuntimeError, ~r/unexpected Git configuration/, attempt
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
   end
 
-  test "rejects a mirror whose tree differs from the workspace", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
+  test "container adoption rejects worker Git metadata before executing it", c do
+    marker = Path.join(c.root, "host-hook-ran")
+    hook = Path.join(c.root, "fixture-fsmonitor")
+    File.write!(hook, "#!/bin/sh\ntouch '#{marker}'\n")
+    File.chmod!(hook, 0o700)
+    git(c.root, ["config", "core.fsmonitor", hook])
 
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    File.write!(Path.join(mirror, "task.txt"), "different\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-
-    assert_raise RuntimeError, ~r/differs from mirror HEAD/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryCommit.preview_container!(c.root, @issue, c.base)
     end
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryCommit.commit_container!(c.root, @issue, c.base, c.digest)
+    end
+
+    refute File.exists?(marker)
   end
 
-  test "rejects an empty mirror", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-
-    assert_raise RuntimeError, ~r/no worker commits/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+  test "refuses to adopt a worker mirror", c do
+    assert_raise RuntimeError, ~r/Mirror adoption retired/, fn ->
+      FactoryCommit.preview!(c.root, @issue, c.base, c.root)
     end
-  end
 
-  test "rejects a mirror on the wrong branch", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["switch", "-qc", "main"])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-
-    assert_raise RuntimeError, ~r/Mirror branch does not match/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
+    assert_raise RuntimeError, ~r/Mirror adoption retired/, fn ->
+      FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "fix: update task", c.root)
     end
-  end
 
-  test "rejects a mirror whose base is not an ancestor", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    git(mirror, ["checkout", "-q", "--orphan", "orphan"])
-    git(mirror, ["rm", "-qrf", "."])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-    git(mirror, ["branch", "-f", "factory-eval/#{@issue}", "HEAD"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-
-    assert_raise RuntimeError, ~r/base does not match/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
-    end
-  end
-
-  test "rejects a mirror with a non-semantic commit message", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "update task value"])
-
-    assert_raise RuntimeError, ~r/semantic conventional message/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
-    end
-  end
-
-  test "rejects a mirror containing a merge commit", c do
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-test-#{System.unique_integer([:positive])}-#{:crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)}"
-      )
-
-    git(c.root, ["clone", "--no-local", "--quiet", c.root, mirror])
-    git(mirror, ["config", "user.name", "Test"])
-    git(mirror, ["config", "user.email", "test@example.com"])
-    git(mirror, ["checkout", "-q", "factory-eval/#{@issue}"])
-    File.write!(Path.join(mirror, "task.txt"), "after\n")
-    git(mirror, ["add", "task.txt"])
-    git(mirror, ["commit", "-qm", "fix: update task value"])
-    git(mirror, ["switch", "-qc", "side"])
-    File.write!(Path.join(mirror, "side.txt"), "side\n")
-    git(mirror, ["add", "side.txt"])
-    git(mirror, ["commit", "-qm", "feat: add side file"])
-    git(mirror, ["switch", "-q", "factory-eval/#{@issue}"])
-    git(mirror, ["merge", "-q", "--no-ff", "-m", "feat: merge side branch", "side"])
-
-    assert_raise RuntimeError, ~r/Merge commits are not allowed/, fn ->
-      FactoryCommit.preview!(c.root, @issue, c.base, mirror)
-    end
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
   end
 
   test "rejects a changed snapshot including a newly added file", c do

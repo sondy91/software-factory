@@ -57,6 +57,12 @@ defmodule FactoryPublishTest do
     assert Agent.get(c.state, &{&1.pushes, &1.creates}) == {1, 1}
   end
 
+  test "approval hash is stable across processes", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    encoded = :erlang.term_to_binary(plan, [:deterministic])
+    assert digest == :crypto.hash(:sha256, encoded) |> Base.encode16(case: :lower)
+  end
+
   test "rejects a changed base or unexpected remote branch before push", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
@@ -122,6 +128,16 @@ defmodule FactoryPublishTest do
     end
 
     assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [])) == :pending
+
+    ci = &FactoryPublish.ci_status!(plan, view.(plan.commit, &1, true, plan.base_sha))
+    assert ci.([]) == :pending
+    assert ci.([%{success | "status" => "IN_PROGRESS", "conclusion" => ""}]) == :pending
+    assert ci.([%{success | "conclusion" => "FAILURE"}]) == :failed
+    assert ci.([success, %{"state" => "ERROR"}]) == :failed
+    assert ci.([success]) == :passed
+    Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
+    assert_raise RuntimeError, ~r/Remote base/, fn -> ci.([success]) end
+    Agent.update(c.state, &%{&1 | base: plan.base_sha})
 
     assert FactoryPublish.reviewable_pr!(
              plan,
