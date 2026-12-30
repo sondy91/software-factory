@@ -21,6 +21,9 @@ hooks:
     git remote remove origin
     git switch -c "factory-eval/$FACTORY_EVAL_ISSUE_ID"
     printf '/.factory-worker-report.json\n/.factory-worker-proposals.json\n/.factory-worker-access.json\n' >> .git/info/exclude
+    if [ -n "${FACTORY_EVAL_NODE_MODULES:-}" ] && [ ! -e node_modules ] && git check-ignore -q node_modules/x; then
+      cp -cR "$FACTORY_EVAL_NODE_MODULES" node_modules 2>/dev/null || { rm -rf node_modules; cp -R "$FACTORY_EVAL_NODE_MODULES" node_modules; }
+    fi
   before_run: |
     set -eu
     mkdir "$FACTORY_EVAL_WORK_ROOT/.attempt-$FACTORY_EVAL_ISSUE_ID"

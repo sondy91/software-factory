@@ -1,4 +1,5 @@
 unless Code.ensure_loaded?(WorkerAccess), do: Code.require_file("worker_access.exs", __DIR__)
+unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
 
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
@@ -122,19 +123,27 @@ defmodule FactoryRun do
 
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
-    hex_env = FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
+    deps = FactoryOps.deps_cache(scratch)
+    deps_env = if deps, do: [{~c"FACTORY_EVAL_NODE_MODULES", String.to_charlist(deps)}], else: []
+    hex_env = deps_env ++ FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
 
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
 
     result =
-      supervise!(
-        System.find_executable("bash"),
-        [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
-        timeout * 1000,
-        Path.join(root, "controller-output.log"),
-        hex_env
-      )
+      try do
+        supervise!(
+          System.find_executable("bash"),
+          [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
+          timeout * 1000,
+          Path.join(root, "controller-output.log"),
+          hex_env
+        )
+      after
+        # Keep staged files while a controller may still be using them.
+        if deps && File.lstat(Path.join(work, ".controller-lock")) == {:error, :enoent},
+          do: FactoryOps.unstage_deps(state["workspace"])
+      end
 
     unless result == 0,
       do:
@@ -527,11 +536,13 @@ defmodule FactoryRun do
     if File.exists?(path), do: raise("Resolution record exists; reconcile before retrying")
 
     {_, status} =
-      System.cmd("npm", ["run", "qa"],
-        cd: state["workspace"],
-        into: IO.stream(:stdio, :line),
-        stderr_to_stdout: true
-      )
+      FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
+        System.cmd("npm", ["run", "qa"],
+          cd: state["workspace"],
+          into: IO.stream(:stdio, :line),
+          stderr_to_stdout: true
+        )
+      end)
 
     unless status == 0, do: raise("Operator quality checks failed; blocker remains")
 
@@ -567,22 +578,43 @@ defmodule FactoryRun do
           digest
         )
       else
-        FactoryCommit.commit!(
-          state["workspace"],
-          state["issue_id"],
-          state["base_sha"],
-          digest,
-          message
-        )
+        FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
+          FactoryCommit.commit!(
+            state["workspace"],
+            state["issue_id"],
+            state["base_sha"],
+            digest,
+            message
+          )
+        end)
       end
 
     write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
     commit
   end
 
+  # Remember the reviewed evidence and its approval hash beside the run.
+  def save_publication!(root, evidence) do
+    {plan, digest} = publication!(root, evidence)
+
+    FactoryOps.write!(Path.join(root, "publication.json"), %{
+      "evidence" => evidence || saved_publication(root)["evidence"],
+      "approval" => digest,
+      "commit" => plan.commit
+    })
+
+    {plan, digest}
+  end
+
+  def saved_publication(root) when is_binary(root),
+    do: FactoryOps.read(Path.join(root, "publication.json")) || %{}
+
+  def saved_publication(_), do: %{}
+
   def publication!(root, evidence) do
     {state, _} = validate_run!(root)
     record = read_object!(Path.join(root, "commit.json"), 2048)
+    evidence = evidence || saved_publication(root)["evidence"]
 
     if not is_binary(evidence) or evidence == "" or Regex.match?(@sensitive, evidence),
       do: raise("Provide reviewed evidence without sensitive-looking text")
@@ -832,7 +864,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         )
 
       ["plan"] ->
-        {plan, digest} = FactoryRun.publication!(options[:root], options[:evidence])
+        {plan, digest} = FactoryRun.save_publication!(options[:root], options[:evidence])
 
         IO.puts(
           "Repository: #{plan.repo}\nBranch: #{plan.branch}\nBase: #{plan.base} #{plan.base_sha}\nCommit: #{plan.commit}\nTitle: #{plan.title}\n\n#{plan.body}\nApproval SHA-256: #{digest}"
@@ -857,7 +889,14 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
 
       ["sync-review"] ->
         {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
-        FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
+
+        approval =
+          options[:approve] ||
+            if(is_nil(options[:evidence]),
+              do: FactoryRun.saved_publication(options[:root])["approval"]
+            )
+
+        FactoryRun.sync_review!(options[:root], plan, 0, approval)
 
       _ ->
         raise "Use start, container, review, resolve, snapshot, commit, plan, publish, or sync-review"

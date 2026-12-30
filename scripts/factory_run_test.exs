@@ -132,6 +132,22 @@ defmodule FactoryRunTest do
     refute_received {:promote, _}
   end
 
+  test "publication evidence and approval are remembered for later steps", c do
+    {_, digest} = FactoryRun.snapshot!(c.root)
+    commit = FactoryRun.commit!(c.root, digest, "docs: update")
+    {plan, approval} = FactoryRun.save_publication!(c.root, "QA passed")
+
+    assert FactoryRun.saved_publication(c.root) == %{
+             "evidence" => "QA passed",
+             "approval" => approval,
+             "commit" => commit
+           }
+
+    assert FactoryRun.publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.save_publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.saved_publication(c.root)["evidence"] == "QA passed"
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])
