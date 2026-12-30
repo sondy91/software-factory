@@ -3,6 +3,11 @@ unless Code.ensure_loaded?(FactoryQueue) do
   Code.require_file("factory_queue.exs", __DIR__)
 end
 
+unless Code.ensure_loaded?(FactoryDeliver) do
+  System.put_env("FACTORY_DELIVER_TEST", "1")
+  Code.require_file("factory_deliver.exs", __DIR__)
+end
+
 defmodule FactoryCLI do
   @help """
   Usage: factory <command>
@@ -186,11 +191,22 @@ defmodule FactoryCLI do
       )
 
     case result do
-      :idle -> raise "#{issue} is no longer eligible."
-      {:ready_for_review, _, _} -> IO.puts("#{issue} finished. Next: factory publish #{issue}")
-      {:blocked, _, _} -> IO.puts("#{issue} is parked. See: factory show #{issue}")
-      {:deferred, _, _} -> IO.puts("Usage limit reached. #{issue} will retry after the reset.")
-      {_, _, _} -> raise "Queue held on #{issue}. See: factory show #{issue}"
+      :idle ->
+        raise "#{issue} is no longer eligible."
+
+      {:ready_for_review, _, run} ->
+        if FactoryDeliver.active?(FactoryDeliver.read(run)),
+          do: drive(ctx, run, issue),
+          else: IO.puts("#{issue} finished. Next: factory publish #{issue}")
+
+      {:blocked, _, _} ->
+        IO.puts("#{issue} is parked. See: factory show #{issue}")
+
+      {:deferred, _, _} ->
+        IO.puts("Usage limit reached. #{issue} will retry after the reset.")
+
+      {_, _, _} ->
+        raise "Queue held on #{issue}. See: factory show #{issue}"
     end
   end
 
@@ -345,6 +361,15 @@ defmodule FactoryCLI do
   # --- Publishing ---
 
   defp publish(ctx, %{"run" => dir, "issue" => issue}, opts) do
+    if FactoryDeliver.active?(FactoryDeliver.read(dir)) do
+      confirm!(ctx, "#{issue} is being delivered automatically. Continue that here now?")
+      drive(ctx, dir, issue)
+    else
+      publish_manually(ctx, dir, issue, opts)
+    end
+  end
+
+  defp publish_manually(ctx, dir, issue, opts) do
     {state, report} = FactoryRun.validate_run!(dir)
 
     unless File.exists?(Path.join(dir, "commit.json")) do
@@ -371,16 +396,61 @@ defmodule FactoryCLI do
         confirm!(ctx, "Push and open this public draft PR?")
         url = FactoryPublish.publish!(plan, approval)
         IO.puts("Draft PR: #{url}")
-        after_publish(ctx, dir, issue, plan, approval)
+        after_publish(ctx, dir, issue, url, plan, approval)
 
       url ->
         IO.puts("PR: #{url}")
-        after_publish(ctx, dir, issue, plan, approval)
+        after_publish(ctx, dir, issue, url, plan, approval)
     end
   end
 
-  defp after_publish(_ctx, dir, _issue, plan, approval) do
-    FactoryRun.sync_review!(dir, plan, 0, approval)
+  defp after_publish(ctx, dir, issue, url, plan, approval) do
+    if not File.exists?(Path.join(dir, "independent-review.json")) and
+         yes?(ctx, "Wait for CI, run independent review, and mark the PR ready if it passes?") do
+      FactoryDeliver.adopt!(dir, issue, url)
+      drive(ctx, dir, issue)
+    else
+      FactoryRun.sync_review!(dir, plan, 0, approval)
+    end
+  end
+
+  # Advance one delivery in the foreground.
+  defp drive(ctx, dir, issue, shown \\ nil) do
+    FactoryDeliver.tick(ctx.queue)
+    d = FactoryDeliver.read(dir)
+    if d["step"] != shown, do: IO.puts("#{issue}: #{delivery_label(d)}")
+
+    cond do
+      FactoryDeliver.active?(d) ->
+        if d["step"] == shown, do: Process.sleep(15_000)
+        drive(ctx, dir, issue, d["step"])
+
+      d["step"] == "done" ->
+        IO.puts("Ready for your review: #{d["pr"]}")
+
+      true ->
+        raise "#{issue} is parked: #{d["reason"]}. See: factory show #{issue}"
+    end
+  end
+
+  defp delivery_label(%{"step" => "done"}), do: "in review"
+  defp delivery_label(%{"step" => "parked"}), do: "parked"
+
+  defp delivery_label(%{"step" => step}) do
+    "delivering (" <>
+      Map.get(
+        %{
+          "screen" => "screening",
+          "commit" => "committing",
+          "publish" => "opening PR",
+          "ci" => "waiting for CI",
+          "review" => "reviewing",
+          "post" => "posting review",
+          "promote" => "promoting PR"
+        },
+        step,
+        step
+      ) <> ")"
   end
 
   defp open_pr(plan) do
@@ -412,42 +482,82 @@ defmodule FactoryCLI do
     end
   end
 
-  def default_message(diff, issue, title) do
-    files = for [_, file] <- Regex.scan(~r/^diff --git a\/.+ b\/(.+)$/m, diff), do: file
+  defdelegate default_message(diff, issue, title), to: FactoryOps, as: :commit_message
 
-    words =
-      title |> String.downcase() |> String.replace(~r/[^a-z0-9 ._-]+/, " ") |> String.split()
+  defp confirm!(ctx, question), do: unless(yes?(ctx, question), do: raise("Cancelled."))
 
-    subject = words |> Enum.join(" ") |> String.slice(0, 60) |> String.trim()
-    subject = if subject == "", do: "apply #{String.downcase(issue)}", else: subject
-
-    type =
-      cond do
-        files != [] and Enum.all?(files, &String.ends_with?(&1, ".md")) -> "docs"
-        files != [] and Enum.all?(files, &(&1 =~ ~r/test/)) -> "test"
-        hd(words ++ [""]) in ~w(fix repair correct prevent stop) -> "fix"
-        true -> "feat"
-      end
-
-    "#{type}: #{subject}"
-  end
-
-  defp confirm!(ctx, question) do
+  defp yes?(ctx, question) do
     case ctx.ask.("#{question} [y/N] ") do
-      answer when is_binary(answer) ->
-        unless String.downcase(String.trim(answer)) in ["y", "yes"], do: raise("Cancelled.")
-
-      _ ->
-        raise "Cancelled."
+      answer when is_binary(answer) -> String.downcase(String.trim(answer)) in ["y", "yes"]
+      _ -> false
     end
   end
 
   # --- Extension points ---
 
   defp hooks(_ctx), do: FactoryQueue.live_hooks()
-  defp extra_status(_ctx), do: :ok
-  defp extra_checks(_ctx), do: []
-  defp extra_show(_dir), do: :ok
+
+  defp extra_status(ctx) do
+    line("Delivery", if(ctx.config["auto_deliver"] == true, do: "automatic", else: "manual"))
+
+    if match?(%{"ok" => false}, FactoryOps.read(Path.join(ctx.service, "delivery-status.json"))) and
+         ctx.config["auto_deliver"] == true,
+       do:
+         line(
+           "Problem",
+           String.trim(FactoryOps.read(Path.join(ctx.service, "delivery-status.json"))["output"])
+         )
+
+    for {_, d} <- Enum.take(FactoryDeliver.all(ctx.queue), 5), d["step"] != "done" do
+      line(d["issue"], String.trim("#{delivery_label(d)} #{d["reason"]}"))
+    end
+
+    :ok
+  end
+
+  defp extra_checks(ctx) do
+    if ctx.config["auto_deliver"] == true,
+      do: [
+        {"gitleaks installed", fn -> !!System.find_executable("gitleaks") end},
+        {"Fewer than 3 open factory PRs", fn -> FactoryQueue.open_prs!() < 3 end}
+      ],
+      else: []
+  end
+
+  defp extra_show(dir) do
+    ledger = FactoryOps.read(Path.join(dir, "independent-review.json")) || %{}
+    last = List.last(ledger["rounds"] || []) || %{}
+
+    for f <- get_in(last, ["report", "findings"]) || [] do
+      line("Finding", "#{f["severity"]} #{f["location"]}: #{f["problem"]} Fix: #{f["fix"]}")
+    end
+
+    if d = FactoryDeliver.read(dir) do
+      line("Delivery", delivery_label(d))
+      if d["pr"], do: line("PR", d["pr"])
+
+      if d["step"] == "parked" do
+        line("Reason", d["reason"])
+
+        line(
+          "Next",
+          cond do
+            d["pr"] && File.exists?(Path.join(dir, "independent-review.json")) ->
+              "Fix or close the PR on GitHub."
+
+            d["pr"] ->
+              "factory publish #{d["issue"]} to try review again, or close the PR."
+
+            true ->
+              "factory publish #{d["issue"]} or factory retry #{d["issue"]}"
+          end
+        )
+      end
+    end
+
+    :ok
+  end
+
   defp model_note(_row), do: ""
 
   # --- Helpers ---
@@ -474,6 +584,7 @@ defmodule FactoryCLI do
   defp label(%{"run" => dir, "status" => status}) do
     cond do
       File.exists?(Path.join(dir, "cleanup.done")) -> "merged"
+      d = FactoryDeliver.read(dir) -> delivery_label(d)
       status == "ready_for_review" and File.exists?(Path.join(dir, "commit.json")) -> "committed"
       status == "ready_for_review" -> "ready to publish"
       status == "blocked" -> "parked (worker needs input)"
@@ -522,7 +633,12 @@ defmodule FactoryCLI do
   end
 
   defp reasons_for(ctx, found) do
-    case FactoryQueue.preview(ctx.queue, [found]) do
+    rows =
+      if FactoryQueue.auto_deliver?(),
+        do: FactoryQueue.limit([found], ctx.queue, &FactoryQueue.open_prs!/0),
+        else: [found]
+
+    case FactoryQueue.preview(ctx.queue, rows) do
       %{skipped: [%{reasons: reasons}]} -> reasons
       %{busy: true} -> ["The queue is busy or held."]
       _ -> []
@@ -554,6 +670,11 @@ defmodule FactoryCLI do
     end
 
     if home = ctx.config["codex_home"], do: System.put_env("CODEX_HOME", home)
+
+    if ctx.config["auto_deliver"] == true,
+      do: System.put_env("FACTORY_AUTO_DELIVER", "1"),
+      else: System.delete_env("FACTORY_AUTO_DELIVER")
+
     :ok
   end
 

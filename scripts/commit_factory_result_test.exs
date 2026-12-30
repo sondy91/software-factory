@@ -39,6 +39,29 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
+  @tag fail_qa: true
+  test "unattended commit records the screened diff without running QA", c do
+    commit = FactoryCommit.commit_unattended!(c.root, @issue, c.base, c.digest, "docs: task")
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == commit
+    assert String.trim(git(c.root, ["rev-parse", "HEAD^"])) == c.base
+  end
+
+  test "unattended commit refuses hooks and unexpected Git configuration", c do
+    hook = Path.join(c.root, ".git/hooks/pre-commit")
+    File.mkdir_p!(Path.dirname(hook))
+    File.write!(hook, "#!/bin/sh\nexit 0\n")
+
+    attempt = fn ->
+      FactoryCommit.commit_unattended!(c.root, @issue, c.base, c.digest, "fix: x")
+    end
+
+    assert_raise RuntimeError, ~r/unexpected Git configuration/, attempt
+    File.rm!(hook)
+    git(c.root, ["config", "core.fsmonitor", "true"])
+    assert_raise RuntimeError, ~r/unexpected Git configuration/, attempt
+    assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+  end
+
   test "container adoption rejects worker Git metadata before executing it", c do
     marker = Path.join(c.root, "host-hook-ran")
     hook = Path.join(c.root, "fixture-fsmonitor")

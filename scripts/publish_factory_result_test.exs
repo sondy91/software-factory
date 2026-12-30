@@ -123,6 +123,16 @@ defmodule FactoryPublishTest do
 
     assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [])) == :pending
 
+    ci = &FactoryPublish.ci_status!(plan, view.(plan.commit, &1, true, plan.base_sha))
+    assert ci.([]) == :pending
+    assert ci.([%{success | "status" => "IN_PROGRESS", "conclusion" => ""}]) == :pending
+    assert ci.([%{success | "conclusion" => "FAILURE"}]) == :failed
+    assert ci.([success, %{"state" => "ERROR"}]) == :failed
+    assert ci.([success]) == :passed
+    Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
+    assert_raise RuntimeError, ~r/Remote base/, fn -> ci.([success]) end
+    Agent.update(c.state, &%{&1 | base: plan.base_sha})
+
     assert FactoryPublish.reviewable_pr!(
              plan,
              runner.(plan.commit, [%{success | "conclusion" => "FAILURE"}])

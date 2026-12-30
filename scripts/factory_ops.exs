@@ -233,6 +233,28 @@ defmodule FactoryOps do
     end
   end
 
+  # --- Commit messages ---
+
+  def commit_message(diff, issue, title) do
+    files = for [_, file] <- Regex.scan(~r/^diff --git a\/.+ b\/(.+)$/m, diff), do: file
+
+    words =
+      title |> String.downcase() |> String.replace(~r/[^a-z0-9 ._-]+/, " ") |> String.split()
+
+    subject = words |> Enum.join(" ") |> String.slice(0, 60) |> String.trim()
+    subject = if subject == "", do: "apply #{String.downcase(issue)}", else: subject
+
+    type =
+      cond do
+        files != [] and Enum.all?(files, &String.ends_with?(&1, ".md")) -> "docs"
+        files != [] and Enum.all?(files, &(&1 =~ ~r/test/)) -> "test"
+        hd(words ++ [""]) in ~w(fix repair correct prevent stop) -> "fix"
+        true -> "feat"
+      end
+
+    "#{type}: #{subject}"
+  end
+
   # --- Host integration ---
 
   def notify(title, body) do

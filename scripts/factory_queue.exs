@@ -15,8 +15,71 @@ defmodule FactoryQueue do
     case System.cmd("node", [Path.join(__DIR__, "factory-preflight.mjs"), "--queue"],
            stderr_to_stdout: true
          ) do
-      {output, 0} -> JSON.decode!(output)
-      _ -> raise "Queue lookup failed; check Linear connectivity and credentials"
+      {output, 0} ->
+        rows = JSON.decode!(output)
+        if auto_deliver?(), do: limit(rows, directory(), &open_prs!/0), else: rows
+
+      _ ->
+        raise "Queue lookup failed; check Linear connectivity and credentials"
+    end
+  end
+
+  # --- Unattended delivery (ADR 0007) ---
+
+  def auto_deliver?, do: System.get_env("FACTORY_AUTO_DELIVER") == "1"
+
+  # Hold back new work while three factory PRs are open or about to open.
+  def limit(rows, root, open_prs) do
+    waiting? =
+      Enum.any?(rows, &(&1["reasons"] == [] and not occupied?(dispatch_path(root, &1["id"]))))
+
+    if waiting? do
+      pending =
+        Enum.count(dispatches(root), fn %{"run" => run} ->
+          match?(
+            %{"step" => step} when step in ~w(screen commit publish),
+            FactoryOps.read(Path.join(run, "delivery.json"))
+          )
+        end)
+
+      reason =
+        try do
+          if open_prs.() + pending >= 3,
+            do: "Three factory PRs are open. Merge or close one first."
+        rescue
+          _ -> "Could not count open factory PRs."
+        end
+
+      if reason,
+        do: Enum.map(rows, &if(&1["reasons"] == [], do: %{&1 | "reasons" => [reason]}, else: &1)),
+        else: rows
+    else
+      rows
+    end
+  end
+
+  def open_prs! do
+    case System.cmd(
+           "gh",
+           [
+             "pr",
+             "list",
+             "--repo",
+             @repo,
+             "--state",
+             "open",
+             "--limit",
+             "100",
+             "--json",
+             "headRefName",
+             "--jq",
+             ~S'[.[] | select(.headRefName | startswith("factory-eval/"))] | length'
+           ],
+           stderr_to_stdout: true,
+           env: [{"LINEAR_API_KEY", nil}]
+         ) do
+      {count, 0} -> count |> String.trim() |> String.to_integer()
+      _ -> raise "Could not count open factory PRs."
     end
   end
 
@@ -95,7 +158,8 @@ defmodule FactoryQueue do
   end
 
   def live_hooks do
-    %{notify: &FactoryOps.notify/2, requeue: &requeue!/2}
+    hooks = %{notify: &FactoryOps.notify/2, requeue: &requeue!/2}
+    if auto_deliver?(), do: Map.put(hooks, :deliver, true), else: hooks
   end
 
   def requeue!(id, issue) do
@@ -178,6 +242,16 @@ defmodule FactoryQueue do
       FactoryOps.write!(Path.join(target, "failure.json"), Map.put(failure, "issue", issue))
     end
 
+    deliver? = outcome == :ready_for_review and hooks[:deliver] == true
+
+    if deliver? do
+      FactoryOps.write!(Path.join(run, "delivery.json"), %{
+        "issue" => issue,
+        "step" => "screen",
+        "since" => System.os_time(:second)
+      })
+    end
+
     write_new!(Path.join(dispatch, "outcome.json"), %{status: outcome})
     if outcome == :deferred, do: retire!(root, id, run)
 
@@ -185,6 +259,9 @@ defmodule FactoryQueue do
       do: File.rm!(Path.join(active_path(root), "intent.json"))
 
     case outcome do
+      :ready_for_review when deliver? ->
+        notify.("#{issue} finished", "Delivering it automatically.")
+
       :ready_for_review ->
         notify.("#{issue} finished", "Review it with: factory publish #{issue}")
 
@@ -236,7 +313,8 @@ defmodule FactoryQueue do
     FactoryOps.awake(fn ->
       case FactoryRun.start!(opts) do
         {:blocked, _} -> :blocked
-        _ -> FactoryRun.snapshot!(opts.root)
+        # Delivery screens the snapshot and parks only this run if it is unusable.
+        _ -> unless auto_deliver?(), do: FactoryRun.snapshot!(opts.root)
       end
     end)
   end

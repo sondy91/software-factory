@@ -23,7 +23,7 @@ end
 defmodule FactoryRun do
   @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
   @issue_url ~r/\Ahttps:\/\/linear\.app\/austins-personal-workspace\/issue\/(AS-[0-9]+)(?:\/[a-z0-9-]+)?\z/
-  @sensitive ~r/(?:lin_api_|gh[pousr]_|github_pat_|sk-[A-Za-z0-9]|bearer\s+|-----BEGIN |[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i
+  @sensitive ~r/(?:lin_api_|gh[pousr]_|github_pat_|(?<![A-Za-z0-9])sk-[A-Za-z0-9]|bearer\s+|-----BEGIN |[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i
   @factory_root Path.dirname(__DIR__)
 
   def codex_home! do
@@ -591,6 +591,49 @@ defmodule FactoryRun do
 
     write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
     commit
+  end
+
+  def commit_unattended!(root, digest, message) do
+    {state, report} = validate_run!(root)
+    record = Path.join(root, "commit.json")
+    if File.exists?(record), do: raise("Commit record exists; reconcile before retrying")
+    unless report["status"] == "ready", do: raise("Only a ready worker report can be committed")
+
+    commit =
+      FactoryCommit.commit_unattended!(
+        state["workspace"],
+        state["issue_id"],
+        state["base_sha"],
+        digest,
+        message
+      )
+
+    write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
+    commit
+  end
+
+  # Returns :synced only when Linear confirmed In Review.
+  def deliver_review!(root, plan, approval) do
+    state = state!(root)
+    reject_unquarantined_container!(state)
+
+    unless plan.repo == "sondy91/software-factory" and plan.base == "main",
+      do: raise("Linear review synchronization is scoped to Software Factory main")
+
+    case preflight(state, root, plan, "--review-check") do
+      {_, 0} -> :ok
+      {message, _} -> raise "Independent review check failed: #{String.trim(message)}"
+    end
+
+    case FactoryPublish.promote!(plan, approval) do
+      {:ok, _url} -> :ok
+      _ -> raise "The PR was not promoted"
+    end
+
+    case preflight(state, root, plan, "--review") do
+      {"In Review" <> _, 0} -> :synced
+      {message, _} -> raise "Linear review sync failed: #{String.trim(message)}"
+    end
   end
 
   # Remember the reviewed evidence and its approval hash beside the run.

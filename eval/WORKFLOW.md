@@ -47,7 +47,7 @@ Implement the selected scratch task in this workspace.
 - Title: {{ issue.title }}
 - Description: {{ issue.description }}
 
-Run the relevant local tests and report the results. Leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit. Leave all Linear state and GitHub operations to the host operator. If the issue asks you to commit, explain that the evaluation uses this operator handoff instead.
+Run the relevant local tests and report the results. In this repository `npm run qa` is the main check. Keep changes inside the workspace, avoid trailing whitespace, and end files with a newline. Do not read files outside the workspace. Leave the changes uncommitted: the host operator reviews the diff, runs the quality gate, and creates the commit. Leave all Linear state and GitHub operations to the host operator. If the issue asks you to commit, explain that the evaluation uses this operator handoff instead.
 
 When the factory provides a Hex bundle, run the verified installer inside the sandbox from the selected project directory:
 
@@ -67,8 +67,8 @@ or policy change; leave that decision to the operator. Do not include secrets.
 Before finishing, write `.factory-worker-report.json` in the workspace with exactly
 these JSON fields: `issue` (the issue identifier), `status` (`ready` or `blocked`),
 `summary` (what happened), `tests` (commands and results), and `improvement` (a
-proposed remedy or `none`). Use short strings, include no credentials or sensitive
-data, and leave the file in place for operator review. Do not add it to Git.
+proposed remedy or `none`). Use short, non-empty, single-line strings with no email
+addresses, credentials, or sensitive data, and leave the file in place for operator review. Do not add it to Git.
 
 When you have a problem, access request, or improvement idea, also write
 `.factory-worker-proposals.json` with `issue` and a `proposals` array. Each item

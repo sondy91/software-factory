@@ -183,6 +183,30 @@ defmodule FactoryPublish do
     end
   end
 
+  # One non-blocking look at CI for the exact published head and base.
+  def ci_status!(plan, run \\ &run!/3) do
+    git = fn args -> run.("git", ["-C", plan.workspace | args], []) |> String.trim() end
+    check_base!(git, "git@github.com:#{plan.repo}.git", plan)
+
+    case existing_prs!(run, plan, false) do
+      [url] ->
+        checks = pr_state!(run, plan, url).checks || []
+
+        cond do
+          Enum.any?(checks, &failed_check?/1) -> :failed
+          checks_passed?(checks) -> :passed
+          true -> :pending
+        end
+
+      _ ->
+        raise "The published PR is no longer open"
+    end
+  end
+
+  defp failed_check?(%{"status" => "COMPLETED"} = check), do: not passed_check?(check)
+  defp failed_check?(%{"state" => state}), do: state in ["FAILURE", "ERROR"]
+  defp failed_check?(_), do: false
+
   defp pr_state!(run, plan, url) do
     json =
       run.(
