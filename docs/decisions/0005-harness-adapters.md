@@ -1,9 +1,11 @@
 # ADR 0005: harness adapters and a default Codex home
 
-Date: 2026-12-21
+Date: 2026-12-21; revised 2026-12-30
 
-Status: proposed. Codex is the only implemented harness; pi and Hermes
-are future adapters, not supported today.
+Status: partly implemented. The default Codex home (decision 1) and
+label-selected local models behind Codex (decision 7) are in place.
+Codex is the only implemented harness. The adapter boundary and the
+pi and Hermes adapters remain proposed.
 
 ## Context
 
@@ -58,6 +60,15 @@ alone.
 6. **No automatic fallback between harnesses.** A failed Codex run is
    reconciled, not silently retried on pi or Hermes. Harness choice
    is part of the run record and evidence.
+7. **Local models are providers behind Codex.** A single `model-`
+   label on a Linear issue selects an installed Ollama model mapped in
+   `~/.software-factory/models.json`. No label means hosted Codex.
+   Each local run gets its own `CODEX_HOME` inside the run folder,
+   with a loopback provider and no hosted credentials. `run.json`
+   records the label, provider, and model. An unknown or conflicting
+   label or an unavailable model leaves the issue queued, and the
+   factory never substitutes another model. Hosted Codex reviews by
+   default. An optional local reviewer must pass a trial first.
 
 ## Alternatives
 
@@ -75,5 +86,8 @@ alone.
 - Adding pi is a spike plus an adapter, not a flag flip. It reuses
   the existing eligibility, claim, snapshot, commit, and publish
   gates, which are harness-agnostic.
-- Local model handoffs (MTPLX/Ollama) stay on the Codex CLI path:
-  they are providers behind Codex, not separate harnesses.
+- Local models and [MTPLX handoffs](../LOCAL-HANDOFF.md) stay on the
+  Codex path: they are providers behind Codex, not separate harnesses.
+- `scripts/factory_models.exs` implements decision 7. The Symphony
+  patch is unchanged because Symphony reads the model from the run's
+  Codex configuration.

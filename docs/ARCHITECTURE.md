@@ -1,6 +1,6 @@
 # Architecture and run lifecycle
 
-Status: proposed. No components in these diagrams are implemented by this repository yet. See [the phased plan](PLAN.md) and [ADR 0001](decisions/0001-factory-boundaries.md).
+Status: design baseline. These diagrams show the intended boundaries. The implemented controller is a set of Elixir and Node scripts with file-based state, described in the [service guide](FACTORY-SERVICE.md) and [ADR 0007](decisions/0007-unattended-delivery.md). See [the phased plan](PLAN.md) for current status and [ADR 0001](decisions/0001-factory-boundaries.md).
 
 The proposed boundary for delegated agent actions and credential brokering is described in [ADR 0002](decisions/0002-agent-authorization.md).
 
