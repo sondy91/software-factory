@@ -138,14 +138,41 @@ An entry can be a model name or an object with `model` and optional `effort` and
 
 Hosted Codex reviews by default. To review locally, add `"reviewer": "<model>"` at the top level and run `factory models trial`. Reviews wait until that exact model passes. The trial checks that the model accepts one correct change and rejects one wrong change.
 
-`"fallback"` is optional. It names the local model that takes over runs and reviews while cloud usage is exhausted ([ADR 0008](decisions/0008-local-fallback.md)). Run `factory models trial model-muse` once so it can review too. Codex switches at 90% used. To change that, add `"cutoffs": { "codex": 95 }`. To test the switch, run `FACTORY_SIMULATE_EXHAUSTED=codex factory check AS-123`.
+`"fallback"` is optional. It names the local model that takes over runs and reviews while cloud usage is exhausted ([ADR 0008](decisions/0008-local-fallback.md)). Run `factory models trial model-muse` once so it can review too. Codex switches at 90% used and Grok at 80%. To change that, add `"cutoffs": { "codex": 95 }`. To test the switch, run `FACTORY_SIMULATE_EXHAUSTED=codex factory check AS-123`.
+
+## 8. Use Grok (optional)
+
+Read the [measured exposure](decisions/0009-grok-adapter.md#measured-exposure) first. Keep the Codex setup from step 3, because local models and the fallback run through Codex. Turn off auto top-up on your Grok account. Then install the Grok CLI in `~/.local/bin` and sign in to a dedicated profile:
+
+```sh
+install -d -m 700 ~/.software-factory/grok
+GROK_HOME=~/.software-factory/grok grok login
+```
+
+Add these keys at the top level of `~/.software-factory/models.json`:
+
+```json
+{
+  "default": "grok",
+  "reviewer": "grok",
+  "grok": { "model": "grok-4.7" }
+}
+```
+
+- `"default"` picks the harness for issues without a model label. `"reviewer"` picks the reviewer.
+- `"grok"` also takes `effort`, `max_turns` (default 100), and `timeout` in seconds (default 1200). `"grok": {}` alone enables the `model-grok` label.
+- Create the `model-grok` and `model-codex` labels in Linear to choose per issue.
+
+Run `factory models trial grok` once, then `factory doctor`. Grok work moves to the fallback, or waits, at 80% used. Change that with `"cutoffs": { "grok": 70 }`. The factory rewrites the profile's configuration before every session, so do not edit it. To return to Codex, remove the three keys and any `grok` cutoff.
 
 ## Worker boundary
 
-The worker runs as your macOS user inside a Codex sandbox. It can write to its workspace, has no network, and cannot read most of your home directory. Its environment excludes the Linear key. [ADR 0007](decisions/0007-unattended-delivery.md#worker-read-access) lists what remains exposed. To test the sandbox, run this from a scratch checkout:
+A Codex worker runs as your macOS user inside a Codex sandbox. It can write to its workspace, has no network, and cannot read most of your home directory. Its environment excludes the Linear key. [ADR 0007](decisions/0007-unattended-delivery.md#worker-read-access) lists what remains exposed. To test the sandbox, run this from a scratch checkout:
 
 ```sh
 CODEX_HOME=~/.software-factory/codex node /path/to/software-factory/scripts/codex-sandbox.mjs --probe "$(command -v codex)" ls ~/.ssh
 ```
+
+A Grok worker runs inside a Grok sandbox. It can write only to its workspace and a private temp folder, and cannot read your other credentials. It can read its own Grok login and reach the network. [ADR 0009](decisions/0009-grok-adapter.md#measured-exposure) has the measurements.
 
 Container dispatch is disabled. See the [containment evidence](evidence/AS-136-container-containment.md).

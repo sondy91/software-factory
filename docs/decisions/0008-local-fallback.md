@@ -10,9 +10,9 @@ A cloud usage limit used to stop all cloud work until the reset. Local Ollama mo
 
 ## Decisions
 
-1. **The controller decides.** `"fallback": "model-name"` in `~/.software-factory/models.json` names one configured local model. Workers never choose it. Without the setting, exhausted work waits for the reset as before.
+1. **The controller decides.** `"fallback": "model-name"` in `~/.software-factory/models.json` names one configured local model. Workers never choose it. Without the setting, exhausted work waits for the reset as before. Grok checks usage even then.
 2. **One answer per cloud harness.** `FactoryUsage.check/3` returns available, limited until a reset time, or unknown. A harness supplies a reader in `scripts/usage-read.mjs` and reports `usage_limit_exceeded` when a limit cuts off a run. Each harness has its own deferral record.
-3. **Check before every cloud run and review.** Work moves when any usage window reaches the cutoff: 90% used for Codex, adjustable under `"cutoffs"`. A missing, incomplete, or stale reading also moves that attempt, so no cloud session starts unchecked. The next attempt reads usage again.
+3. **Check before every cloud run and review.** Work moves when any usage window reaches the cutoff: 90% used for Codex and 80% for [Grok](0009-grok-adapter.md), adjustable under `"cutoffs"`. A missing, incomplete, or stale reading also moves that attempt, so no cloud session starts unchecked. The next attempt reads usage again.
 4. **Move straight to the local model.** Issues labeled for a local model stay on it. The controller never edits labels and binds the label the issue carried. If the local model is unavailable, the work waits with a visible reason.
 5. **One choice per attempt.** `run.json` records the original harness, the reason, and the reset time. Later attempts return to the cloud after the reset.
 6. **An interrupted run restarts clean.** After a confirmed limit, the controller verifies that the worker stopped cleanly, no process or controller lock remains, and nothing was committed or published. It keeps the partial attempt in its own folder, requeues the issue, and pins the next attempt to the local model. Any doubt holds the queue. A failed local attempt also holds the queue.

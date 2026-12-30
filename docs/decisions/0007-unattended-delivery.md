@@ -17,7 +17,7 @@ The controller never merges, closes issues, force-pushes, or starts repair round
 
 ```mermaid
 flowchart LR
-    Ticket["Linear issue with factory-run"] --> Worker["Codex worker"]
+    Ticket["Linear issue with factory-run"] --> Worker["Codex or Grok worker"]
     Worker --> Screen["Screen diff"]
     Screen -->|flagged| Manual["Park for operator"]
     Screen -->|clean| Draft["Commit and open draft PR"]
@@ -31,8 +31,8 @@ flowchart LR
 ## Gates
 
 - **Admission.** Preflight rejects issues whose acceptance criteria the reviewer cannot parse. Dispatch stops while three factory PRs are open or about to open.
-- **Screening.** The repository is public, so the controller screens the diff first. It runs `gitleaks` with the trusted `eval/delivery-gitleaks.toml`, applies the reviewer's sensitive-diff check, and compares against the factory's own credentials. Binary files, symlinks, mode changes, and diffs over 100 KB, 20 files, or 2,000 lines are held back.
-- **Protected paths.** Changes to CI, hooks, dependencies, agent instructions, `eval/`, `scripts/`, and quality gate configuration wait for manual publishing.
+- **Screening.** The repository is public, so the controller screens the diff first. It runs `gitleaks` with the trusted `eval/delivery-gitleaks.toml`, applies the reviewer's sensitive-diff check, and compares against the factory's own credentials, including the Grok login. Binary files, symlinks, mode changes, and diffs over 100 KB, 20 files, or 2,000 lines are held back.
+- **Protected paths.** Changes to CI, hooks, dependencies, agent instructions (including those Grok reads), `eval/`, `scripts/`, and quality gate configuration wait for manual publishing.
 - **No host execution.** The automatic commit runs no candidate code, Git hook, or signing program. GitHub CI, which has a read-only token and no Actions secrets, runs the tests.
 - **Review.** The controller supplies the exact criteria, the changed files, the CI result for that head, and the worker report marked untrusted. The reviewer runs in a separate session, must verify every criterion, and must cite a changed file for each. The existing SHA binding, blocking rules, budgets, and posted receipts apply.
 - **Promotion.** Promotion needs a posted pass and green CI on the same base and head.
@@ -42,6 +42,8 @@ flowchart LR
 Each service tick advances a run by one step and records progress in `delivery.json`. A flagged diff, failed or stalled CI, a moved base or head, a repair or hold verdict, or an interrupted or uncertain write parks that run and notifies the operator. Other runs continue. Writes are recorded before they start and are never repeated automatically. The one exception is a review: with a [local fallback](0008-local-fallback.md), a cloud review cut off by a confirmed usage limit before any verdict runs once more on the qualified local reviewer.
 
 ## Worker read access
+
+This section covers Codex workers. [ADR 0009](0009-grok-adapter.md#measured-exposure) covers Grok workers, which can read their own Grok login and reach the network. Read it before combining Grok with unattended delivery.
 
 The default Codex `workspace-write` sandbox lets the worker read the whole home directory, including SSH keys and the factory's Linear key. `scripts/codex-sandbox.mjs` replaces that sandbox with a Codex permission profile. The profile denies every entry in the home directory except the workspace and a few toolchain directories, always denies common credential paths and `CODEX_HOME`, and keeps the network off. The relay keeps that list out of the model prompt, refuses escalation requests, and stops if Codex does not confirm the profile.
 

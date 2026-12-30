@@ -15,7 +15,7 @@ flowchart LR
 ## Example: ship a small docs change
 
 1. Create AS-200 in Linear, assigned to you, in Todo, with the `factory-run` label and a bulleted `## Acceptance criteria` section.
-2. Run `factory check AS-200`. It answers `Ready to run on hosted Codex.`
+2. Run `factory check AS-200`. It answers `Ready to run on hosted Codex.` or names the harness you configured.
 3. Wait a minute, or run `factory run AS-200`.
 4. With automatic delivery on, `factory runs` shows `delivering (waiting for CI)` and then `in review`. A notification shows the PR address.
 5. Merge the PR on GitHub. On a later poll the service adopts the new `main`.
@@ -36,7 +36,7 @@ flowchart LR
 
 ## Turn on automatic delivery
 
-1. Read [ADR 0007](decisions/0007-unattended-delivery.md) and install `gitleaks`.
+1. Read [ADR 0007](decisions/0007-unattended-delivery.md) and install `gitleaks`. If you use Grok, also read its [measured exposure](decisions/0009-grok-adapter.md#measured-exposure).
 2. [Reinstall the supervisor](#reinstall-the-supervisor).
 3. Add `"auto_deliver": true` to `service.json`.
 4. Run `factory doctor`.
@@ -46,8 +46,8 @@ Only runs that start afterward are delivered automatically. Remove the setting t
 ## How pickup works
 
 - Issues run by priority, then age. Each issue gets one attempt unless you retry it.
-- Hosted runs get 15 minutes. Local runs get 60 minutes and a 20-minute stall timeout.
-- Without a fallback, if hosted Codex hits its usage limit before changing anything, the issue returns to Todo and hosted pickup waits for the reset.
+- Hosted Codex runs get 15 minutes and Grok runs 20. Local runs get 60 minutes and a 20-minute stall timeout.
+- Without a fallback, if hosted Codex hits its usage limit before changing anything, the issue returns to Todo and hosted pickup waits for the reset. Grok work waits whenever Grok usage is exhausted or unknown.
 - With a [local fallback](decisions/0008-local-fallback.md), cloud work runs on that model while usage is exhausted or unknown. If a limit interrupts a run, the partial attempt stays in its folder and the issue restarts once on the fallback. `factory show AS-123` gives the reason.
 - Any other failure holds the queue and records the cause in `failure.json`.
 - An issue with an unknown or conflicting `model-` label, or a local model Ollama lacks, waits without using its attempt. The factory never substitutes another model for a local one.
@@ -92,6 +92,7 @@ Everything is under `~/Library/Application Support/SoftwareFactory/`. Keep it pr
 - `queue/runs/` holds one folder per run. `queue/dispatches/` records attempts.
 - `queue-reconciled/` and `queue/retired/` hold released holds and retried attempts.
 - `queue/deferral*.json` and `queue/handoffs/` track usage limits. `reviewer-trials/` holds passed reviewer trials.
+- A Grok run adds `grok-settings.json`, `grok-events.jsonl`, and `grok-result.json` to its folder.
 
 ## Uninstall
 
