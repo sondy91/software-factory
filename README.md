@@ -17,7 +17,7 @@ Add a glossary page at docs/GLOSSARY.md. Change nothing else.
 
 The service picks it up within a minute. To check it first, run `factory check AS-123`. To start it yourself, run `factory run AS-123`.
 
-Hosted Codex runs by default, or [Grok](docs/SETUP.md#8-use-grok-optional) if you set it up. Add `model-grok` or `model-codex` to choose per issue, or `model-qwen` or `model-muse` to use a local Ollama model. `factory models` lists the choices. If you set a [local fallback](docs/SETUP.md#7-add-local-models-optional), it takes over while cloud usage is exhausted.
+Hosted Codex runs by default, on the [models you choose](docs/SETUP.md#3-add-credentials). Add `model-grok` to run one issue on [Grok](docs/SETUP.md#8-use-grok-optional), or `model-qwen` or `model-muse` to use a local Ollama model. `factory models` lists the choices. If you set a [local fallback](docs/SETUP.md#7-add-local-models-optional), it takes over while cloud usage is exhausted.
 
 ## 2. Check on it
 
