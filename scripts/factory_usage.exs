@@ -9,8 +9,8 @@ defmodule FactoryUsage do
   """
 
   # Percent used at which work moves to the local fallback.
-  @cutoffs %{"codex" => 90}
-  @names %{"codex" => "Hosted Codex"}
+  @cutoffs %{"codex" => 90, "grok" => 80}
+  @names %{"codex" => "Hosted Codex", "grok" => "Grok"}
 
   def harnesses, do: Map.keys(@cutoffs)
   def name(harness), do: Map.get(@names, harness, harness)
@@ -35,6 +35,7 @@ defmodule FactoryUsage do
     FactoryOps.write!(deferral_path(root, harness), %{
       "until" => until,
       "until_text" => local_time(until),
+      "resets_at" => resets_at,
       "reason" => FactoryOps.clean(reason, 300)
     })
   end
@@ -66,11 +67,20 @@ defmodule FactoryUsage do
         })
 
       stored ->
+        # A weekly window resets after the daily recheck. Report the real reset.
+        recheck = stored["until"]
+
+        {until, text} =
+          case stored["resets_at"] do
+            at when is_integer(at) and at > recheck -> {at, local_time(at)}
+            _ -> {stored["until"], stored["until_text"]}
+          end
+
         Map.merge(base, %{
           "state" => "limited",
-          "until" => stored["until"],
-          "until_text" => stored["until_text"],
-          "reason" => "#{name(harness)} is out of usage until #{stored["until_text"]}."
+          "until" => until,
+          "until_text" => text,
+          "reason" => "#{name(harness)} is out of usage until #{text}."
         })
 
       true ->

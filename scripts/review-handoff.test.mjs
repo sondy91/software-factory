@@ -13,6 +13,7 @@ const keys = [
   "FACTORY_REVIEW_BASE_URL",
   "FACTORY_REVIEW_FALLBACK",
   "FACTORY_REVIEW_HANDOFF",
+  "FACTORY_REVIEW_HARNESS",
 ];
 
 function fixture(t) {
@@ -160,4 +161,40 @@ test("other failures still stop the ledger", async (t) => {
   useLocal();
   await main(["handoff", root, second.attempt]);
   assert.equal((await main(["run", root])).decision, "hold");
+});
+
+test("the ledger records the Grok harness and keeps it through a handoff", async (t) => {
+  const { root, ledger } = fixture(t);
+  process.env.FACTORY_REVIEW_HARNESS = "grok";
+  await assert.rejects(main(["run", root]), /Grok model/);
+  process.env.FACTORY_REVIEWER_MODEL = "grok-4.7";
+  delete process.env.CODEX_HOME;
+  const seen = [];
+  const grok = (options) => {
+    seen.push(options.harness);
+    return local("grok-session")(options);
+  };
+  assert.equal((await main(["run", root], undefined, grok)).decision, "pass");
+  assert.deepEqual(seen, ["grok"]);
+  assert.equal(ledger().harness, "grok");
+  assert.equal(ledger().rounds[0].harness, "grok");
+  delete process.env.FACTORY_REVIEW_HARNESS;
+  await assert.rejects(main(["run", root], undefined, grok), /another harness/);
+  rmSync(join(root, "independent-review.json"));
+
+  process.env.FACTORY_REVIEW_HARNESS = "grok";
+  process.env.FACTORY_REVIEW_HANDOFF = "1";
+  const cut = async () => {
+    throw Object.assign(Error("Review failed or timed out. Reconcile before retry."), {
+      exited: true,
+    });
+  };
+  const { attempt } = await main(["run", root], undefined, cut);
+  delete process.env.FACTORY_REVIEW_HARNESS;
+  process.env.CODEX_HOME = root;
+  useLocal();
+  await main(["handoff", root, attempt]);
+  assert.equal(ledger().harness, "ollama");
+  assert.equal(ledger().handoffs[0].harness, "grok");
+  assert.equal((await main(["run", root], undefined, local())).decision, "pass");
 });

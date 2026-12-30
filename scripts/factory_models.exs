@@ -5,14 +5,24 @@ defmodule FactoryModels do
   @moduledoc """
   Label-selected local Ollama models. A local model label either resolves to
   its installed model or holds the issue back. One configured local model can
-  stand in for cloud harnesses that are out of usage (ADR 0008).
+  stand in for cloud harnesses that are out of usage (ADR 0008). Unlabeled
+  issues run on hosted Codex unless "default" selects Grok (ADR 0009).
+  An optional "codex" block pins the hosted Codex worker and reviewer models.
   """
 
   @ollama "http://127.0.0.1:11434"
   @label ~r/\Amodel-[a-z0-9][a-z0-9._-]*\z/
   @model ~r|\A[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._:-]*){0,2}\z|
+  @codex_model ~r/\A(?:gpt|codex|o[0-9])[a-z0-9.-]{0,60}\z/
   @efforts ~w(none minimal low medium high xhigh)
   @timeout 3600
+  @reserved %{"model-grok" => "grok", "model-codex" => "codex"}
+  @grok %{
+    "model" => "grok-4.7",
+    "effort" => nil,
+    "max_turns" => 100,
+    "timeout" => 1200
+  }
 
   def path,
     do:
@@ -38,11 +48,12 @@ defmodule FactoryModels do
     if configured?(path) do
       config = FactoryOps.read(path)
 
-      unless is_map(config) and Map.keys(config) -- ~w(models reviewer fallback cutoffs) == [] and
+      unless is_map(config) and
+               Map.keys(config) -- ~w(models reviewer fallback cutoffs default codex grok) == [] and
                is_map(Map.get(config, "models", %{})),
              do:
                raise(
-                 ~s(models.json must be an object with "models" and optional "reviewer", "fallback", and "cutoffs".)
+                 ~s(models.json must be an object with "models" and optional "default", "codex", "grok", "reviewer", "fallback", and "cutoffs".)
                )
 
       models =
@@ -50,10 +61,29 @@ defmodule FactoryModels do
           unless Regex.match?(@label, label),
             do: raise("models.json label #{inspect(label)} must look like model-name.")
 
+          if Map.has_key?(@reserved, label),
+            do: raise("models.json label #{label} is reserved for a cloud harness.")
+
           {label, entry!(entry)}
         end)
 
-      reviewer = config["reviewer"] && entry!(config["reviewer"])["model"]
+      default = Map.get(config, "default", "codex")
+
+      unless default in FactoryUsage.harnesses(),
+        do: raise(~s(models.json "default" must be "codex" or "grok".))
+
+      {review_harness, reviewer} =
+        case config["reviewer"] do
+          nil -> {"codex", nil}
+          harness when harness in ["codex", "grok"] -> {harness, nil}
+          other -> {"codex", entry!(other)["model"]}
+        end
+
+      grok =
+        if "grok" in [default, review_harness] or Map.has_key?(config, "grok"),
+          do: grok!(Map.get(config, "grok", %{}))
+
+      codex = codex!(Map.get(config, "codex", %{}))
       fallback = config["fallback"]
 
       unless is_nil(fallback) or (is_binary(fallback) and Map.has_key?(models, fallback)),
@@ -68,11 +98,66 @@ defmodule FactoryModels do
                end),
              do: raise(~s(models.json "cutoffs" maps a cloud harness to a percent from 1 to 100.))
 
-      %{models: models, reviewer: reviewer, fallback: fallback, cutoffs: cutoffs}
+      %{
+        models: models,
+        reviewer: reviewer,
+        fallback: fallback,
+        cutoffs: cutoffs,
+        default: default,
+        review_harness: review_harness,
+        codex: codex,
+        grok: grok
+      }
     else
-      %{models: %{}, reviewer: nil, fallback: nil, cutoffs: %{}}
+      %{
+        models: %{},
+        reviewer: nil,
+        fallback: nil,
+        cutoffs: %{},
+        default: "codex",
+        review_harness: "codex",
+        codex: %{},
+        grok: nil
+      }
     end
   end
+
+  # Cloud harnesses this install uses.
+  def harnesses(%{grok: nil}), do: ["codex"]
+  def harnesses(_config), do: ["grok", "codex"]
+
+  def harness_text(%{grok: %{"model" => model}}, "grok"), do: "Grok (#{model})"
+  def harness_text(%{codex: %{"model" => model}}, _harness), do: "hosted Codex (#{model})"
+  def harness_text(_config, _harness), do: "hosted Codex"
+
+  defp codex!(entry) do
+    unless is_map(entry) and Map.keys(entry) -- ~w(model reviewer) == [] and
+             Enum.all?(Map.values(entry), &(is_binary(&1) and Regex.match?(@codex_model, &1))),
+           do:
+             raise(
+               ~s(models.json "codex" takes a "model" and a "reviewer", each a Codex model such as gpt-6.1-terra.)
+             )
+
+    entry
+  end
+
+  defp grok!(entry) when is_map(entry) do
+    grok = Map.merge(@grok, entry)
+
+    unless Map.keys(entry) -- Map.keys(@grok) == [] and is_binary(grok["model"]) and
+             Regex.match?(~r/\Agrok-[a-z0-9][a-z0-9.-]{0,40}\z/, grok["model"]) and
+             grok["effort"] in [nil | ~w(low medium high xhigh)] and
+             is_integer(grok["max_turns"]) and grok["max_turns"] in 1..1000 and
+             is_integer(grok["timeout"]) and grok["timeout"] in 120..3600,
+           do:
+             raise(
+               ~s(models.json "grok" takes a grok-* "model", "effort", "max_turns" 1-1000, and "timeout" 120-3600.)
+             )
+
+    grok
+  end
+
+  defp grok!(_), do: raise(~s(models.json "grok" must be an object.))
 
   def fallback_model(%{fallback: nil}), do: nil
   def fallback_model(%{fallback: label, models: models}), do: models[label]["model"]
@@ -142,21 +227,57 @@ defmodule FactoryModels do
 
   # --- Selection ---
 
-  # Annotate eligible queue rows with "local" or a reason to skip.
+  # Annotate eligible queue rows with "local", a cloud "harness", or a reason to skip.
   def annotate(rows, opts \\ []) do
-    if Enum.any?(rows, &(&1["reasons"] == [] and model_labels(&1["labels"]) != [])) do
+    path = opts[:path] || path()
+    open? = &(&1["reasons"] == [])
+
+    if Enum.any?(rows, &(open?.(&1) and model_labels(&1["labels"]) != [])) or
+         (Enum.any?(rows, open?) and configured?(path)) do
       config =
         try do
-          {:ok, load!(opts[:path] || path())}
+          {:ok, load!(path)}
         rescue
           error -> {:error, Exception.message(error)}
         end
 
       get = opts[:get] || (&http/2)
-      available = if match?({:ok, _}, config), do: installed(get)
+
+      local? =
+        Enum.any?(rows, fn row ->
+          open?.(row) and
+            Enum.any?(model_labels(row["labels"]), &(not Map.has_key?(@reserved, &1)))
+        end)
+
+      available = if local? and match?({:ok, _}, config), do: installed(get)
 
       Enum.map(rows, fn row ->
         case {row["reasons"], model_labels(row["labels"])} do
+          {[], []} ->
+            case config do
+              {:ok, %{default: "grok"} = config} -> cloud(row, "grok", "hosted", config)
+              {:ok, %{codex: %{"model" => _}} = config} -> cloud(row, "codex", "hosted", config)
+              # Routing reports an invalid configuration.
+              _ -> row
+            end
+
+          {[], [label]} when is_map_key(@reserved, label) ->
+            case {config, @reserved[label]} do
+              {{:error, reason}, _} ->
+                %{row | "reasons" => [reason]}
+
+              {{:ok, %{grok: nil}}, "grok"} ->
+                %{
+                  row
+                  | "reasons" => [
+                      ~s(Grok is not set up. Add "grok": {} to ~/.software-factory/models.json.)
+                    ]
+                }
+
+              {{:ok, config}, harness} ->
+                cloud(row, harness, label, config)
+            end
+
           {[], [_ | _] = labels} ->
             case select(labels, config, available) do
               {:ok, local} ->
@@ -174,6 +295,20 @@ defmodule FactoryModels do
     else
       rows
     end
+  end
+
+  defp cloud(row, harness, label, config) do
+    choice = %{"harness" => harness, "label" => label}
+
+    choice =
+      if harness == "grok",
+        do:
+          choice
+          |> Map.merge(config.grok)
+          |> Map.put("cutoff", FactoryUsage.cutoff("grok", config.cutoffs)),
+        else: Map.merge(choice, Map.take(config.codex, ["model"]))
+
+    Map.merge(row, %{"harness" => harness, "cloud" => choice})
   end
 
   # The configured fallback as {:ok, local} or {:skip, reason}.
@@ -209,6 +344,69 @@ defmodule FactoryModels do
     end
   end
 
+  # --- Per-run cloud settings ---
+
+  def prepare_cloud!(root, %{"harness" => harness, "label" => label} = choice, timeout) do
+    unless label == "hosted" or @reserved[label] == harness, do: raise("Invalid model label")
+
+    env = [
+      {~c"FACTORY_MODEL_LABEL", String.to_charlist(label)},
+      {~c"FACTORY_EVAL_LOCAL_MODEL", false}
+    ]
+
+    case harness do
+      "codex" ->
+        env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
+
+        case codex!(Map.take(choice, ["model"])) do
+          %{"model" => model} ->
+            {%{"harness" => "codex", "model" => model},
+             [{~c"FACTORY_EVAL_CODEX_MODEL", String.to_charlist(model)} | env]}
+
+          _ ->
+            {%{"harness" => "codex"}, env}
+        end
+
+      "grok" ->
+        grok = grok!(Map.take(choice, Map.keys(@grok)))
+        cutoff = choice["cutoff"] || FactoryUsage.cutoff("grok")
+
+        unless is_number(cutoff) and cutoff > 0 and cutoff <= 100,
+          do: raise("Invalid Grok cutoff")
+
+        # The adapter stops first, so it can confirm cleanup before the supervisor gives up.
+        FactoryOps.write!(Path.join(root, "grok-settings.json"), %{
+          "model" => grok["model"],
+          "effort" => grok["effort"],
+          "max_turns" => grok["max_turns"],
+          "cutoff" => cutoff,
+          "deadline" => System.os_time(:second) + timeout - min(60, div(timeout, 2))
+        })
+
+        {%{"harness" => "grok", "model" => grok["model"]},
+         [{~c"FACTORY_EVAL_GROK", ~c"1"}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]}
+    end
+  end
+
+  # nil for a usable Grok subscription login, or the problem.
+  def grok_login(opts \\ []) do
+    case opts[:grok_login] do
+      nil ->
+        case System.cmd("node", [Path.join(__DIR__, "grok-session.mjs"), "login"],
+               env: [{"LINEAR_API_KEY", nil}],
+               stderr_to_stdout: true
+             ) do
+          {out, 0} -> JSON.decode!(out)["problem"]
+          _ -> "The Grok login could not be checked"
+        end
+
+      check ->
+        check.()
+    end
+  rescue
+    _ -> "The Grok login could not be checked"
+  end
+
   # --- Per-run Codex home ---
 
   # `bound` is the label the issue carried when the controller chose this model.
@@ -240,6 +438,8 @@ defmodule FactoryModels do
             {"FACTORY_MODEL_LABEL", bound}
           ],
           do: {String.to_charlist(name), String.to_charlist(value)}
+
+    env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
 
     {state, env}
   end
@@ -310,16 +510,26 @@ defmodule FactoryModels do
 
   defp join_flat(parts, separator), do: parts |> Enum.reject(&(&1 == "")) |> Enum.join(separator)
 
-  # --- Optional local reviewer ---
+  # --- Reviewers ---
 
-  # :hosted, {:local, model}, or {:wait, reason}.
+  # :hosted (Codex), {:codex, model}, {:grok, model}, {:local, model}, or {:wait, reason}.
   def reviewer(opts \\ []) do
-    case load!(opts[:path] || path()).reviewer do
-      nil -> :hosted
-      model -> qualified(model, opts)
+    case load!(opts[:path] || path()) do
+      %{review_harness: "grok", grok: %{"model" => model}} -> grok_qualified(model, opts)
+      %{reviewer: nil, codex: %{"reviewer" => model}} -> {:codex, model}
+      %{reviewer: nil} -> :hosted
+      %{reviewer: model} -> qualified(model, opts)
     end
   rescue
     error -> {:wait, Exception.message(error)}
+  end
+
+  def grok_qualified(model, opts \\ []) do
+    trial = FactoryOps.read(trial_path("grok:" <> model, opts)) || %{}
+
+    if trial["model"] == model and trial["harness"] == "grok",
+      do: {:grok, model},
+      else: {:wait, "Reviewer #{model} needs a passing trial: factory models trial grok"}
   end
 
   # {:local, model} once this exact model build passed a trial, else {:wait, reason}.
@@ -345,7 +555,25 @@ defmodule FactoryModels do
   def reviewer_env(choice, opts \\ [])
 
   def reviewer_env(:hosted, _opts),
-    do: [{"FACTORY_REVIEW_BASE_URL", nil}, {"FACTORY_REVIEWER_MODEL", nil}]
+    do: [
+      {"FACTORY_REVIEW_BASE_URL", nil},
+      {"FACTORY_REVIEWER_MODEL", nil},
+      {"FACTORY_REVIEW_HARNESS", nil}
+    ]
+
+  def reviewer_env({:codex, model}, _opts),
+    do: [
+      {"FACTORY_REVIEW_BASE_URL", nil},
+      {"FACTORY_REVIEWER_MODEL", model},
+      {"FACTORY_REVIEW_HARNESS", nil}
+    ]
+
+  def reviewer_env({:grok, model}, _opts),
+    do: [
+      {"FACTORY_REVIEW_BASE_URL", nil},
+      {"FACTORY_REVIEWER_MODEL", model},
+      {"FACTORY_REVIEW_HARNESS", "grok"}
+    ]
 
   def reviewer_env({:local, model}, opts) do
     home = Path.join(opts[:state] || FactoryOps.state_root(), "reviewer-home")
@@ -358,6 +586,7 @@ defmodule FactoryModels do
     [
       {"FACTORY_REVIEW_BASE_URL", base_url()},
       {"FACTORY_REVIEWER_MODEL", model},
+      {"FACTORY_REVIEW_HARNESS", nil},
       {"CODEX_HOME", home}
     ]
   end
@@ -367,7 +596,36 @@ defmodule FactoryModels do
   # Qualify the named model or label, else the configured or fallback reviewer.
   def trial!(opts \\ []) do
     config = load!(opts[:path] || path())
+    grok = config.grok && config.grok["model"]
 
+    if grok &&
+         (opts[:name] in ["grok", "model-grok", grok] or
+            (is_nil(opts[:name]) and config.review_harness == "grok")) do
+      grok_trial!(grok, config, opts)
+    else
+      if opts[:name] && opts[:name] in ["codex", "model-codex", config.codex["reviewer"]],
+        do: raise("Hosted Codex reviewers need no trial.")
+
+      if opts[:name] in ["grok", "model-grok"],
+        do: raise(~s(Grok is not set up. Add "grok": {} to ~/.software-factory/models.json.))
+
+      local_trial!(config, opts)
+    end
+  end
+
+  defp grok_trial!(model, config, opts) do
+    if problem = grok_login(opts), do: raise(problem)
+    queue = Path.join(opts[:state] || FactoryOps.state_root(), "queue")
+    answer = FactoryUsage.check(queue, "grok", Keyword.put(opts, :cutoffs, config.cutoffs))
+    unless FactoryUsage.available?(answer), do: raise(answer["reason"])
+
+    receipt = trial_path("grok:" <> model, opts)
+    File.rm(receipt)
+    pass_trial!(model, {:grok, model}, opts)
+    save_trial!(receipt, %{"model" => model, "harness" => "grok"})
+  end
+
+  defp local_trial!(config, opts) do
     model =
       case opts[:name] do
         nil -> config.reviewer || fallback_model(config)
@@ -380,20 +638,26 @@ defmodule FactoryModels do
     receipt = trial_path(model, opts)
     File.rm(receipt)
     if legacy_trial(model, opts) != %{}, do: File.rm(legacy_path(opts))
-    env = reviewer_env({:local, model}, opts)
+    pass_trial!(model, {:local, model}, opts)
+    save_trial!(receipt, %{"model" => model, "digest" => digest})
+  end
+
+  defp pass_trial!(model, choice, opts) do
+    env = reviewer_env(choice, opts)
     result = (opts[:run] || (&run_trial/2)).(model, env)
 
     unless result["passed"] == true,
       do: raise("#{model} failed the reviewer trial: #{result["reason"]}")
+  end
 
+  defp save_trial!(receipt, fields) do
     File.mkdir_p!(Path.dirname(receipt))
     File.chmod!(Path.dirname(receipt), 0o700)
 
-    FactoryOps.write!(receipt, %{
-      "model" => model,
-      "digest" => digest,
-      "passed_at" => DateTime.to_iso8601(DateTime.utc_now())
-    })
+    FactoryOps.write!(
+      receipt,
+      Map.put(fields, "passed_at", DateTime.to_iso8601(DateTime.utc_now()))
+    )
   end
 
   defp run_trial(model, env) do

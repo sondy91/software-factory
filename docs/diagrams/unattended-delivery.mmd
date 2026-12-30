@@ -1,5 +1,5 @@
 flowchart LR
-    Ticket["Linear issue with factory-run"] --> Worker["Codex worker"]
+    Ticket["Linear issue with factory-run"] --> Worker["Codex or Grok worker"]
     Worker --> Screen["Screen diff"]
     Screen -->|flagged| Manual["Park for operator"]
     Screen -->|clean| Draft["Commit and open draft PR"]

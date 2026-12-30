@@ -63,6 +63,16 @@ else
 fi
 
 workflow="$factory_root/eval/WORKFLOW.md"
+grok_result=
+if [[ -n "${FACTORY_EVAL_GROK:-}" ]]; then
+  run_root="$(dirname -- "$work_root")"
+  if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" || -n "${FACTORY_EVAL_HEX_PROJECT:-}" || "$work_root" != "$run_root/work" || ! -f "$run_root/grok-settings.json" || -e "$run_root/grok-result.json" ]]; then
+    echo "A Grok run needs fresh Grok settings beside the work root, and supports no local model or Hex bundle." >&2
+    exit 2
+  fi
+  export FACTORY_EVAL_CODEX_LAUNCHER="$factory_root/scripts/grok-worker.sh"
+  grok_result="$run_root/grok-result.json"
+fi
 if [[ -n "${FACTORY_EVAL_LOCAL_MODEL:-}" ]]; then
   # Local models load slowly and generate slowly, and follow a literal example best.
   if [[ "$(cd -- "$CODEX_HOME" && pwd -P)" != "$(dirname -- "$work_root")/codex-home" || -e "$CODEX_HOME/auth.json" ]]; then
@@ -99,6 +109,17 @@ cleanup() {
   if [[ -n "$controller_pid" ]] && kill -0 "$controller_pid" 2>/dev/null; then
     kill -TERM "$controller_pid" 2>/dev/null || true
     wait "$controller_pid" 2>/dev/null || true
+  fi
+  # Keep the lock while the Grok adapter is still ending its processes.
+  if [[ -n "$grok_result" ]]; then
+    for _ in $(seq 1 60); do
+      grep -q '"status":"running"' "$grok_result" 2>/dev/null || break
+      sleep 0.5
+    done
+    if [[ -e "$grok_result" ]] && ! grep -q '"processes_ended":true' "$grok_result" 2>/dev/null; then
+      echo "Grok cleanup is unconfirmed; controller lock retained: $lock" >&2
+      return
+    fi
   fi
   rmdir -- "$lock"
   if [[ "$completed" == 1 ]]; then

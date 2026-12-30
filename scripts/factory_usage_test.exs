@@ -74,6 +74,21 @@ defmodule FactoryUsageTest do
     assert route(c, later) == @row
   end
 
+  test "a distant reset is reported in full and rechecked daily", c do
+    now = System.os_time(:second)
+    reset = now + 3 * 86_400
+    opts = [now: now, read: fn _ -> reading(95, reset) end]
+    assert FactoryUsage.check(c.queue, "grok", opts)["until"] == reset
+    assert FactoryUsage.deferral(c.queue, "grok", now)["until"] == now + 86_400
+
+    stored = FactoryUsage.check(c.queue, "grok", now: now, read: fn _ -> flunk("read again") end)
+    assert stored["until"] == reset
+    assert stored["reason"] =~ FactoryUsage.local_time(reset)
+
+    later = [now: now + 86_401, read: fn _ -> reading(0, reset) end]
+    assert FactoryUsage.available?(FactoryUsage.check(c.queue, "grok", later))
+  end
+
   test "cutoffs are configurable and validated", c do
     config = %{models: %{"model-muse" => "muse:30b"}, fallback: "model-muse"}
     FactoryOps.write!(c.path, Map.put(config, :cutoffs, %{codex: 50}))

@@ -788,6 +788,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     packet,
     timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 1800000 : 240000, remaining),
     model: state.reviewer,
+    ...(state.harness === "grok" ? { harness: "grok" } : {}),
   });
   return review?.then ? review.then(complete) : complete(review);
   function complete(review) {
@@ -1248,6 +1249,20 @@ function fallbackRecord(value) {
   );
   return { from, reason, until: until ?? null };
 }
+// Which harness reviews (ADR 0009). Older ledgers have none and used Codex.
+function reviewHarness(env = process.env) {
+  const asked = env.FACTORY_REVIEW_HARNESS;
+  if (asked === "grok") {
+    requireThat(
+      /^grok-[a-z0-9][a-z0-9.-]{0,40}$/.test(env.FACTORY_REVIEWER_MODEL ?? "") &&
+        !env.FACTORY_REVIEW_BASE_URL,
+      "A Grok review needs a Grok model",
+    );
+    return "grok";
+  }
+  requireThat(!asked, "Unknown review harness");
+  return env.FACTORY_REVIEW_BASE_URL ? "ollama" : "codex";
+}
 const sessionFailure = "Review failed or timed out. Reconcile before retry.";
 const holdRound = (state, attempt, head, base, last, reason) => ({
   head,
@@ -1316,6 +1331,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           budget: 400000,
           spent: 0,
           reviewer: process.env.FACTORY_REVIEWER_MODEL || "gpt-6.3-astra",
+          harness: reviewHarness(),
           ...(process.env.FACTORY_REVIEW_FALLBACK
             ? { fallback: fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK) }
             : {}),
@@ -1411,6 +1427,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         state.fallback = fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK ?? "{}");
         state.handoffs = [{ ...held, attempt: held.id, to: next }];
         state.reviewer = next;
+        state.harness = "ollama";
         state.deadline = Date.now() + 86400000;
         save();
         return { decision: "handoff", reviewer: next };
@@ -1420,6 +1437,10 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       requireThat(
         !state.handoffs || state.reviewer === process.env.FACTORY_REVIEWER_MODEL,
         "This review moved to another reviewer",
+      );
+      requireThat(
+        (state.harness === "grok") === (process.env.FACTORY_REVIEW_HARNESS === "grok"),
+        "This review belongs to another harness",
       );
       requireThat(
         !state.stopped &&
@@ -1435,6 +1456,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         session: null,
         tokens: null,
         model: state.reviewer,
+        ...(state.harness ? { harness: state.harness } : {}),
       };
       save();
       let round;
@@ -1491,7 +1513,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "--",
           );
           requireThat(
-            process.env.CODEX_HOME &&
+            (state.harness === "grok" || process.env.CODEX_HOME) &&
               inventory &&
               !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
               !/^Binary files .* differ$/m.test(diff) &&
@@ -1564,6 +1586,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           return response;
         });
         round.reviewFrom = delta ? previous.head : base;
+        if (state.harness) round.harness = state.harness;
         round.inputHash = digest(input);
       } catch (error) {
         if (

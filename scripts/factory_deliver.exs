@@ -274,6 +274,8 @@ defmodule FactoryDeliver do
   def review_wait?(queue, reviewer \\ FactoryModels.reviewer()) do
     case reviewer do
       :hosted -> FactoryQueue.deferral(queue) != nil
+      {:codex, _} -> FactoryQueue.deferral(queue) != nil
+      {:grok, _} -> FactoryUsage.deferral(queue, "grok") != nil
       {:local, _} -> false
       {:wait, _} -> true
     end
@@ -282,17 +284,20 @@ defmodule FactoryDeliver do
   # Pick this run's reviewer. `move` explains a switch to the local fallback.
   def choose(queue, run, opts \\ []) do
     reviewer = FactoryModels.reviewer(opts)
-    plain = %{reviewer: reviewer, move: nil, spare: nil, resume: false}
+    plain = %{reviewer: reviewer, move: nil, spare: nil, resume: false, harness: "codex"}
 
     config =
       try do
         FactoryModels.load!(opts[:path] || FactoryModels.path())
       rescue
-        _ -> %{fallback: nil}
+        _ -> %{fallback: nil, review_harness: "codex"}
       end
 
+    harness = config.review_harness
+    plain = %{plain | harness: harness}
     spare = config.fallback && FactoryModels.fallback_model(config)
     ledger = run && FactoryOps.read(Path.join(run, "independent-review.json"))
+    cloud? = reviewer == :hosted or match?({:codex, _}, reviewer) or harness == "grok"
 
     cond do
       match?(%{"rounds" => [], "handoffs" => [%{"to" => _}]}, ledger) ->
@@ -305,21 +310,26 @@ defmodule FactoryDeliver do
 
         %{plain | reviewer: choice, resume: true}
 
-      is_nil(spare) or reviewer != :hosted ->
+      not cloud? or (is_nil(spare) and harness != "grok") ->
         plain
 
       true ->
-        answer = FactoryUsage.check(queue, "codex", Keyword.put(opts, :cutoffs, config.cutoffs))
+        answer = FactoryUsage.check(queue, harness, Keyword.put(opts, :cutoffs, config.cutoffs))
 
-        if FactoryUsage.available?(answer) do
-          %{plain | spare: spare}
-        else
-          move = FactoryQueue.record(answer)
+        cond do
+          FactoryUsage.available?(answer) ->
+            %{plain | spare: spare}
 
-          case FactoryModels.qualified(spare, opts) do
-            {:wait, why} -> %{plain | reviewer: {:wait, "#{move["reason"]} #{why}"}}
-            local -> %{plain | reviewer: local, move: move}
-          end
+          is_nil(spare) ->
+            %{plain | reviewer: {:wait, answer["reason"]}}
+
+          true ->
+            move = FactoryQueue.record(answer)
+
+            case FactoryModels.qualified(spare, opts) do
+              {:wait, why} -> %{plain | reviewer: {:wait, "#{move["reason"]} #{why}"}}
+              local -> %{plain | reviewer: local, move: move}
+            end
         end
     end
   end
@@ -344,7 +354,7 @@ defmodule FactoryDeliver do
 
       case review.() do
         %{"decision" => "interrupted", "attempt" => attempt} ->
-          settle(queue, run, attempt, choice.spare)
+          settle(queue, run, attempt, choice.spare, harness: choice.harness)
 
         result ->
           result
@@ -356,7 +366,8 @@ defmodule FactoryDeliver do
   def settle(queue, run, attempt, spare, opts \\ []) do
     loop = opts[:loop] || (&node!/2)
     config = FactoryModels.load!(opts[:path] || FactoryModels.path())
-    answer = FactoryUsage.check(queue, "codex", [fresh: true, cutoffs: config.cutoffs] ++ opts)
+    harness = opts[:harness] || "codex"
+    answer = FactoryUsage.check(queue, harness, [fresh: true, cutoffs: config.cutoffs] ++ opts)
 
     if FactoryUsage.limited?(answer) do
       env =

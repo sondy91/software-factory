@@ -4,7 +4,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareInput, protectedReason, scanSecrets, screen } from "./delivery-screen.mjs";
+import {
+  knownSecrets,
+  prepareInput,
+  protectedReason,
+  scanSecrets,
+  screen,
+} from "./delivery-screen.mjs";
 import {
   controllerInput,
   main,
@@ -242,6 +248,13 @@ test("a prepared controller review runs, posts and satisfies the promotion gate"
   process.env.PATH = root + ":" + saved.PATH;
   process.env.CODEX_HOME = root;
 
+  assert.throws(
+    () =>
+      prepareInput(root, { criteria, builder: facts.builder, model: facts.model }, [
+        facts.report.summary,
+      ]),
+    /credential/,
+  );
   prepareInput(root, { criteria, builder: facts.builder, model: facts.model });
   pr("FAILURE");
   const failed = await main(["run", root], undefined, reviewer(verdict()));
@@ -280,4 +293,21 @@ test("automatic delivery rejects criteria the reviewer cannot parse", async (t) 
   process.env.FACTORY_AUTO_DELIVER = "1";
   assert.ok(!(await eligible("Acceptance criteria: prose only")));
   assert.ok(await eligible(criteria));
+});
+
+test("Grok instruction files and credentials are screened", (t) => {
+  for (const file of ["CLAUDE.local.md", "docs/AGENTS.override.md", ".envrc", ".lsp.json"])
+    assert.ok(protectedReason(file), file);
+  assert.ok(protectedReason(".cursorignore"));
+  assert.ok(protectedReason(".claude-plugin/plugin.json"));
+  const home = mkdtempSync(join(tmpdir(), "screen-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, ".software-factory/grok"), { recursive: true });
+  const value = "g7".repeat(30);
+  writeFileSync(
+    join(home, ".software-factory/grok/auth.json"),
+    JSON.stringify({ account: { key: value } }),
+  );
+  const secrets = knownSecrets({ HOME: home });
+  assert.match(check(patch("a.md", "+" + value.slice(0, 30) + "\n"), { secrets }), /credential/);
 });
