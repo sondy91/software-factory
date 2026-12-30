@@ -28,6 +28,7 @@ import {
   sandboxProfile,
   tokens,
 } from "./grok-session.mjs";
+import { reviewSession } from "./review-session.mjs";
 import { loadSettings, runTurn, serve, workspaceLeaks } from "./grok-worker.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -166,7 +167,21 @@ function fixture(t, plan = {}) {
       ...options,
       ...more,
     });
-  return { base, home, root, workspace, temp, setup, auth, set, read, pids, turn, session };
+  return {
+    options,
+    base,
+    home,
+    root,
+    workspace,
+    temp,
+    setup,
+    auth,
+    set,
+    read,
+    pids,
+    turn,
+    session,
+  };
 }
 
 test("only a subscription login with complete usage counts", async (t) => {
@@ -473,4 +488,61 @@ test("the launcher keeps only allowlisted variables", (t) => {
   }).stdout;
   assert.match(out, /FACTORY_EVAL_WORK_ROOT=/);
   assert.doesNotMatch(out, /API_KEY/);
+});
+
+test("the Grok reviewer has no tools and must match the schema", async (t) => {
+  const report = {
+    verdict: "pass",
+    summary: "Fine.",
+    assessments: [{ number: 1, verified: true, file: "a.md", basis: "It is there." }],
+    findings: [],
+    resolved: [],
+  };
+  const reply = JSON.stringify(report);
+  const f = fixture(t, { reply });
+  const records = [];
+  const review = (more = {}) =>
+    reviewSession({
+      packet: { controller: {} },
+      timeout: 20_000,
+      model: "grok-4.7",
+      harness: "grok",
+      record: (r) => records.push(r),
+      grok: { setup: f.setup, ...f.options },
+      ...more,
+    });
+  const done = await review();
+  assert.deepEqual(done.report, report);
+  assert.equal(done.tokens, 15);
+  assert.deepEqual(records, [{ session: done.session }, { tokens: 15 }]);
+  const { args, prompt, files } = f.read("seen.json");
+  assert.deepEqual(files, []);
+  assert.equal(args[args.indexOf("--tools") + 1], "");
+  assert.ok(!args.includes("--always-approve"));
+  assert.match(prompt, /"additionalProperties":false/);
+  assert.match(
+    readFileSync(join(f.setup.grokHome, "sandbox.toml"), "utf8"),
+    /workspace_write = false/,
+  );
+
+  f.set({ reply: "```json\n" + reply + "\n```" });
+  assert.deepEqual((await review()).report, report);
+
+  const refused = (error) => error.exited !== true;
+  for (const plan of [
+    { reply: "Looks good. " + reply },
+    { reply: JSON.stringify({ ...report, extra: 1 }) },
+    { reply: JSON.stringify({ ...report, verdict: "maybe" }) },
+    { reply: JSON.stringify({ ...report, assessments: [{ number: "1" }] }) },
+    { reply, result: { usage: {} } },
+    { reply, say: [[{ type: "tool_use", name: "read_file", input: {} }]] },
+    { reply, init: { tools: ["read_file"] } },
+  ]) {
+    f.set(plan);
+    await assert.rejects(review(), refused, JSON.stringify(plan));
+  }
+  f.set({ exit: 1, noResult: true });
+  await assert.rejects(review(), (error) => error.exited === true);
+  f.set({ hang: true });
+  await assert.rejects(review({ timeout: 500 }), refused);
 });
