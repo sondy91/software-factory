@@ -105,7 +105,7 @@ export function profileArgs(paths) {
 }
 
 // Only the four requests Symphony sends may pass.
-export function guardRequest(message, workspace) {
+export function guardRequest(message, workspace, model) {
   const { method, params = {} } = message;
   if (method === undefined) return message;
   if (method === "initialize" || method === "initialized") return message;
@@ -115,7 +115,7 @@ export function guardRequest(message, workspace) {
     throw Error("Blocked a request outside the workspace");
   const kept =
     method === "thread/start"
-      ? { cwd: workspace, dynamicTools: [] }
+      ? { cwd: workspace, dynamicTools: [], ...(model ? { model } : {}) }
       : { threadId: params.threadId, input: params.input, cwd: workspace };
   return { ...message, params: { ...kept, approvalPolicy: "never", permissions: PROFILE } };
 }
@@ -123,6 +123,19 @@ export function guardRequest(message, workspace) {
 // A local run must start on the selected model and provider.
 export function wrongModel(result, expected) {
   return Boolean(expected) && (result.model !== expected || result.modelProvider !== "local");
+}
+
+// A hosted run with a configured model must start on that model.
+export function wrongHostedModel(result, expected) {
+  return Boolean(expected) && (result.model !== expected || result.modelProvider === "local");
+}
+
+export function hostedModel(env) {
+  const model = env.FACTORY_EVAL_CODEX_MODEL;
+  if (!model) return undefined;
+  if (env.FACTORY_EVAL_LOCAL_MODEL) throw Error("A local run cannot pin a hosted model");
+  if (!/^(?:gpt|codex|o[0-9])[a-z0-9.-]{0,60}$/.test(model)) throw Error("Invalid Codex model");
+  return model;
 }
 
 // Symphony approves escalation requests when the policy is "never". Refuse them here.
@@ -142,7 +155,7 @@ function lines(stream, each) {
   });
 }
 
-function relay(command, workspace, expected) {
+function relay(command, workspace, expected, hosted) {
   const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
   const stop = (code, reason) => {
     stopping = true;
@@ -169,7 +182,7 @@ function relay(command, workspace, expected) {
   lines(process.stdin, (line) => {
     if (!line.trim()) return;
     try {
-      const message = guardRequest(JSON.parse(line), workspace);
+      const message = guardRequest(JSON.parse(line), workspace, hosted);
       if (message.method === "thread/start") starting = message.id;
       if (message.method === "turn/start" && !confirmed)
         throw Error("Turn requested before the sandbox was confirmed");
@@ -196,6 +209,8 @@ function relay(command, workspace, expected) {
         return stop(1, "Codex did not apply the factory permission profile");
       if (wrongModel(message.result, expected))
         return stop(1, "Codex did not start the selected local model");
+      if (wrongHostedModel(message.result, hosted))
+        return stop(1, "Codex did not start the selected model " + hosted);
       confirmed = true;
     }
     const answer = refusal(message);
@@ -228,7 +243,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(real(process.argv[1])).
       const expected = process.env.FACTORY_EVAL_LOCAL_MODEL;
       if (expected && existsSync(join(process.env.CODEX_HOME, "auth.json")))
         throw Error("A local model run cannot use hosted credentials");
-      relay([mode, ...rest, ...args], workspace, expected);
+      relay([mode, ...rest, ...args], workspace, expected, hostedModel(process.env));
     }
   } catch (error) {
     process.stderr.write("factory sandbox: " + error.message + "\n");

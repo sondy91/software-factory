@@ -589,6 +589,7 @@ defmodule FactoryCLI do
   end
 
   defp reviewer_text(:hosted), do: "hosted Codex"
+  defp reviewer_text({:codex, model}), do: "hosted Codex (#{model})"
   defp reviewer_text({:grok, model}), do: "Grok (#{model})"
   defp reviewer_text({:local, model}), do: model
   defp reviewer_text({:wait, reason}), do: "waiting. #{reason}"
@@ -635,14 +636,19 @@ defmodule FactoryCLI do
               {"Default", FactoryModels.harness_text(config, config.default)},
               {"Login", FactoryModels.grok_login(opts) || "Grok subscription signed in"}
             ],
-            else: []
+            else: codex_default(config)
 
         setup ++ usage ++ cover
 
-      _ ->
-        []
+      config ->
+        codex_default(config)
     end
   end
+
+  defp codex_default(%{codex: %{"model" => _}} = config),
+    do: [{"Default", FactoryModels.harness_text(config, "codex")}]
+
+  defp codex_default(_config), do: []
 
   defp extra_status(ctx) do
     line("Delivery", if(ctx.config["auto_deliver"] == true, do: "automatic", else: "manual"))
@@ -786,6 +792,9 @@ defmodule FactoryCLI do
 
   defp model_note(%{"cloud" => %{"harness" => "grok", "model" => model}}),
     do: " on Grok (#{model})"
+
+  defp model_note(%{"cloud" => %{"harness" => "codex", "model" => model}}),
+    do: " on hosted Codex (#{model})"
 
   defp model_note(_row), do: " on hosted Codex"
 
