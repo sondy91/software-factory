@@ -80,7 +80,19 @@ defmodule FactoryRun do
 
     mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []
     local = opts[:local]
-    bound = if local, do: local["label"], else: "hosted"
+    fallback = opts[:fallback]
+    cloud = opts[:cloud]
+
+    if match?(%{"harness" => "grok"}, cloud) and opts[:hex_project],
+      do: raise("Grok runs do not support Hex bundles")
+
+    bound =
+      cond do
+        fallback -> fallback["label"]
+        local -> local["label"]
+        cloud -> cloud["label"]
+        true -> "hosted"
+      end
 
     preflight =
       case System.cmd(
@@ -125,12 +137,7 @@ defmodule FactoryRun do
       "workspace" => Path.join(work, Enum.at(issue, 1))
     }
 
-    {model_state, model_env} =
-      if local,
-        do: FactoryModels.prepare!(root, local),
-        else:
-          {%{}, [{~c"FACTORY_MODEL_LABEL", ~c"hosted"}, {~c"FACTORY_EVAL_LOCAL_MODEL", false}]}
-
+    {model_state, model_env} = model_setup!(root, opts)
     state = Map.merge(state, model_state)
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
@@ -150,7 +157,9 @@ defmodule FactoryRun do
           [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
           timeout * 1000,
           Path.join(root, "controller-output.log"),
-          hex_env
+          hex_env,
+          # Leave the launcher time to wait for the Grok adapter's cleanup.
+          if(state["harness"] == "grok", do: 40_000, else: 5_000)
         )
       after
         # Keep staged files while a controller may still be using them.
@@ -182,6 +191,32 @@ defmodule FactoryRun do
     else
       show_review!(root)
       state
+    end
+  end
+
+  def model_setup!(root, opts) do
+    case {opts[:local], opts[:fallback]} do
+      {nil, nil} ->
+        case opts[:cloud] do
+          nil ->
+            {%{},
+             [
+               {~c"FACTORY_MODEL_LABEL", ~c"hosted"},
+               {~c"FACTORY_EVAL_LOCAL_MODEL", false},
+               {~c"FACTORY_EVAL_GROK", false},
+               {~c"FACTORY_EVAL_CODEX_MODEL", false}
+             ]}
+
+          cloud ->
+            FactoryModels.prepare_cloud!(root, cloud, opts[:timeout])
+        end
+
+      {%{} = local, nil} ->
+        FactoryModels.prepare!(root, local)
+
+      {%{} = local, %{"label" => bound} = fallback} when is_binary(bound) ->
+        {state, env} = FactoryModels.prepare!(root, local, bound)
+        {Map.put(state, "fallback", fallback), env}
     end
   end
 
@@ -322,6 +357,8 @@ defmodule FactoryRun do
     unless outcome["issue_id"] == state["issue_id"] and outcome["outcome"] == "finished",
       do: raise("Worker outcome is missing, blocked, or failed; inspect the preserved run")
 
+    FactoryOps.grok_finished!(root, state, outcome)
+
     report = preserve_report!(root, state)
     encoded = JSON.encode!(report)
     review!(root)
@@ -388,6 +425,7 @@ defmodule FactoryRun do
       _ -> raise "Controller lock exists; reconcile processes before continuing"
     end
 
+    FactoryOps.grok_gate!(root, state)
     report = preserve_report!(root, state)
     path = Path.join(state["workspace"], ".factory-worker-proposals.json")
 
@@ -526,6 +564,7 @@ defmodule FactoryRun do
     diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
+    FactoryOps.grok_screen_text!(root, state, diff)
     digest = FactoryCommit.digest(diff)
 
     if report["status"] == "blocked" do
@@ -563,6 +602,7 @@ defmodule FactoryRun do
     diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
+    FactoryOps.grok_screen_text!(root, state, diff)
 
     resolution = %{
       "report_sha256" => hash(JSON.encode!(report)),
@@ -753,7 +793,7 @@ defmodule FactoryRun do
     )
   end
 
-  def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
+  def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [], grace \\ 5_000)
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
     log =
       case log_path do
@@ -780,8 +820,10 @@ defmodule FactoryRun do
       end
 
     try do
+      Process.put({__MODULE__, :grace}, grace)
       wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
     after
+      Process.delete({__MODULE__, :grace})
       if is_binary(log_path), do: File.close(log)
     end
   end
@@ -795,7 +837,7 @@ defmodule FactoryRun do
       receive do
         {^port, {:exit_status, _}} -> :ok
       after
-        5_000 -> :ok
+        Process.get({__MODULE__, :grace}, 5_000) -> :ok
       end
 
       raise "Run deadline exceeded; reconcile controller and worker processes before retrying"

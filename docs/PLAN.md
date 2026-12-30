@@ -13,10 +13,11 @@ Phases 0 and 1 are complete. The current scope is reliable daily operation on on
 ## Current status
 
 - A LaunchAgent [service](FACTORY-SERVICE.md) dispatches one `factory-run` issue at a time on this repository through pinned, patched Symphony and Codex.
-- Runs keep private file-based records. Uncertain failures hold the queue, and a hosted usage limit defers hosted work.
+- Runs keep private file-based records. Uncertain failures hold the queue, and a cloud usage limit defers cloud work or moves it to an optional [local fallback](decisions/0008-local-fallback.md).
 - The `factory` command covers status, logs, pause, release, retry, and publishing.
 - Opt-in [unattended delivery](decisions/0007-unattended-delivery.md) commits, opens a draft PR, waits for CI, and runs one independent review. Merging and repair stay manual.
 - A `model-` label selects a local Ollama model behind Codex ([ADR 0005](decisions/0005-harness-adapters.md)).
+- An opt-in [Grok adapter](decisions/0009-grok-adapter.md) runs workers and reviews on Grok. Its sandbox on macOS is weaker than the Codex one.
 - Container dispatch is disabled ([evidence](evidence/AS-136-container-containment.md)).
 
 ## Phase overview
@@ -90,7 +91,7 @@ Phase 4 begins with one controller and one remote runner. A Kubernetes Job per a
 
 Container spike (2026-12-22, pulled forward from Phase 4): Codex in a container with `danger-full-access` commits and pushes, where host `workspace-write` cannot. See [spike/container/README.md](../spike/container/README.md) and [ADR 0006](decisions/0006-worker-draft-publication.md). The spike does not prove egress control, scoped credentials, or a full container dispatch. Container dispatch remains disabled.
 
-Phase 5 adds bounded review/repair behavior before broader autonomy. One [independent review](INDEPENDENT-REVIEW.md) is implemented. Automatic repair is not. Human review precedes every merge. Any automatic merge policy requires separate explicit approval, GitHub-enforced checks and review rules, and evidence from the earlier phases. OpenCode, pi, OpenHands, multiple repositories, learning systems, and proactive task creation remain optional extensions.
+Phase 5 adds bounded review/repair behavior before broader autonomy. One [independent review](INDEPENDENT-REVIEW.md) and a second harness, [Grok](decisions/0009-grok-adapter.md), are implemented. Automatic repair is not. Human review precedes every merge. Any automatic merge policy requires separate explicit approval, GitHub-enforced checks and review rules, and evidence from the earlier phases. OpenCode, pi, OpenHands, multiple repositories, learning systems, and proactive task creation remain optional extensions.
 
 ## Non-goals
 

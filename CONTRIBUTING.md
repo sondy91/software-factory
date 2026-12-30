@@ -41,7 +41,7 @@ CI provisions exact versions with the SHA-pinned setup-beam action on Ubuntu 24.
 then runs the standalone and [console checks](console/README.md#checks) on every PR and push to main.
 
 The tests use temporary local Git repositories, mocked command runners, and fake
-GitHub/Codex CLIs. Continuation tests launch a real local child process with a
+GitHub/Codex/Grok CLIs. Continuation tests launch a real local child process with a
 fixed fake harness; they do not call a model or prove OS sandbox isolation. The
 runner restricts Git to file transport, ignores global/system Git configuration, and sets npm offline mode. Tests require Git and npm but no service
 credentials or network access; tool installation in CI requires network access.
@@ -78,6 +78,6 @@ Cover new Elixir behavior with ExUnit tests in `scripts/*_test.exs`. When Go cod
 
 Each runtime phase should record the exact revision and tool versions, commands, expected/observed results, failure behavior, resource measurements, and a conclusion against its exit gate. Store sanitized reports in `docs/evidence/`. Keep raw logs, workspaces, artifacts, and credentials outside version control.
 
-Planning authorization does not authorize provisioning, paid services, real autonomous runs, or unattended repository writes. Runs preserve the user's push-confirmation rule unless a specific run is explicitly authorized in advance or the operator enabled unattended delivery under [ADR 0007](docs/decisions/0007-unattended-delivery.md). Changes to the worker sandbox, delivery screening, or review gates must update that ADR.
+Planning authorization does not authorize provisioning, paid services, real autonomous runs, or unattended repository writes. Runs preserve the user's push-confirmation rule unless a specific run is explicitly authorized in advance or the operator enabled unattended delivery under [ADR 0007](docs/decisions/0007-unattended-delivery.md). Changes to the worker sandbox, delivery screening, or review gates must update that ADR. A new cloud harness needs a usage reader and a limit signal under [ADR 0008](docs/decisions/0008-local-fallback.md). Changes to the Grok adapter or its sandbox must update [ADR 0009](docs/decisions/0009-grok-adapter.md) and repeat its probe.
 
 UI mockups follow the user's Excalidraw workflow. Architecture and flow diagrams use Mermaid and are committed alongside their explanatory documents.

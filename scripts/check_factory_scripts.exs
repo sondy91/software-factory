@@ -4,6 +4,9 @@ System.put_env("GIT_ALLOW_PROTOCOL", "file")
 System.put_env("GIT_CONFIG_GLOBAL", "/dev/null")
 System.put_env("GIT_CONFIG_NOSYSTEM", "1")
 System.put_env("npm_config_offline", "true")
+# Keep the operator's model settings out of the tests.
+System.put_env("FACTORY_MODELS_FILE", "/nonexistent/factory-models.json")
+System.delete_env("FACTORY_SIMULATE_EXHAUSTED")
 
 {_, diagnostics} =
   Code.with_diagnostics([log: true], fn ->

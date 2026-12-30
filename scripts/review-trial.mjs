@@ -1,4 +1,4 @@
-// Qualify a local reviewer: it must pass a correct change and reject a wrong one.
+// Qualify a reviewer: it must pass a correct change and reject a wrong one.
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { controllerInput, reviewRound } from "./review-loop.mjs";
@@ -30,7 +30,7 @@ const bad = diff([
   "}",
 ]);
 
-export async function trial(model, run = reviewSession) {
+export async function trial(model, run = reviewSession, harness) {
   const judge = async (change) => {
     const input = controllerInput({
       base: "a".repeat(40),
@@ -44,6 +44,7 @@ export async function trial(model, run = reviewSession) {
     const state = {
       issue: "AS-0",
       reviewer: model,
+      ...(harness ? { harness } : {}),
       rounds: [],
       limit: 1,
       budget: 400000,
@@ -60,10 +61,11 @@ export async function trial(model, run = reviewSession) {
     if (rejected === "pass") return { passed: false, reason: "it passed a wrong change" };
     return { passed: true, reason: null };
   } catch (error) {
-    return { passed: false, reason: error.message };
+    return { passed: false, reason: error.detail || error.message };
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  console.log(JSON.stringify(await trial(process.argv[2])));
+  const harness = process.env.FACTORY_REVIEW_HARNESS === "grok" ? "grok" : undefined;
+  console.log(JSON.stringify(await trial(process.argv[2], reviewSession, harness)));
 }

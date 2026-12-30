@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { grokSecrets, leaks } from "./grok-session.mjs";
 import { controllerInput, sensitiveDiff } from "./review-loop.mjs";
 
 export const LIMITS = { bytes: 100_000, files: 20, lines: 2000 };
@@ -24,7 +25,7 @@ const protectedPaths = [
   ],
   [
     "agent instructions",
-    /(^|\/)(agents|agent|claude|gemini|soul)\.md$|(^|\/)\.(codex|claude|cursor|agents|grok)\/|(^|\/)(\.cursorrules|\.mcp\.json)$/,
+    /(^|\/)(agents|agent|claude|gemini|soul|grok)(\.(local|override))?\.md$|(^|\/)\.(codex|claude|claude-plugin|cursor|cursor-plugin|agents|grok|grok-plugin)\/|(^|\/)(\.cursor(rules|ignore|indexingignore)|\.grokignore|\.mcp\.json|\.lsp\.json)$/,
   ],
   ["evaluation setup", /^eval\//],
   ["factory gate scripts", /^scripts\//],
@@ -74,7 +75,10 @@ export function scanSecrets(content) {
   }
 }
 
-function knownSecrets(env = process.env) {
+const grokLogin = (env = process.env) =>
+  env.HOME ? grokSecrets(join(env.HOME, ".software-factory/grok")) : [];
+
+export function knownSecrets(env = process.env) {
   const values = [env.LINEAR_API_KEY];
   try {
     const auth = JSON.parse(readFileSync(join(env.CODEX_HOME, "auth.json"), "utf8"));
@@ -86,7 +90,8 @@ function knownSecrets(env = process.env) {
   // A distinctive slice also catches a partially copied credential.
   return values
     .filter((v) => typeof v === "string" && v.length >= 20)
-    .flatMap((v) => [v, v.slice(-20)]);
+    .flatMap((v) => [v, v.slice(-20)])
+    .concat(grokLogin(env));
 }
 
 // Returns null when the diff may be published unattended, or the reason to park.
@@ -131,10 +136,12 @@ export function screen(raw, { scan = scanSecrets, secrets = knownSecrets() } = {
   return scan(added + "\n");
 }
 
-export function prepareInput(root, { criteria, builder, model }) {
+export function prepareInput(root, { criteria, builder, model }, secrets = grokLogin()) {
   const meta = JSON.parse(readFileSync(join(root, "run.json"), "utf8"));
   const { commit } = JSON.parse(readFileSync(join(root, "commit.json"), "utf8"));
   const report = JSON.parse(readFileSync(join(root, "report.json"), "utf8"));
+  if (leaks(JSON.stringify(report), secrets))
+    throw Error("The worker report contains a factory credential");
   const files = execFileSync(
     "git",
     [
