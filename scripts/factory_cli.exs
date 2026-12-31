@@ -29,6 +29,8 @@ defmodule FactoryCLI do
     models              Models, cloud usage, and the local fallback
     models trial [NAME] Qualify a reviewer
     help [command]      Show this help, or help for one command
+    --version | -v      Print the executing revision and service release
+    version             Print the executing revision and service release
 
   Examples:
     factory status        Check whether the factory is polling, what it last
@@ -36,13 +38,15 @@ defmodule FactoryCLI do
     factory run AS-123    Request an immediate run for one issue. This is
                           distinct from automatic pickup, which polls about
                           once a minute while the service is resumed.
+    factory --version     Show the executing revision and whether it
+                          matches the active service release.
 
   Help: run "factory --help", "factory help", or "factory <command> --help".
   Help works when the service is stopped or credentials are absent, exits
   successfully, and performs no factory actions.
   """
 
-  @commands ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models help)
+  @commands ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models version help)
 
   @command_help %{
     "status" => """
@@ -199,6 +203,21 @@ defmodule FactoryCLI do
     Flags: --help, -h (show this help; no factory action is taken).
     Note: Help works when the service is stopped or credentials are absent,
       exits successfully, and performs no factory actions.
+    """,
+    "version" => """
+    Usage: factory --version | factory -v | factory version [--help]
+
+    Purpose: Print the full and short SHA of the revision this command is
+      executing, and the active service release (and previous release, when
+      recorded), stating whether they match.
+    Arguments: none.
+    Flags: --version, -v (print the version; no factory action is taken).
+    Note: Version is local and side-effect-free. It needs no service,
+      credentials, or network, and works when the service is stopped or not
+      installed or FACTORY_HOME points at a checkout. The SHA is the
+      version; there are no release tags or semver values. When no
+      current.json is recorded, it reports that no active release is
+      recorded.
     """
   }
 
@@ -209,10 +228,36 @@ defmodule FactoryCLI do
     %{
       queue: Path.join(state, "queue"),
       service: service,
+      home: Path.dirname(__DIR__),
       config: FactoryOps.read(Path.join(service, "service.json")) || %{},
       ask: &IO.gets/1
     }
   end
+
+  def executing_sha(ctx) when is_map(ctx) do
+    case ctx[:executing_sha] do
+      sha when is_binary(sha) -> sha
+      _ -> git_head(ctx[:home] || Path.dirname(__DIR__))
+    end
+  end
+
+  defp git_head(home) do
+    case System.cmd("git", ["-C", home, "rev-parse", "HEAD"], stderr_to_stdout: true) do
+      {out, 0} ->
+        sha = String.trim(out)
+        if Regex.match?(~r/\A[0-9a-f]{40}\z/, sha), do: sha, else: nil
+
+      _ ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp sha_text(sha) when is_binary(sha) and byte_size(sha) >= 8,
+    do: "#{sha} (#{String.slice(sha, 0, 8)})"
+
+  defp sha_text(_), do: "unknown"
 
   def main([], _ctx), do: IO.write(@help)
 
@@ -221,6 +266,15 @@ defmodule FactoryCLI do
       [] when flag == "help" and rest != [] -> IO.write(help_text(["help"]))
       [] -> IO.write(@help)
       topic -> IO.write(help_text(topic))
+    end
+  end
+
+  def main([flag | rest], ctx) when flag in ["--version", "-v", "version"] do
+    case rest do
+      [] -> dispatch([flag], ctx)
+      ["--help" | _] -> IO.write(help_text(["version"]))
+      ["-h" | _] -> IO.write(help_text(["version"]))
+      _ -> raise "Usage: factory #{flag} (takes no arguments)"
     end
   end
 
@@ -268,12 +322,46 @@ defmodule FactoryCLI do
               ["resume"],
               ["models"],
               ["models", "trial"],
+              ["version"],
               ["help"]
             ] do
     @command_help[Enum.join(topic, " ")]
   end
 
   defp help_text([topic | _]), do: raise("Unknown command #{topic}.\n\n" <> @help)
+
+  def dispatch([flag], ctx) when flag in ["--version", "-v", "version"] do
+    executing = executing_sha(ctx)
+    current = FactoryOps.read(Path.join(ctx.service, "current.json")) || %{}
+    active = current["sha"]
+
+    IO.puts("Version: #{sha_text(executing)}")
+
+    if is_binary(active) and active != "" do
+      IO.puts("Service release: #{sha_text(active)}")
+      previous = current["previous"]
+
+      IO.puts(
+        "Previous release: #{if is_binary(previous) and previous != "", do: sha_text(previous), else: "none recorded"}"
+      )
+
+      match =
+        cond do
+          is_nil(executing) -> "unknown (executing revision could not be determined)"
+          executing == active -> "matches the active service release"
+          true -> "does not match the active service release"
+        end
+
+      IO.puts("Match: #{match}")
+    else
+      IO.puts("Service release: no active release recorded (not installed)")
+      IO.puts("Previous release: none recorded")
+    end
+  end
+
+  def dispatch([flag, _extra | _], _ctx) when flag in ["--version", "-v", "version"] do
+    raise "Usage: factory #{flag} (takes no arguments)"
+  end
 
   def dispatch(["status"], ctx) do
     status = FactoryOps.read(Path.join(ctx.service, "status.json")) || %{}
@@ -294,12 +382,33 @@ defmodule FactoryCLI do
       end
 
     line("Service", state)
-    if current["sha"], do: line("Release", String.slice(current["sha"], 0, 8))
+
+    if is_binary(current["sha"]) and current["sha"] != "",
+      do: line("Release", sha_text(current["sha"]))
+
+    if is_binary(current["previous"]) and current["previous"] != "",
+      do: line("Previous", sha_text(current["previous"]))
+
     if status["time"], do: line("Last poll", when_text(status["time"]))
     if status["message"] && !held, do: line("Message", named.(status["message"]))
 
-    if match?(%{"result" => "failed"}, status["update"]),
-      do: line("Update", status["update"]["error"])
+    case status["update"] do
+      %{"result" => "failed"} = update ->
+        line("Update", update["error"] || "failed")
+
+      %{"result" => result} = update when is_binary(result) ->
+        detail =
+          cond do
+            is_binary(update["target"]) -> " (target #{sha_text(update["target"])})"
+            is_binary(update["error"]) -> ": #{update["error"]}"
+            true -> ""
+          end
+
+        line("Update", result <> detail)
+
+      _ ->
+        :ok
+    end
 
     case usage_lines(ctx) do
       [] ->

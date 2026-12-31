@@ -28,8 +28,89 @@ defmodule FactoryCLITest do
           ~w(status doctor queue check run runs show logs pause resume release retry publish),
         do: assert(help =~ command)
 
+    assert help =~ "--version"
+    assert cli(ctx, ["--help"]) =~ "--version"
+    assert cli(ctx, ["version", "--help"]) =~ "Usage: factory --version"
+    assert cli(ctx, ["help", "version"]) =~ "no active release"
+
     assert_raise RuntimeError, ~r/Unknown command/, fn -> FactoryCLI.main(["merge"], ctx) end
     assert_raise RuntimeError, ~r/AS-123/, fn -> FactoryCLI.main(["show", "../x"], ctx) end
+  end
+
+  test "version reports full and short executing SHA and a matching service release", %{ctx: ctx} do
+    executing = String.duplicate("a", 40)
+    previous = String.duplicate("b", 40)
+
+    FactoryOps.write!(
+      Path.join(ctx.service, "current.json"),
+      %{"sha" => executing, "previous" => previous}
+    )
+
+    ctx = Map.put(ctx, :executing_sha, executing)
+
+    for args <- [["--version"], ["-v"], ["version"]] do
+      output = cli(ctx, args)
+      assert output =~ executing
+      assert output =~ String.slice(executing, 0, 8)
+      assert output =~ "Service release: #{executing} (#{String.slice(executing, 0, 8)})"
+      assert output =~ previous
+      assert output =~ "matches the active service release"
+    end
+  end
+
+  test "version flags a mismatch with the active service release", %{ctx: ctx} do
+    executing = String.duplicate("c", 40)
+    active = String.duplicate("d", 40)
+
+    FactoryOps.write!(
+      Path.join(ctx.service, "current.json"),
+      %{"sha" => active, "previous" => String.duplicate("e", 40)}
+    )
+
+    output = cli(Map.put(ctx, :executing_sha, executing), ["--version"])
+    assert output =~ executing
+    assert output =~ active
+    assert output =~ "does not match the active service release"
+  end
+
+  test "version works with no current.json and reports no active release", %{ctx: ctx} do
+    executing = String.duplicate("f", 40)
+    output = cli(Map.put(ctx, :executing_sha, executing), ["--version"])
+    assert output =~ executing
+    assert output =~ String.slice(executing, 0, 8)
+    assert output =~ "no active release recorded"
+    assert output =~ "not installed"
+  end
+
+  test "version rejects extra arguments", %{ctx: ctx} do
+    for args <- [["--version", "extra"], ["-v", "extra"], ["version", "extra"]] do
+      assert_raise RuntimeError, ~r/takes no arguments/, fn -> FactoryCLI.main(args, ctx) end
+    end
+  end
+
+  test "status shows full release, previous, and last update result", %{ctx: ctx} do
+    active = String.duplicate("1", 40)
+    previous = String.duplicate("2", 40)
+
+    FactoryOps.write!(
+      Path.join(ctx.service, "current.json"),
+      %{"sha" => active, "previous" => previous}
+    )
+
+    FactoryOps.write!(
+      Path.join(ctx.service, "status.json"),
+      %{
+        "phase" => "idle",
+        "time" => "2026-01-02T03:04:05Z",
+        "update" => %{"result" => "promoted", "target" => active}
+      }
+    )
+
+    status = cli(%{ctx | config: %{"x" => 1}}, ["status"])
+    assert status =~ active
+    assert status =~ String.slice(active, 0, 8)
+    assert status =~ previous
+    assert status =~ "promoted"
   end
 
   test "top-level help lists commands and examples without touching the service", %{ctx: ctx} do

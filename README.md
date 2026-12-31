@@ -27,6 +27,7 @@ factory queue         # what runs next, and why other issues wait
 factory runs          # recent runs
 factory show AS-123   # details and the next step for one run
 factory logs AS-123   # what the worker did
+factory --version     # executing revision vs. active service release
 ```
 
 You get a macOS notification when a run finishes, parks, or holds the queue.
