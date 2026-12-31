@@ -4,7 +4,7 @@ set -euo pipefail
 factory_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$factory_root/scripts/factory_claim.sh"
 pi_package=${1:-/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent}
-model=qwen4-pi:175k
+model=qwen4:35b-155k
 [[ $pi_package == /* && $pi_package != *,* && -f "$pi_package/dist/bundle/cli.js" ]] || {
   echo 'Provide an absolute Pi package directory without commas' >&2; exit 2;
 }
