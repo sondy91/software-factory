@@ -15,6 +15,8 @@
 *.sqlite-*
 
 # Build outputs
+# BEAM crash dumps must never dirty a checkout (factory_service.sh redirects them)
+erl_crash.dump
 /_build/
 /deps/
 /bin/

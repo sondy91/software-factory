@@ -365,7 +365,14 @@ defmodule FactoryService do
       unless match?({:ok, %{type: :directory}}, File.lstat(path)) and
                git!(path, ["rev-parse", "--show-toplevel", "HEAD"], "Checkout unavailable") ==
                  path <> "\n" <> sha and
-               git!(path, ["status", "--porcelain"], "Cannot verify checkout") == "",
+               git!(
+                 path,
+                 ["status", "--porcelain", "--", ".", ":(exclude)erl_crash.dump"],
+                 "Cannot verify checkout"
+               ) == "",
+             # A stray BEAM crash dump is runtime debris, not a checkout
+             # change: it must not wedge every later tick (factory_service.sh
+             # redirects dumps to the service root; ignore any that slip in).
              do: raise("Release checkout must be clean and checked out at #{sha}")
 
       path
