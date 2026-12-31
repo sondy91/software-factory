@@ -36,7 +36,7 @@ You get a macOS notification when a run finishes, parks, or holds the queue.
 | You see                           | Do this                                                                                                                            |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `in review`                       | Read the PR and merge it on GitHub.                                                                                                |
-| `ready to publish`                | `factory publish AS-123` shows the diff and asks before committing, pushing, and reviewing.                                        |
+| `ready to publish`                | `factory publish AS-123` shows the diff and asks before committing, pushing, and starting review and repair.                       |
 | `committed`                       | `factory publish AS-123` picks up where publishing stopped.                                                                        |
 | `parked` before a PR exists       | Read `factory show AS-123`. Then `factory publish AS-123` to publish by hand, or `factory retry AS-123`.                           |
 | `parked` with a PR                | Fix and merge the PR on GitHub yourself, or close it. If no review ran, `factory publish AS-123` tries again.                      |
@@ -60,6 +60,7 @@ factory resume
 
 - The repository is public. The commit title comes from the issue title, and the worker can put issue content in its changes.
 - With automatic delivery, changes to CI, hooks, dependencies, `AGENTS.md`, `eval/`, and `scripts/` wait for you to publish them.
+- With automatic delivery, the factory [repairs review findings](docs/INDEPENDENT-REVIEW.md#automatic-repair) for up to three review rounds. Leftover findings go to a new Backlog issue for you to schedule.
 - Automatic delivery stops picking up work while three factory PRs are open.
 - Avoid merging into `main` while a run is in flight. The factory stops delivering a run once its base moves.
 - A Grok worker is less confined than a Codex worker. See its [measured exposure](docs/decisions/0009-grok-adapter.md#measured-exposure).

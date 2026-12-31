@@ -16,7 +16,7 @@ A cloud usage limit used to stop all cloud work until the reset. Local Ollama mo
 4. **Move straight to the local model.** Issues labeled for a local model stay on it. The controller never edits labels and binds the label the issue carried. If the local model is unavailable, the work waits with a visible reason.
 5. **One choice per attempt.** `run.json` records the original harness, the reason, and the reset time. Later attempts return to the cloud after the reset.
 6. **An interrupted run restarts clean.** After a confirmed limit, the controller verifies that the worker stopped cleanly, no process or controller lock remains, and nothing was committed or published. It keeps the partial attempt in its own folder, requeues the issue, and pins the next attempt to the local model. Any doubt holds the queue. A failed local attempt also holds the queue.
-7. **Reviews follow the same rule.** The local reviewer needs its own passing trial. If a cloud review process exits without a result before any verdict and a fresh reading confirms the limit, the ledger keeps that attempt and its usage and switches once to the local reviewer. Timeouts and all other failures stop the ledger.
+7. **Reviews follow the same rule.** The local reviewer needs its own passing trial. If a cloud review process exits without a result before any verdict and a fresh reading confirms the limit, the ledger keeps that attempt and its usage and switches once to the local reviewer. Timeouts and all other failures stop the ledger. During [automatic repair](0010-automatic-repair.md), a cloud reviewer out of usage between rounds may use that same single switch. A limit that interrupts a repair worker or a later review ends the loop.
 
 ```mermaid
 flowchart LR

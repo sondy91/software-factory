@@ -1,0 +1,12 @@
+flowchart LR
+    Review["Review round"] -->|clean pass| Ready["Ready PR, In Review"]
+    Review -->|pass with optional findings| Followup["Follow-up issue and comment"]
+    Review -->|blockers, rounds left| Repair["Repair worker in a clone"]
+    Review -->|blockers after round 3| Followup
+    Repair -->|fix| Push["Screen, commit, push, CI"]
+    Repair -->|no usable fix| Followup
+    Repair -->|flagged or unsafe| Park["Park for operator"]
+    Push -->|CI passed| Review
+    Push -->|CI failed| Park
+    Followup -->|passed| Ready
+    Followup -->|blockers| Park

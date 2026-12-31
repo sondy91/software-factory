@@ -7,8 +7,8 @@ A separate Codex or Grok session checks the committed diff against each acceptan
 Automatic delivery does this for you. Otherwise:
 
 1. Run `factory publish AS-123` and approve the commit and the push.
-2. Answer yes when asked to wait for CI and run independent review.
-3. The command waits for CI, runs one review, and posts the result to Linear. On a pass it marks the PR ready.
+2. Answer yes when asked to wait for CI, review, and repair.
+3. The command waits for CI, runs a review, and posts the result to Linear. It repairs blocking findings as described [below](#automatic-repair). On a pass it marks the PR ready.
 
 The factory gives the reviewer the exact criteria, the changed files, the CI result, and the worker's report marked untrusted. The reviewer must verify every criterion and cite a changed file for each.
 
@@ -40,13 +40,25 @@ The PR is then ready for you to merge.
 
 ## Read the verdict
 
-| Verdict  | Meaning                                              | Next step                                                                                          |
-| -------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `pass`   | Every criterion is verified and nothing blocks.      | Review and merge the PR.                                                                           |
-| `repair` | A defect needs fixing.                               | Fix it on the PR branch and finish on GitHub, or run a [manual repair round](#run-a-manual-round). |
-| `hold`   | The reviewer could not decide, or the review failed. | Read `factory show AS-123`.                                                                        |
+| Verdict  | Meaning                                              | Next step                                                                                                                                    |
+| -------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pass`   | Every criterion is verified and nothing blocks.      | Review and merge the PR.                                                                                                                     |
+| `repair` | A defect needs fixing.                               | The factory repairs it. If the run parks, fix it on the PR branch and finish on GitHub, or run a [manual repair round](#run-a-manual-round). |
+| `hold`   | The reviewer could not decide, or the review failed. | Read `factory show AS-123`.                                                                                                                  |
 
 Critical and high findings block. So does any defect, including an unmet criterion. Optional suggestions stay visible and do not block.
+
+## Automatic repair
+
+Automatic delivery, and a review started by `factory publish`, run up to three rounds.
+
+1. After a `repair` verdict, a worker fixes the blocking findings in the same sandbox, on the same model or the local fallback.
+2. The factory screens the fix, commits it, pushes it to the same draft PR, waits for CI, and reviews the whole change again.
+3. The loop ends on a pass or after the third round.
+
+If findings remain, the factory creates one follow-up issue in Backlog without the `factory-run` label and comments on the original issue with the findings and a link. After a pass the PR is still marked ready. With blockers left, the PR stays a draft and the run parks. Merge or fix that draft before you hand its follow-up to the factory, because the follow-up describes code that is not on `main` yet.
+
+The loop also ends early, with a follow-up, when the worker produces no usable fix or no worker is available for a day. A repair that touches protected paths or fails screening parks the run, and so does failed CI. [ADR 0010](decisions/0010-automatic-repair.md) has the full rules.
 
 ## Write criteria the reviewer accepts
 
@@ -61,14 +73,14 @@ Hosted Codex reviews by default. Set `"codex": { "reviewer": "gpt-6.2-sol" }` in
 
 ## Run a manual round
 
-Use this for repair rounds or when you want to supply measured evidence. Run it from a trusted checkout with `CODEX_HOME` and `LINEAR_API_KEY` set. `factory show AS-123` prints the run folder.
+Use this to repair a parked run yourself or when you want to supply measured evidence. Run it from a trusted checkout with `CODEX_HOME` and `LINEAR_API_KEY` set. `factory show AS-123` prints the run folder.
 
 1. Keep the PR in draft. After a repair verdict, commit the fix in the run's workspace and push it to the same branch.
 2. Write `review-input.json` in the run folder using the [manual format](REVIEW-REFERENCE.md). If the factory created the file, keep `base`, `builder`, `model`, and `criteria`, remove `controller`, and replace `head` and `evidence`.
 3. Add an `answers` entry per blocker, such as `{"F1":{"target":"run.json","response":"Guarded dispatch.count against missing run.json","expected":"If run.json is absent the dispatch count is zero [dispatch.count=0]","dispute":false,"check":"node --test","result":"With run.json absent the dispatch count was zero [dispatch.count=0]"}}`.
 4. Run `node scripts/review-loop.mjs run <run>` and read the preview. For a first round on a chosen Codex model, prefix the command with `FACTORY_REVIEWER_MODEL=<model>`. Later rounds keep the recorded model. If Grok reviewed the earlier round, confirm with `factory models` that Grok has usage left, because a manual round does not check it. Then prefix the command with `FACTORY_REVIEW_HARNESS=grok FACTORY_REVIEWER_MODEL=grok-4.7`. Then run `node scripts/review-loop.mjs post <run> <approval>`. Repeat from step 1 for another round.
-5. After a pass on the original commit, run `elixir scripts/factory_run.exs sync-review --root <run>`. After a repair commit, mark the PR ready and move the issue yourself.
+5. After a pass on the original commit, run `elixir scripts/factory_run.exs sync-review --root <run>`. The same command works after a pass on the last automatic repair commit. After a commit you made yourself, mark the PR ready and move the issue yourself.
 
 ## Limits and recovery
 
-A review stops after 8 rounds, 24 hours, or 400,000 tokens. One call gets 4 minutes, or 30 with a local reviewer. History lives in `independent-review.json`. Never delete it to clear findings. The [reference](REVIEW-REFERENCE.md#holds-and-recovery) covers continuing a stopped review and reconciling an interrupted one.
+Automatic repair stops after 3 rounds. Any review stops after 8 rounds, 24 hours, or 400,000 tokens, and each later automatic round gets a fresh 24 hours. One call gets 4 minutes, or 30 with a local reviewer. History lives in `independent-review.json`. Never delete it to clear findings. The [reference](REVIEW-REFERENCE.md#holds-and-recovery) covers continuing a stopped review and reconciling an interrupted one.

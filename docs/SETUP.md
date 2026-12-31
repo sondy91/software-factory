@@ -43,7 +43,7 @@ install -m 600 /dev/null ~/.software-factory/linear-key
 "${EDITOR:-vi}" ~/.software-factory/linear-key
 ```
 
-The Linear key needs read and write access to team AS. To use a separate writer key, store it in the login Keychain as `software-factory-linear-write` under your macOS username. Keep the dedicated Codex home free of other tools and credentials, and never put keys in the repository or an issue.
+The Linear key needs read and write access to team AS, including permission to create issues for [automatic repair](INDEPENDENT-REVIEW.md#automatic-repair). To use a separate writer key, store it in the login Keychain as `software-factory-linear-write` under your macOS username. Keep the dedicated Codex home free of other tools and credentials, and never put keys in the repository or an issue.
 
 To choose the Codex models, add a `"codex"` block at the top level of `~/.software-factory/models.json`. Create the file if you have none:
 
@@ -78,7 +78,7 @@ Write `service.json` in that directory with absolute paths, then `chmod 600` it:
 
 Two optional settings, both off by default:
 
-- `"auto_deliver": true` lets the service commit, open a draft PR, run independent review, and mark the PR ready. Read [ADR 0007](decisions/0007-unattended-delivery.md) first, especially the remaining exposure.
+- `"auto_deliver": true` lets the service commit, open a draft PR, run independent review, repair findings for up to three rounds, file leftovers as a Backlog issue, and mark the PR ready. Read [ADR 0007](decisions/0007-unattended-delivery.md) and [ADR 0010](decisions/0010-automatic-repair.md) first, especially the remaining exposure.
 - `"cleanup_after_merge": true` retires the workspace of merged runs. See [cleanup](FACTORY-SERVICE.md#clean-up-merged-runs).
 
 Save this as `~/Library/LaunchAgents/com.sondy91.software-factory.plist` with your own path:
