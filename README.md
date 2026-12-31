@@ -33,19 +33,19 @@ You get a macOS notification when a run finishes, parks, or holds the queue.
 
 ## 3. Handle the outcome
 
-| You see                           | Do this                                                                                                                            |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `in review`                       | Read the PR and merge it on GitHub.                                                                                                |
-| `ready to publish`                | `factory publish AS-123` shows the diff and asks before committing, pushing, and starting review and repair.                       |
-| `committed`                       | `factory publish AS-123` picks up where publishing stopped.                                                                        |
-| `parked` before a PR exists       | Read `factory show AS-123`. Then `factory publish AS-123` to publish by hand, or `factory retry AS-123`.                           |
-| `parked` with a PR                | Fix and merge the PR on GitHub yourself, or close it. If no review ran, `factory publish AS-123` tries again.                      |
-| `parked (worker needs input)`     | Read `factory show AS-123`, fix the issue or setup, then `factory retry AS-123`.                                                   |
-| `HELD`                            | Read `factory show AS-123` and `factory logs AS-123`. Then `factory release` and, if you want another try, `factory retry AS-123`. |
-| `Hosted deferred until ...`       | Nothing. Codex hit its usage limit and resumes after the reset. Local models keep running.                                         |
-| `Grok ... out of usage until ...` | Nothing. Grok reached its cutoff. Without a fallback, Grok work waits for the reset.                                               |
-| `Fallback ... covers ...`         | Nothing. The local fallback runs cloud work until usage resets. If usage is unknown, check the cloud login with `factory doctor`.  |
-| Nothing happens                   | `factory check AS-123`, then `factory doctor`.                                                                                     |
+| You see                           | Do this                                                                                                                                                                                 |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `in review`                       | Read the PR and merge it on GitHub.                                                                                                                                                     |
+| `ready to publish`                | `factory publish AS-123` shows the diff, runs checks without the factory delivery settings, prints a short result, and asks before committing, pushing, and starting review and repair. |
+| `committed`                       | `factory publish AS-123` picks up where publishing stopped.                                                                                                                             |
+| `parked` before a PR exists       | Read `factory show AS-123`. Then `factory publish AS-123` to publish by hand, or `factory retry AS-123`.                                                                                |
+| `parked` with a PR                | Fix and merge the PR on GitHub yourself, or close it. If no review ran, `factory publish AS-123` tries again.                                                                           |
+| `parked (worker needs input)`     | Read `factory show AS-123`, fix the issue or setup, then `factory retry AS-123`.                                                                                                        |
+| `HELD`                            | Read `factory show AS-123` and `factory logs AS-123`. Then `factory release` and, if you want another try, `factory retry AS-123`.                                                      |
+| `Hosted deferred until ...`       | Nothing. Codex hit its usage limit and resumes after the reset. Local models keep running.                                                                                              |
+| `Grok ... out of usage until ...` | Nothing. Grok reached its cutoff. Without a fallback, Grok work waits for the reset.                                                                                                    |
+| `Fallback ... covers ...`         | Nothing. The local fallback runs cloud work until usage resets. If usage is unknown, check the cloud login with `factory doctor`.                                                       |
+| Nothing happens                   | `factory check AS-123`, then `factory doctor`.                                                                                                                                          |
 
 `factory retry` works only before a PR exists. After that, open a new issue. If the service is running, a retried issue starts on the next poll.
 

@@ -21,7 +21,18 @@ defmodule FactoryCommit do
       do: raise("Provide a reviewed SHA-256 and conventional commit message")
 
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
-    run!("npm", ["run", "qa"], cd: workspace, into: IO.stream(:stdio, :line))
+
+    try do
+      qa!(workspace)
+    rescue
+      error in RuntimeError ->
+        message = Exception.message(error)
+
+        if String.starts_with?(message, "npm failed"),
+          do: raise(message <> "; the commit was not created"),
+          else: reraise(error, __STACKTRACE__)
+    end
+
     verify_digest!(preview!(workspace, issue, base, mirror), digest)
     record!(workspace, digest, ["commit", "-m", message])
   end
@@ -286,6 +297,50 @@ defmodule FactoryCommit do
       {_, status} ->
         raise "#{command} failed with exit #{status}; inspect the workspace before retrying"
     end
+  end
+
+  # Manual publish sets delivery and credential variables on the CLI process.
+  # Candidate checks must not inherit them, and the operator should see the
+  # result rather than the full test log.
+  def qa!(workspace) do
+    IO.puts("Running npm run qa...")
+
+    {output, status} =
+      System.cmd("npm", ["run", "qa"],
+        cd: workspace,
+        stderr_to_stdout: true,
+        env: [
+          {"LINEAR_API_KEY", nil},
+          {"CODEX_HOME", nil},
+          {"FACTORY_AUTO_DELIVER", nil}
+        ]
+      )
+
+    if status == 0 do
+      IO.puts(qa_passed(output))
+    else
+      IO.write(qa_failure(output))
+      raise "npm failed with exit #{status}; quality checks failed"
+    end
+  end
+
+  defp qa_passed(output) do
+    case Regex.run(~r/ℹ tests (\d+)/, output) do
+      [_, count] -> "npm run qa passed (#{count} tests)."
+      _ -> "npm run qa passed."
+    end
+  end
+
+  defp qa_failure(output) do
+    text = String.trim(output)
+
+    excerpt =
+      case String.split(text, "\n✖ failing tests:") do
+        [_only] -> text |> String.split("\n") |> Enum.take(-40) |> Enum.join("\n")
+        parts -> "✖ failing tests:" <> List.last(parts)
+      end
+
+    if excerpt == "", do: "npm run qa failed with no output.\n", else: excerpt <> "\n"
   end
 end
 

@@ -193,12 +193,68 @@ defmodule FactoryCommitTest do
 
   @tag :fail_qa
   test "does not stage or commit when QA fails", c do
-    assert_raise RuntimeError, ~r/npm failed/, fn ->
-      FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
-    end
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        assert_raise RuntimeError, ~r/npm failed.*commit was not created/, fn ->
+          FactoryCommit.commit!(c.root, @issue, c.base, c.digest, "docs: improve instructions")
+        end
+      end)
 
+    assert output =~ "Running npm run qa..."
+    assert output =~ "exit 1"
     assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
+  end
+
+  test "manual QA ignores factory delivery settings and prints a short result" do
+    {root, base, digest} =
+      fixture(
+        "node -e \"const bad=['FACTORY_AUTO_DELIVER','LINEAR_API_KEY','CODEX_HOME'].filter(k=>process.env[k]); if(bad.length){console.error(bad.join(',')); process.exit(2)} console.log('✔ every passing test'); console.log('ℹ tests 98'); console.log('ℹ pass 98')\""
+      )
+
+    previous =
+      for key <- ~w(FACTORY_AUTO_DELIVER LINEAR_API_KEY CODEX_HOME),
+          do: {key, System.get_env(key)}
+
+    on_exit(fn ->
+      for {key, value} <- previous do
+        if value, do: System.put_env(key, value), else: System.delete_env(key)
+      end
+    end)
+
+    System.put_env("FACTORY_AUTO_DELIVER", "1")
+    System.put_env("LINEAR_API_KEY", "fixture-key")
+    System.put_env("CODEX_HOME", "/tmp/factory-codex")
+
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        FactoryCommit.commit!(root, @issue, base, digest, "docs: improve instructions")
+      end)
+
+    assert output =~ "Running npm run qa..."
+    assert output =~ "npm run qa passed (98 tests)."
+    refute output =~ "every passing test"
+    assert String.trim(git(root, ["rev-parse", "HEAD"])) != base
+  end
+
+  test "failed QA prints the failing checks and leaves the workspace uncommitted" do
+    {root, base, digest} =
+      fixture(
+        "node -e \"console.log('✔ quiet pass'); console.log('✖ failing tests:'); console.log('✖ sample check failed'); process.exit(1)\""
+      )
+
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        assert_raise RuntimeError, ~r/npm failed.*commit was not created/, fn ->
+          FactoryCommit.commit!(root, @issue, base, digest, "docs: improve instructions")
+        end
+      end)
+
+    assert output =~ "✖ failing tests:"
+    assert output =~ "sample check failed"
+    refute output =~ "npm run qa passed"
+    assert git(root, ["diff", "--cached", "--name-only"]) == ""
+    assert String.trim(git(root, ["rev-parse", "HEAD"])) == base
   end
 
   @tag :mutate_qa
@@ -210,6 +266,24 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["diff", "--cached", "--name-only"]) == ""
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
     assert File.read!(Path.join(c.root, "task.txt")) == "altered\n"
+  end
+
+  defp fixture(qa) do
+    root = Path.join(System.tmp_dir!(), "factory-commit-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+    on_exit(fn -> File.rm_rf!(root) end)
+    git(root, ["init", "-q"])
+    git(root, ["config", "user.name", "Test"])
+    git(root, ["config", "user.email", "test@example.com"])
+    File.write!(Path.join(root, "package.json"), JSON.encode!(%{scripts: %{qa: qa}}))
+    File.write!(Path.join(root, "task.txt"), "before\n")
+    git(root, ["add", "."])
+    git(root, ["commit", "-qm", "chore: baseline"])
+    base = git(root, ["rev-parse", "HEAD"]) |> String.trim()
+    git(root, ["switch", "-qc", "factory-eval/#{@issue}"])
+    File.write!(Path.join(root, "task.txt"), "after\n")
+    digest = FactoryCommit.preview!(root, @issue, base) |> FactoryCommit.digest()
+    {root, base, digest}
   end
 
   defp git(root, args) do
