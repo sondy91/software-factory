@@ -72,6 +72,21 @@ defmodule FactoryRunTest do
     assert output =~ "Container dispatch disabled"
   end
 
+  test "worker report validation binds the issue and rejects malformed or sensitive fields", c do
+    assert FactoryRun.validate_worker_report!(c.report, "AS-999") == c.report
+
+    for invalid <- [
+          Map.put(c.report, "issue", "AS-998"),
+          Map.put(c.report, "status", "finished"),
+          Map.put(c.report, "summary", "ghp_synthetic"),
+          Map.put(c.report, "extra", "unexpected")
+        ] do
+      assert_raise RuntimeError, ~r/Worker report is malformed/, fn ->
+        FactoryRun.validate_worker_report!(invalid, "AS-999")
+      end
+    end
+  end
+
   test "existing container runs are fenced before review and publication gates", c do
     path = Path.join(c.root, "run.json")
     state = JSON.decode!(File.read!(path)) |> Map.put("container", true)

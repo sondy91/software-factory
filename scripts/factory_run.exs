@@ -384,23 +384,7 @@ defmodule FactoryRun do
 
   defp checked_report!(report_path, issue) do
     report = read_object!(report_path, 16_384)
-    required = ~w(issue status summary tests improvement)
-
-    unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
-             report["issue"] == issue and
-             report["status"] in ["ready", "blocked"] and
-             Enum.all?(required, fn key ->
-               value = report[key]
-
-               is_binary(value) and byte_size(value) in 1..3000 and
-                 not Regex.match?(@sensitive, value) and
-                 not Regex.match?(~r/[\x00-\x1f\x7f]/, value)
-             end),
-           do:
-             raise(
-               "Worker report is malformed or contains sensitive-looking text; review it locally"
-             )
-
+    validate_worker_report!(report, issue)
     report
   end
 
@@ -425,6 +409,28 @@ defmodule FactoryRun do
       _ ->
         raise("Unsafe saved report")
     end
+
+    report
+  end
+
+  def validate_worker_report!(report, issue) do
+    required = ~w(issue status summary tests improvement)
+
+    unless is_map(report) and is_binary(issue) and
+             Enum.sort(Map.keys(report)) == Enum.sort(required) and
+             report["issue"] == issue and
+             report["status"] in ["ready", "blocked"] and
+             Enum.all?(required, fn key ->
+               value = report[key]
+
+               is_binary(value) and byte_size(value) in 1..3000 and
+                 not Regex.match?(@sensitive, value) and
+                 not Regex.match?(~r/[\x00-\x1f\x7f]/, value)
+             end),
+           do:
+             raise(
+               "Worker report is malformed or contains sensitive-looking text; review it locally"
+             )
 
     report
   end

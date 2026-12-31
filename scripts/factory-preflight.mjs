@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { reviewableCriteria } from "./review-loop.mjs";
 
@@ -7,6 +8,8 @@ const PROJECT_SLUG = "software-factory-e5edc669c648";
 const PROJECT_ID = "eb5a33c5-cf4e-4c51-8c61-fe60d117b537";
 const OWNER_ID = "5d1cde63-c19f-4de7-b168-031ea547bee4";
 const TEAM_ID = "55b59153-cdcb-427a-aed2-52a5e1c475bb";
+const FINSTREL_PROJECT_ID = "febd24ce-f329-488b-9680-172e43e28c09";
+const FINSTREL_REPO = "sondy91/finstrel";
 const OPT_IN_LABEL = "factory-eval";
 const TERMINAL_STATES = new Set(["Done", "Canceled", "Duplicate"]);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -26,6 +29,14 @@ const QUERY = `
   query FactoryEvaluationIssue($id: ID!, $projectSlug: String!) {
     issues(filter: {id: {eq: $id}, project: {slugId: {eq: $projectSlug}}}, first: 1) {
       nodes { ${DETAILS} }
+    }
+  }
+`;
+
+const FINSTREL_QUERY = `
+  query FactoryFinstrelIssue($id: ID!, $projectId: ID!) {
+    issues(filter: {id: {eq: $id}, project: {id: {eq: $projectId}}}, first: 1) {
+      nodes { ${DETAILS} project { id } team { id } }
     }
   }
 `;
@@ -530,6 +541,153 @@ export async function preflight(issueId, token, request = fetch, mode = "manual"
   return { issue: issue.identifier, eligible: reasons.length === 0, reasons };
 }
 
+function hasAcceptanceCriteria(description) {
+  if (typeof description !== "string" || Buffer.byteLength(description) > 8_000) return false;
+  const lines = description.split(/\r?\n/);
+  const heading = /^[ \t]*(?:#{1,6}[ \t]+)?Acceptance criteria(?:[ \t]*:[ \t]*|[ \t]+|$)(.*)$/i;
+  for (let index = 0; index < lines.length; index++) {
+    const match = heading.exec(lines[index]);
+    if (!match) continue;
+    const contents = [match[1]];
+    for (
+      let next = index + 1;
+      next < lines.length && !/^[ \t]*#{1,6}[ \t]+/.test(lines[next]);
+      next++
+    ) {
+      contents.push(lines[next]);
+    }
+    return contents.some((line) => {
+      const text = line.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]*(?:\[[ xX]\][ \t]*)?/, "").trim();
+      return /[\p{L}\p{N}]/u.test(text);
+    });
+  }
+  return false;
+}
+
+// Read-only tracker check for a single Finstrel issue. This is not a claim,
+// repository verification, dispatch authorization, or publication gate.
+async function finstrelTrackerDetails(issueId, token, request) {
+  if (!UUID.test(issueId ?? "")) throw new Error("Pass the selected Finstrel issue UUID.");
+  const { nodes } = await readIssues(
+    FINSTREL_QUERY,
+    { id: issueId, projectId: FINSTREL_PROJECT_ID },
+    token,
+    request,
+  );
+  const [issue] = nodes;
+  if (
+    nodes.length !== 1 ||
+    issue?.id !== issueId.toLowerCase() ||
+    issue.project?.id !== FINSTREL_PROJECT_ID ||
+    issue.team?.id !== TEAM_ID ||
+    !/^AS-[0-9]+$/.test(issue.identifier ?? "")
+  )
+    throw new Error("The selected issue does not match the Finstrel project and team.");
+  const reasons = eligibility(issue, "manual");
+  if (!hasAcceptanceCriteria(issue.description))
+    reasons.push(
+      "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
+    );
+  return { issue, reasons };
+}
+
+export async function finstrelTrackerPreflight(issueId, token, request = fetch) {
+  const { issue, reasons } = await finstrelTrackerDetails(issueId, token, request);
+  return { issue: issue.identifier, trackerEligible: reasons.length === 0, reasons };
+}
+
+function finstrelCriteria(description) {
+  const lines = description.replaceAll("\r\n", "\n").split("\n");
+  const headings = lines.flatMap((line, index) => {
+    const match = /^ {0,3}(#{1,6})[ \t]+Acceptance criteria[ \t]*:?[ \t]*$/i.exec(line);
+    return match ? [{ index, level: match[1].length }] : [];
+  });
+  if (headings.length !== 1)
+    throw new Error("Finstrel acceptance criteria must use one checklist heading.");
+  const items = [];
+  for (const line of lines.slice(headings[0].index + 1)) {
+    const heading = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(line);
+    if (heading) {
+      if (heading[1].length <= headings[0].level) break;
+      throw new Error("Finstrel acceptance criteria must not contain nested headings.");
+    }
+    if (!line.trim()) continue;
+    if (/^[ \t]+(?:[-*+]|\d+[.)])[ \t]+/.test(line))
+      throw new Error("Finstrel acceptance criteria must not contain nested lists.");
+    const bullet = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(\S.*)$/.exec(line);
+    if (bullet) items.push(bullet[1].replace(/^\[[ xX]\][ \t]*/, "").trim());
+    else if (items.length && /^[ \t]+\S/.test(line)) items[items.length - 1] += " " + line.trim();
+    else throw new Error("Finstrel acceptance criteria must be an unambiguous checklist.");
+  }
+  if (
+    !items.length ||
+    items.length > 20 ||
+    items.some((item) => !item || Buffer.byteLength(item) > 2000)
+  )
+    throw new Error("Finstrel acceptance checklist is missing or too large.");
+  return items;
+}
+
+function readFinstrelMain() {
+  const env = {
+    PATH: process.env.PATH || "/usr/bin:/bin",
+    HOME: process.env.HOME || "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+  };
+  if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
+  try {
+    const output = execFileSync(
+      "git",
+      ["ls-remote", "--refs", "git@github.com:sondy91/finstrel.git", "refs/heads/main"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000, env },
+    );
+    const match = /^([0-9a-f]{40})\trefs\/heads\/main\n?$/.exec(output);
+    if (match) return match[1];
+  } catch {
+    // Do not expose transport output or credentials.
+  }
+  throw new Error("Cannot verify Finstrel main; no dispatch is authorized.");
+}
+
+// Read-only target check. Call again after acquiring an exclusive claim;
+// this alone does not claim, launch a worker, or authorize publication.
+export async function finstrelTargetPreflight(
+  target,
+  token,
+  request = fetch,
+  readMain = readFinstrelMain,
+) {
+  if (
+    target?.repo !== FINSTREL_REPO ||
+    target?.base !== "main" ||
+    !/^[0-9a-f]{40}$/.test(target?.baseSha ?? "") ||
+    !/^AS-[0-9]+$/.test(target?.issueKey ?? "")
+  )
+    throw new Error("Invalid Finstrel repository, base, or selected issue.");
+  const tracker = await finstrelTrackerDetails(target.issueId, token, request);
+  if (tracker.reasons.length || tracker.issue.identifier !== target.issueKey)
+    throw new Error("The selected Finstrel issue is not eligible or does not match.");
+  const criteriaSha256 = createHash("sha256")
+    .update(JSON.stringify(finstrelCriteria(tracker.issue.description)))
+    .digest("hex");
+  const remoteBase = await readMain();
+  if (remoteBase !== target.baseSha)
+    throw new Error("Finstrel main changed or could not be verified; refresh before claiming.");
+  return {
+    project: FINSTREL_PROJECT_ID,
+    owner: OWNER_ID,
+    issueId: target.issueId.toLowerCase(),
+    issue: tracker.issue.identifier,
+    repo: FINSTREL_REPO,
+    base: "main",
+    baseSha: remoteBase,
+    criteriaSha256,
+  };
+}
+
 export async function lookup(identifier, token, request = fetch) {
   if (!/^AS-[0-9]+$/.test(identifier ?? ""))
     throw new Error("Pass an issue identifier like AS-123.");
@@ -569,12 +727,7 @@ function eligibility(issue, mode) {
   if (typeof issue.description !== "string" || !issue.description.trim()) {
     reasons.push("Issue must have a description. Review its acceptance criteria separately.");
   }
-  if (
-    mode === "queue" &&
-    (typeof issue.description !== "string" ||
-      Buffer.byteLength(issue.description) > 8_000 ||
-      !/^\s*(?:#{1,6}\s+)?Acceptance criteria\s*:?\s+\S/im.test(issue.description))
-  ) {
+  if (mode === "queue" && !hasAcceptanceCriteria(issue.description)) {
     reasons.push(
       "Issue needs explicit acceptance criteria and a description of at most 8,000 bytes.",
     );
@@ -741,6 +894,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           { root: extra[1], base: extra[2], head: extra[3] },
         ),
       );
+    } else if (value === "--finstrel-target" && mode && extra.length === 2) {
+      console.log(
+        JSON.stringify(
+          await finstrelTargetPreflight(
+            {
+              issueId: mode,
+              issueKey: extra[0],
+              repo: FINSTREL_REPO,
+              base: "main",
+              baseSha: extra[1],
+            },
+            process.env.LINEAR_API_KEY,
+          ),
+        ),
+      );
+    } else if (value === "--finstrel" && mode && extra.length === 0) {
+      const result = await finstrelTrackerPreflight(mode, process.env.LINEAR_API_KEY);
+      console.log(JSON.stringify(result, null, 2));
+      process.exitCode = result.trackerEligible ? 0 : 1;
     } else if (value === "--description" && mode && extra.length === 0) {
       const { nodes } = await readIssues(
         QUERY,
@@ -768,7 +940,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else {
       if (!value || extra.length || (mode && mode !== "--queue-mode")) {
         throw new Error(
-          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode] or --queue",
+          "Usage: node scripts/factory-preflight.mjs <issue-uuid> [--queue-mode], --finstrel <issue-uuid>, --finstrel-target <issue-uuid> <issue-key> <main-sha>, or --queue",
         );
       }
       const result = await preflight(

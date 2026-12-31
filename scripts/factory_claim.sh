@@ -18,12 +18,64 @@ factory_claim_acquire() {
 }
 
 factory_claim_release() {
-  local claim="$1" owner="$2"
-  [[ -f "$claim/launcher-pid" && "$(cat "$claim/launcher-pid")" == "$owner" ]] || return 1
+  local claim="$1" owner="$2" count run_id
+  [[ -f "$claim/launcher-pid" && ! -L "$claim/launcher-pid" && "$(cat "$claim/launcher-pid")" == "$owner" ]] || return 1
   # Remove only records we own; unexpected contents retain the claim.
-  [[ "$(ls -A "$claim" | wc -l | tr -d ' ')" == 2 && -f "$claim/work-root" ]] || return 1
+  count="$(ls -A "$claim" | wc -l | tr -d ' ')"
+  [[ -f "$claim/work-root" && ! -L "$claim/work-root" ]] || return 1
+  if [[ "$count" == 3 || "$count" == 4 ]]; then
+    [[ -f "$claim/run-id" && ! -L "$claim/run-id" ]] || return 1
+    run_id="$(cat "$claim/run-id")"
+    [[ "$run_id" =~ ^[0-9a-f]{64}$ ]] || return 1
+    if [[ "$count" == 4 ]]; then
+      [[ -f "$claim/target.json" && ! -L "$claim/target.json" && $(wc -c < "$claim/target.json") -le 4096 ]] || return 1
+      rm -- "$claim/target.json" || return
+    fi
+    rm -- "$claim/run-id" || return
+  else
+    [[ "$count" == 2 ]] || return 1
+  fi
   rm -- "$claim/work-root" "$claim/launcher-pid" || return
   rmdir -- "$claim"
+}
+
+factory_claim_bind_run() {
+  [[ $# -eq 2 && ${BASH_SUBSHELL:-1} -eq 0 ]] || return 2
+  local claim="$1" run_id="$2"
+  [[ "$run_id" =~ ^[0-9a-f]{64}$ && -d "$claim" && ! -L "$claim" &&
+     -f "$claim/launcher-pid" && ! -L "$claim/launcher-pid" &&
+     -f "$claim/work-root" && ! -L "$claim/work-root" &&
+     "$(cat "$claim/launcher-pid")" == "$$" &&
+     "$(ls -A "$claim" | wc -l | tr -d ' ')" == 2 ]] || return 1
+  (set -o noclobber; printf '%s\n' "$run_id" > "$claim/run-id")
+}
+
+# Acquire only after the selected Finstrel issue and exact remote base pass.
+# Repeat the check while holding the claim; no worker may start before return.
+factory_claim_finstrel() {
+  [[ $# -eq 4 && ${BASH_SUBSHELL:-1} -eq 0 && ${HOME:-} == /* ]] || return 2
+  local registry="$HOME/Library/Application Support/SoftwareFactory/claims" issue="$1" key="$2" base="$3" work="$4" run_id owner="$$" factory_root target_before target_after home_root
+  [[ "$work" == /* && "$issue" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ && "$key" =~ ^AS-[0-9]+$ && "$base" =~ ^[0-9a-f]{40}$ ]] || return 2
+  [[ -d "$work" && ! -L "$work" ]] || return 2
+  work="$(cd -- "$work" && pwd -P)" || return 2
+  home_root="$(cd -- "$HOME" && pwd -P)" || return 2
+  [[ "$work" != / && "$home_root" != / ]] || return 2
+  [[ "$work/" != "$home_root/"* && "$home_root/" != "$work/"* ]] || return 2
+  factory_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)" || return 1
+  target_before="$(node "$factory_root/scripts/factory-preflight.mjs" --finstrel-target "$issue" "$key" "$base")" || return 1
+  factory_claim_acquire "$registry" "$issue" "$work" "$owner" || return 1
+  if ! target_after="$(node "$factory_root/scripts/factory-preflight.mjs" --finstrel-target "$issue" "$key" "$base")" || [[ "$target_before" != "$target_after" ]]; then
+    factory_claim_release "$registry/$issue" "$owner" || echo "Claim retained for reconciliation: $registry/$issue" >&2
+    return 1
+  fi
+  if ! run_id="$(/usr/bin/openssl rand -hex 32)" || [[ ! "$run_id" =~ ^[0-9a-f]{64}$ ]] || ! factory_claim_bind_run "$registry/$issue" "$run_id"; then
+    echo "Claim retained for reconciliation: $registry/$issue" >&2
+    return 1
+  fi
+  if [[ -z "$target_after" || ${#target_after} -gt 4095 ]] || ! (set -o noclobber; printf '%s\n' "$target_after" > "$registry/$issue/target.json"); then
+    echo "Claim retained for reconciliation: $registry/$issue" >&2
+    return 1
+  fi
 }
 
 factory_claim_reconcile() {

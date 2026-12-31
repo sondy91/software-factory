@@ -64,6 +64,7 @@ factory resume
 - Automatic delivery stops picking up work while three factory PRs are open.
 - Avoid merging into `main` while a run is in flight. The factory stops delivering a run once its base moves.
 - A Grok worker is less confined than a Codex worker. See its [measured exposure](docs/decisions/0009-grok-adapter.md#measured-exposure).
+- Container dispatch is disabled. See the [containment evidence](docs/evidence/AS-136-container-containment.md).
 - `factory help` lists every command.
 
 ## More

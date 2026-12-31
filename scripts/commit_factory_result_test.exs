@@ -39,6 +39,24 @@ defmodule FactoryCommitTest do
     assert git(c.root, ["status", "--porcelain"]) == ""
   end
 
+  test "container adoption rejects worker Git metadata before executing it", c do
+    marker = Path.join(c.root, "host-hook-ran")
+    hook = Path.join(c.root, "fixture-fsmonitor")
+    File.write!(hook, "#!/bin/sh\ntouch '#{marker}'\n")
+    File.chmod!(hook, 0o700)
+    git(c.root, ["config", "core.fsmonitor", hook])
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryCommit.preview_container!(c.root, @issue, c.base)
+    end
+
+    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
+      FactoryCommit.commit_container!(c.root, @issue, c.base, c.digest)
+    end
+
+    refute File.exists?(marker)
+  end
+
   @tag fail_qa: true
   test "unattended commit records the screened diff without running QA", c do
     commit = FactoryCommit.commit_unattended!(c.root, @issue, c.base, c.digest, "docs: task")
@@ -60,24 +78,6 @@ defmodule FactoryCommitTest do
     git(c.root, ["config", "core.fsmonitor", "true"])
     assert_raise RuntimeError, ~r/unexpected Git configuration/, attempt
     assert String.trim(git(c.root, ["rev-parse", "HEAD"])) == c.base
-  end
-
-  test "container adoption rejects worker Git metadata before executing it", c do
-    marker = Path.join(c.root, "host-hook-ran")
-    hook = Path.join(c.root, "fixture-fsmonitor")
-    File.write!(hook, "#!/bin/sh\ntouch '#{marker}'\n")
-    File.chmod!(hook, 0o700)
-    git(c.root, ["config", "core.fsmonitor", hook])
-
-    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
-      FactoryCommit.preview_container!(c.root, @issue, c.base)
-    end
-
-    assert_raise RuntimeError, ~r/Container adoption disabled/, fn ->
-      FactoryCommit.commit_container!(c.root, @issue, c.base, c.digest)
-    end
-
-    refute File.exists?(marker)
   end
 
   test "refuses to adopt a worker mirror", c do

@@ -25,6 +25,78 @@ defmodule FactoryClaimTest do
     assert {_, 0} = shell("factory_claim_acquire \"$1\" \"$2\" /second 456", [c.root, @issue])
   end
 
+  test "Finstrel claim rechecks eligibility while exclusive and unwinds a stale check", c do
+    bin = Path.join(c.root, "bin")
+    registry = Path.join([c.root, "Library", "Application Support", "SoftwareFactory", "claims"])
+    File.mkdir!(bin)
+    work = Path.join(System.tmp_dir!(), "claim-work-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(work)
+    on_exit(fn -> File.rm_rf!(work) end)
+    args = [c.root, @issue, work]
+
+    executable(bin, "node", """
+    count=0
+    [ ! -f "$CLAIM_CHECKS" ] || count=$(cat "$CLAIM_CHECKS")
+    count=$((count + 1))
+    printf '%s' "$count" > "$CLAIM_CHECKS"
+    [ "$count" != "${FAIL_AT:-0}" ] || exit 1
+    if [ "$count" = "${CHANGE_AT:-0}" ]; then printf '{"fixture":"changed"}'; else printf '{"fixture":"same"}'; fi
+    """)
+
+    claim = "factory_claim_finstrel \"$2\" AS-999 #{String.duplicate("a", 40)} \"$3\""
+    setup = "export HOME=\"$1\" PATH=\"$1/bin:$PATH\" CLAIM_CHECKS=\"$1/checks\"; "
+
+    assert {_, 0} =
+             shell(
+               setup <>
+                 claim <>
+                 "; run_id=$(cat \"$HOME/Library/Application Support/SoftwareFactory/claims/$2/run-id\"); [[ \"$run_id\" =~ ^[0-9a-f]{64}$ ]] || exit 3; test -s \"$HOME/Library/Application Support/SoftwareFactory/claims/$2/target.json\" || exit 4; factory_claim_release \"$HOME/Library/Application Support/SoftwareFactory/claims/$2\" $$",
+               args
+             )
+
+    assert File.read!(Path.join(c.root, "checks")) == "2"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 1} = shell(setup <> "export FAIL_AT=2; " <> claim, args)
+    assert File.read!(Path.join(c.root, "checks")) == "2"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 1} = shell(setup <> "export FAIL_AT=1; " <> claim, args)
+    assert File.read!(Path.join(c.root, "checks")) == "1"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 1} = shell(setup <> "export CHANGE_AT=2; " <> claim, args)
+    assert File.read!(Path.join(c.root, "checks")) == "2"
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.rm!(Path.join(c.root, "checks"))
+    assert {_, 2} = shell(setup <> "(" <> claim <> ")", args)
+    refute File.exists?(Path.join(c.root, "checks"))
+    refute File.exists?(Path.join(registry, @issue))
+
+    File.mkdir!(Path.join(c.root, "inside"))
+
+    unsafe_claim =
+      "factory_claim_finstrel \"$2\" AS-999 #{String.duplicate("a", 40)} \"$HOME/inside\""
+
+    assert {_, 2} = shell(setup <> unsafe_claim, args)
+    refute File.exists?(Path.join(c.root, "checks"))
+
+    assert {_, 0} =
+             shell(
+               setup <>
+                 "factory_claim_acquire \"$HOME/Library/Application Support/SoftwareFactory/claims\" \"$2\" /existing 123",
+               args
+             )
+
+    assert {_, 1} = shell(setup <> claim, args)
+    assert File.read!(Path.join([registry, @issue, "work-root"])) == "/existing\n"
+    assert File.read!(Path.join([registry, @issue, "launcher-pid"])) == "123\n"
+  end
+
   test "concurrent starts have exactly one winner", c do
     script = """
     factory_claim_acquire "$1" "$2" /one 111 >/dev/null 2>&1 & a=$!
@@ -36,6 +108,53 @@ defmodule FactoryClaimTest do
 
     {output, 0} = shell(script, [c.root, @issue])
     assert output in ["0 1", "1 0"]
+  end
+
+  test "claim release preserves malformed run identities", c do
+    assert {_, 0} = shell("factory_claim_acquire \"$1\" \"$2\" /one 123", [c.root, @issue])
+    File.write!(Path.join([c.root, @issue, "run-id"]), "invalid\n")
+    assert {_, 1} = shell("factory_claim_release \"$1/$2\" 123", [c.root, @issue])
+    assert File.dir?(Path.join(c.root, @issue))
+  end
+
+  test "run binding requires the owning process and cannot replace an existing ID", c do
+    run_id = String.duplicate("c", 64)
+
+    command = """
+    factory_claim_acquire "$1" "$2" /one $$ || exit 1
+    factory_claim_bind_run "$1/$2" #{run_id} || exit 1
+    if factory_claim_bind_run "$1/$2" #{String.duplicate("d", 64)}; then exit 2; fi
+    test "$(cat "$1/$2/run-id")" = #{run_id} || exit 3
+    factory_claim_release "$1/$2" $$
+    """
+
+    assert {_, 0} = shell(command, [c.root, @issue])
+    assert {_, 0} = shell("factory_claim_acquire \"$1\" \"$2\" /one 123", [c.root, @issue])
+    assert {_, 1} = shell("factory_claim_bind_run \"$1/$2\" #{run_id}", [c.root, @issue])
+    refute File.exists?(Path.join([c.root, @issue, "run-id"]))
+  end
+
+  test "Finstrel claim generates a fresh run identity after acquisition", c do
+    bin = Path.join(c.root, "bin")
+    File.mkdir!(bin)
+    executable(bin, "node", "printf '{\"fixture\":true}'")
+    work = Path.join(System.tmp_dir!(), "claim-work-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(work)
+    on_exit(fn -> File.rm_rf!(work) end)
+
+    command = """
+    export HOME="$1" PATH="$1/bin:$PATH"
+    registry="$HOME/Library/Application Support/SoftwareFactory/claims"
+    factory_claim_finstrel "$2" AS-999 #{String.duplicate("a", 40)} "$3" || exit 1
+    first=$(cat "$registry/$2/run-id")
+    factory_claim_release "$registry/$2" $$ || exit 2
+    factory_claim_finstrel "$2" AS-999 #{String.duplicate("a", 40)} "$3" || exit 3
+    second=$(cat "$registry/$2/run-id")
+    [[ "$first" =~ ^[0-9a-f]{64}$ && "$second" =~ ^[0-9a-f]{64}$ && "$first" != "$second" ]] || exit 4
+    factory_claim_release "$registry/$2" $$
+    """
+
+    assert {_, 0} = shell(command, [c.root, @issue, work])
   end
 
   test "interrupted and partial claims require explicit reconciliation", c do

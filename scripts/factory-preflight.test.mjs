@@ -8,6 +8,8 @@ import { reviewRound } from "./review-loop.mjs";
 
 import {
   controllerWriteKey,
+  finstrelTargetPreflight,
+  finstrelTrackerPreflight,
   lookup,
   preflight,
   queueCandidates,
@@ -60,6 +62,124 @@ function transitionIssue(overrides = {}) {
     ...overrides,
   });
 }
+
+test("Finstrel tracker preflight checks one selected issue and fails closed", async () => {
+  const finstrel = {
+    project: { id: "febd24ce-f329-488b-9680-172e43e28c09" },
+    team: { id: teamId },
+  };
+  const selected = issue(finstrel);
+  const result = await finstrelTrackerPreflight(issueId, token, async (_url, options) => {
+    const { query, variables } = JSON.parse(options.body);
+    assert.match(query.trimStart(), /^query /);
+    assert.deepEqual(variables, { id: issueId, projectId: finstrel.project.id });
+    return reply([selected])();
+  });
+  assert.deepEqual(result, { issue: "AS-999", trackerEligible: true, reasons: [] });
+  const checklist = issue({
+    ...finstrel,
+    description: "## Acceptance criteria\n- [ ] Verify the synthetic fixture.\n\n## Notes\nNone.",
+  });
+  assert.equal(
+    (await finstrelTrackerPreflight(issueId, token, reply([checklist]))).trackerEligible,
+    true,
+  );
+  for (const bad of [
+    issue({ ...finstrel, state: { name: "In Progress" } }),
+    issue({ ...finstrel, labels: { nodes: [], pageInfo: { hasNextPage: false } } }),
+    issue({ ...finstrel, description: "No criteria provided." }),
+    issue({ ...finstrel, description: "## Acceptance criteria\n\n## Notes\nUnrelated text." }),
+    issue({ ...finstrel, description: "## Acceptance criteria\n- [ ]\n## Notes\nOther text." }),
+    issue({ ...finstrel, description: "Acceptance criteriaMissing: not a heading." }),
+    issue({ ...finstrel, assignee: null }),
+    issue({ ...finstrel, inverseRelations: { nodes: [], pageInfo: { hasNextPage: true } } }),
+  ]) {
+    assert.equal(
+      (await finstrelTrackerPreflight(issueId, token, reply([bad]))).trackerEligible,
+      false,
+    );
+  }
+  for (const bad of [
+    issue({ ...finstrel, project: { id: projectId } }),
+    issue({ ...finstrel, team: { id: issueId } }),
+  ]) {
+    await assert.rejects(
+      finstrelTrackerPreflight(issueId, token, reply([bad])),
+      /project and team/,
+    );
+  }
+});
+
+test("Finstrel target preflight binds selected eligible issue to the verified repository and base", async () => {
+  const sha = "a".repeat(40);
+  const target = {
+    issueId,
+    issueKey: "AS-999",
+    repo: "sondy91/finstrel",
+    base: "main",
+    baseSha: sha,
+  };
+  const selected = issue({
+    project: { id: "febd24ce-f329-488b-9680-172e43e28c09" },
+    team: { id: teamId },
+    description:
+      "## Acceptance criteria\n- Verify fixture.\n- [ ] Report result.\n  Include evidence.\n## Notes\nIgnore this.",
+  });
+  const checked = await finstrelTargetPreflight(target, token, reply([selected]), () => sha);
+  assert.deepEqual(checked, {
+    project: selected.project.id,
+    owner: selected.assignee.id,
+    issueId,
+    issue: "AS-999",
+    repo: target.repo,
+    base: "main",
+    baseSha: sha,
+    criteriaSha256: createHash("sha256")
+      .update(JSON.stringify(["Verify fixture.", "Report result. Include evidence."]))
+      .digest("hex"),
+  });
+  for (const wrong of [
+    { repo: "sondy91/software-factory" },
+    { base: "other" },
+    { baseSha: "bad" },
+    { issueKey: "AS-998" },
+  ]) {
+    await assert.rejects(
+      finstrelTargetPreflight({ ...target, ...wrong }, token, reply([selected]), () => sha),
+    );
+  }
+  await assert.rejects(
+    finstrelTargetPreflight(target, token, reply([selected]), () => "b".repeat(40)),
+    /main changed/,
+  );
+  for (const description of [
+    "Acceptance criteria: inline only",
+    "## Acceptance criteria\n- First\n### Hidden requirement\n- Other",
+    "## Acceptance criteria\n- First\n  - Nested requirement",
+    "## Acceptance criteria\n- First\nUnindented prose",
+    "## Acceptance criteria\n- First\n## Acceptance criteria\n- Second",
+  ]) {
+    await assert.rejects(
+      finstrelTargetPreflight(target, token, reply([{ ...selected, description }]), () => sha),
+      /acceptance criteria|acceptance checklist/i,
+    );
+  }
+  await assert.rejects(
+    finstrelTargetPreflight(
+      target,
+      token,
+      reply([{ ...selected, state: { name: "In Progress" } }]),
+      () => sha,
+    ),
+    /not eligible/,
+  );
+  await assert.rejects(
+    finstrelTargetPreflight(target, token, reply([selected]), () => {
+      throw new Error("offline");
+    }),
+    /offline/,
+  );
+});
 
 test("review check requires a run root before any write", async () => {
   await assert.rejects(
@@ -286,6 +406,7 @@ test("selected queue preflight rejects a label removal, status change and unreso
     [issue(), false],
     [issue({ labels, state: { name: "In Progress" } }), false],
     [issue({ labels, inverseRelations: blocked }), false],
+    [issue({ labels, description: "## Acceptance criteria\n\n## Notes\nOther text." }), false],
   ]) {
     assert.equal((await preflight(issueId, token, reply([candidate]), "queue")).eligible, eligible);
   }
