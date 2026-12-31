@@ -1,4 +1,6 @@
 unless Code.ensure_loaded?(WorkerAccess), do: Code.require_file("worker_access.exs", __DIR__)
+unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
+unless Code.ensure_loaded?(FactoryModels), do: Code.require_file("factory_models.exs", __DIR__)
 
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
@@ -22,7 +24,7 @@ end
 defmodule FactoryRun do
   @uuid ~r/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
   @issue_url ~r/\Ahttps:\/\/linear\.app\/austins-personal-workspace\/issue\/(AS-[0-9]+)(?:\/[a-z0-9-]+)?\z/
-  @sensitive ~r/(?:lin_api_|gh[pousr]_|github_pat_|sk-[A-Za-z0-9]|bearer\s+|-----BEGIN |[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i
+  @sensitive ~r/(?:lin_api_|gh[pousr]_|github_pat_|(?<![A-Za-z0-9])sk-[A-Za-z0-9]|bearer\s+|-----BEGIN |[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i
   @factory_root Path.dirname(__DIR__)
 
   def codex_home! do
@@ -77,12 +79,27 @@ defmodule FactoryRun do
     expected_issue = Enum.at(issue, 1)
 
     mode_args = if Map.get(opts, :queue, false), do: ["--queue-mode"], else: []
+    local = opts[:local]
+    fallback = opts[:fallback]
+    cloud = opts[:cloud]
+
+    if match?(%{"harness" => "grok"}, cloud) and opts[:hex_project],
+      do: raise("Grok runs do not support Hex bundles")
+
+    bound =
+      cond do
+        fallback -> fallback["label"]
+        local -> local["label"]
+        cloud -> cloud["label"]
+        true -> "hosted"
+      end
 
     preflight =
       case System.cmd(
              "node",
              [Path.join(@factory_root, "scripts/factory-preflight.mjs"), issue_id] ++ mode_args,
-             stderr_to_stdout: true
+             stderr_to_stdout: true,
+             env: [{"FACTORY_MODEL_LABEL", bound}]
            ) do
         {output, 0} -> output
         _ -> raise "Live preflight failed; inspect eligibility and credentials"
@@ -108,54 +125,6 @@ defmodule FactoryRun do
     prepared =
       FactoryPrepare.prepare!(repo, base, issue_id, scratch, "git@github.com:#{repo}.git")
 
-    # Atomic checkpoint mirror: the sandbox protects the workspace .git,
-    # so the worker commits into this clone and the controller adopts it.
-    mirror =
-      Path.join(
-        System.tmp_dir!(),
-        "factory-mirror-" <> (:crypto.hash(:sha256, root) |> Base.encode16(case: :lower))
-      )
-
-    unless File.lstat(mirror) == {:error, :enoent},
-      do: raise("Mirror path already exists; preserve and reconcile it")
-
-    System.cmd(
-      "git",
-      [
-        "clone",
-        "--no-local",
-        "--quiet",
-        "--",
-        scratch,
-        mirror
-      ],
-      stderr_to_stdout: true
-    )
-    |> case do
-      {_, 0} -> :ok
-      _ -> raise("Mirror clone failed; reconcile the run")
-    end
-
-    System.cmd(
-      "git",
-      ["-C", mirror, "checkout", "--quiet", "-B", "factory-eval/#{issue_id}", prepared.commit],
-      stderr_to_stdout: true
-    )
-    |> case do
-      {_, 0} -> :ok
-      _ -> raise("Mirror branch creation failed; reconcile the run")
-    end
-
-    File.chmod!(mirror, 0o700)
-    File.chmod!(Path.join(mirror, ".git"), 0o700)
-
-    for [key, value] <- [["user.name", "Factory Worker"], ["user.email", "factory@localhost"]] do
-      case System.cmd("git", ["-C", mirror, "config", key, value], stderr_to_stdout: true) do
-        {_, 0} -> :ok
-        _ -> raise("Mirror identity configuration failed; reconcile the run")
-      end
-    end
-
     state = %{
       "issue_id" => issue_id,
       "issue_key" => Enum.at(issue, 1),
@@ -165,29 +134,38 @@ defmodule FactoryRun do
       "base_sha" => prepared.commit,
       "scratch" => scratch,
       "work" => work,
-      "workspace" => Path.join(work, Enum.at(issue, 1)),
-      "mirror" => mirror
+      "workspace" => Path.join(work, Enum.at(issue, 1))
     }
 
+    {model_state, model_env} = model_setup!(root, opts)
+    state = Map.merge(state, model_state)
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
 
+    deps = FactoryOps.deps_cache(scratch)
+    deps_env = if deps, do: [{~c"FACTORY_EVAL_NODE_MODULES", String.to_charlist(deps)}], else: []
+
     hex_env =
-      [
-        {~c"FACTORY_EVAL_MIRROR", String.to_charlist(mirror)}
-        | FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
-      ]
+      model_env ++ deps_env ++ FactoryHexIntake.worker_env!(scratch, root, opts[:hex_project])
 
     script = Path.join(@factory_root, "scripts/run-symphony-eval.sh")
     ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
 
     result =
-      supervise!(
-        System.find_executable("bash"),
-        [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
-        timeout * 1000,
-        Path.join(root, "controller-output.log"),
-        hex_env
-      )
+      try do
+        supervise!(
+          System.find_executable("bash"),
+          [script, upstream, scratch, work, issue_id, ack] ++ mode_args,
+          timeout * 1000,
+          Path.join(root, "controller-output.log"),
+          hex_env,
+          # Leave the launcher time to wait for the Grok adapter's cleanup.
+          if(state["harness"] == "grok", do: 40_000, else: 5_000)
+        )
+      after
+        # Keep staged files while a controller may still be using them.
+        if deps && File.lstat(Path.join(work, ".controller-lock")) == {:error, :enoent},
+          do: FactoryOps.unstage_deps(state["workspace"])
+      end
 
     unless result == 0,
       do:
@@ -195,6 +173,7 @@ defmodule FactoryRun do
           "Controller exited with status #{result}; preserve the run and reconcile processes and logs"
         )
 
+    if local, do: FactoryModels.tidy_report(root, state["workspace"])
     {_, report} = validate_run!(root, opts[:queue] == true)
 
     if opts[:queue] == true and report["status"] == "blocked" do
@@ -212,6 +191,32 @@ defmodule FactoryRun do
     else
       show_review!(root)
       state
+    end
+  end
+
+  def model_setup!(root, opts) do
+    case {opts[:local], opts[:fallback]} do
+      {nil, nil} ->
+        case opts[:cloud] do
+          nil ->
+            {%{},
+             [
+               {~c"FACTORY_MODEL_LABEL", ~c"hosted"},
+               {~c"FACTORY_EVAL_LOCAL_MODEL", false},
+               {~c"FACTORY_EVAL_GROK", false},
+               {~c"FACTORY_EVAL_CODEX_MODEL", false}
+             ]}
+
+          cloud ->
+            FactoryModels.prepare_cloud!(root, cloud, opts[:timeout])
+        end
+
+      {%{} = local, nil} ->
+        FactoryModels.prepare!(root, local)
+
+      {%{} = local, %{"label" => bound} = fallback} when is_binary(bound) ->
+        {state, env} = FactoryModels.prepare!(root, local, bound)
+        {Map.put(state, "fallback", fallback), env}
     end
   end
 
@@ -352,6 +357,8 @@ defmodule FactoryRun do
     unless outcome["issue_id"] == state["issue_id"] and outcome["outcome"] == "finished",
       do: raise("Worker outcome is missing, blocked, or failed; inspect the preserved run")
 
+    FactoryOps.grok_finished!(root, state, outcome)
+
     report = preserve_report!(root, state)
     encoded = JSON.encode!(report)
     review!(root)
@@ -371,10 +378,22 @@ defmodule FactoryRun do
     {state, report}
   end
 
-  defp preserve_report!(root, state) do
-    report_path = Path.join(state["workspace"], ".factory-worker-report.json")
+  # A repair worker's report, checked like the original one.
+  def repair_report!(workspace, issue),
+    do: checked_report!(Path.join(workspace, ".factory-worker-report.json"), issue)
+
+  defp checked_report!(report_path, issue) do
     report = read_object!(report_path, 16_384)
-    validate_worker_report!(report, state["issue_key"])
+    validate_worker_report!(report, issue)
+    report
+  end
+
+  defp preserve_report!(root, state) do
+    report =
+      checked_report!(
+        Path.join(state["workspace"], ".factory-worker-report.json"),
+        state["issue_key"]
+      )
 
     target = Path.join(root, "report.json")
     encoded = JSON.encode!(report)
@@ -425,6 +444,7 @@ defmodule FactoryRun do
       _ -> raise "Controller lock exists; reconcile processes before continuing"
     end
 
+    FactoryOps.grok_gate!(root, state)
     report = preserve_report!(root, state)
     path = Path.join(state["workspace"], ".factory-worker-proposals.json")
 
@@ -552,8 +572,7 @@ defmodule FactoryRun do
       FactoryCommit.preview!(
         state["workspace"],
         state["issue_id"],
-        state["base_sha"],
-        state["mirror"]
+        state["base_sha"]
       )
     end
   end
@@ -564,6 +583,7 @@ defmodule FactoryRun do
     diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
+    FactoryOps.grok_screen_text!(root, state, diff)
     digest = FactoryCommit.digest(diff)
 
     if report["status"] == "blocked" do
@@ -587,18 +607,14 @@ defmodule FactoryRun do
     path = Path.join(root, "resolution.json")
     if File.exists?(path), do: raise("Resolution record exists; reconcile before retrying")
 
-    {_, status} =
-      System.cmd("npm", ["run", "qa"],
-        cd: state["workspace"],
-        into: IO.stream(:stdio, :line),
-        stderr_to_stdout: true
-      )
-
-    unless status == 0, do: raise("Operator quality checks failed; blocker remains")
+    FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
+      FactoryCommit.qa!(state["workspace"])
+    end)
 
     diff = preview_diff!(state)
 
     if diff == "", do: raise("Worker produced no reviewable changes")
+    FactoryOps.grok_screen_text!(root, state, diff)
 
     resolution = %{
       "report_sha256" => hash(JSON.encode!(report)),
@@ -628,28 +644,131 @@ defmodule FactoryRun do
           digest
         )
       else
-        FactoryCommit.commit!(
-          state["workspace"],
-          state["issue_id"],
-          state["base_sha"],
-          digest,
-          message,
-          state["mirror"]
-        )
+        FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
+          FactoryCommit.commit!(
+            state["workspace"],
+            state["issue_id"],
+            state["base_sha"],
+            digest,
+            message
+          )
+        end)
       end
 
     write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
     commit
   end
 
+  def commit_unattended!(root, digest, message) do
+    {state, report} = validate_run!(root)
+    record = Path.join(root, "commit.json")
+    if File.exists?(record), do: raise("Commit record exists; reconcile before retrying")
+    unless report["status"] == "ready", do: raise("Only a ready worker report can be committed")
+
+    commit =
+      FactoryCommit.commit_unattended!(
+        state["workspace"],
+        state["issue_id"],
+        state["base_sha"],
+        digest,
+        message
+      )
+
+    write_new!(record, JSON.encode!(%{"commit" => commit, "snapshot_sha256" => digest}))
+    commit
+  end
+
+  # --- Automatic repair series (ADR 0010) ---
+
+  # Repair commits recorded after the original one, oldest first.
+  def repairs!(root) do
+    path = Path.join(root, "repairs.json")
+
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        []
+
+      _ ->
+        case read_object!(path, 2048) do
+          %{"commits" => [_ | _] = commits} -> commits
+          _ -> raise "Invalid repair record"
+        end
+    end
+  end
+
+  def tip!(root),
+    do: List.last(repairs!(root)) || read_object!(Path.join(root, "commit.json"), 2048)["commit"]
+
+  def commit_repair!(root, from, digest, message) do
+    {state, _} = validate_run!(root)
+    unless tip!(root) == from, do: raise("The repair does not start at the latest commit")
+    earlier = repairs!(root)
+    if length(earlier) >= 2, do: raise("This run has no repair rounds left")
+
+    commit =
+      FactoryCommit.commit_unattended!(
+        state["workspace"],
+        state["issue_id"],
+        from,
+        digest,
+        message
+      )
+
+    FactoryOps.write!(Path.join(root, "repairs.json"), %{"commits" => earlier ++ [commit]})
+    commit
+  end
+
+  # Returns :synced only when Linear confirmed In Review.
+  def deliver_review!(root, plan, approval) do
+    state = state!(root)
+    reject_unquarantined_container!(state)
+
+    unless plan.repo == "sondy91/software-factory" and plan.base == "main",
+      do: raise("Linear review synchronization is scoped to Software Factory main")
+
+    case preflight(state, root, plan, "--review-check") do
+      {_, 0} -> :ok
+      {message, _} -> raise "Independent review check failed: #{String.trim(message)}"
+    end
+
+    case FactoryPublish.promote!(plan, approval) do
+      {:ok, _url} -> :ok
+      _ -> raise "The PR was not promoted"
+    end
+
+    case preflight(state, root, plan, "--review") do
+      {"In Review" <> _, 0} -> :synced
+      {message, _} -> raise "Linear review sync failed: #{String.trim(message)}"
+    end
+  end
+
+  # Remember the reviewed evidence and its approval hash beside the run.
+  def save_publication!(root, evidence) do
+    {plan, digest} = publication!(root, evidence)
+
+    FactoryOps.write!(Path.join(root, "publication.json"), %{
+      "evidence" => evidence || saved_publication(root)["evidence"],
+      "approval" => digest,
+      "commit" => plan.commit
+    })
+
+    {plan, digest}
+  end
+
+  def saved_publication(root) when is_binary(root),
+    do: FactoryOps.read(Path.join(root, "publication.json")) || %{}
+
+  def saved_publication(_), do: %{}
+
   def publication!(root, evidence) do
     {state, _} = validate_run!(root)
     record = read_object!(Path.join(root, "commit.json"), 2048)
+    evidence = evidence || saved_publication(root)["evidence"]
 
     if not is_binary(evidence) or evidence == "" or Regex.match?(@sensitive, evidence),
       do: raise("Provide reviewed evidence without sensitive-looking text")
 
-    FactoryPublish.prepare!(%{
+    opts = %{
       workspace: state["workspace"],
       issue_id: state["issue_id"],
       issue_url: state["issue_url"],
@@ -658,10 +777,28 @@ defmodule FactoryRun do
       base_sha: state["base_sha"],
       commit: record["commit"],
       evidence: evidence
-    })
+    }
+
+    case repairs!(root) do
+      [] ->
+        FactoryPublish.prepare!(opts)
+
+      repairs ->
+        series = [record["commit"] | repairs]
+
+        FactoryPublish.prepare!(
+          Map.merge(opts, %{commit: List.last(series), earlier: Enum.drop(series, -1)})
+        )
+    end
   end
 
-  def sync_review!(root, plan, remaining_checks \\ 0, approval \\ nil) do
+  def sync_review!(
+        root,
+        plan,
+        remaining_checks \\ 0,
+        approval \\ nil,
+        promote \\ &FactoryPublish.promote!/2
+      ) do
     state = state!(root)
     reject_unquarantined_container!(state)
 
@@ -670,17 +807,20 @@ defmodule FactoryRun do
 
     # Independent review gates promotion: a green draft without a pass
     # stays a draft and Linear stays In Progress.
-    case preflight(state, root, plan, "--review-check") do
-      {_, 0} ->
-        :ok
+    {approval, remaining_checks} =
+      case preflight(state, root, plan, "--review-check") do
+        {_, 0} ->
+          {approval, remaining_checks}
 
-      {message, _} ->
-        IO.puts(
-          "Linear review sync is pending independent review: #{String.trim(message)} Retry with sync-review using the same run, evidence and --approve hash."
-        )
-    end
+        {message, _} ->
+          IO.puts(
+            "Linear review sync is pending independent review: #{String.trim(message)} Retry with sync-review using the same run, evidence and --approve hash."
+          )
 
-    case FactoryPublish.promote!(plan, approval) do
+          {nil, 0}
+      end
+
+    case promote.(plan, approval) do
       {:ok, url} ->
         case preflight(state, root, plan, "--review") do
           {"In Review" <> _, 0} ->
@@ -692,7 +832,7 @@ defmodule FactoryRun do
 
       :pending when remaining_checks > 0 ->
         Process.sleep(10_000)
-        sync_review!(root, plan, remaining_checks - 1, approval)
+        sync_review!(root, plan, remaining_checks - 1, approval, promote)
 
       :pending ->
         IO.puts(
@@ -717,7 +857,7 @@ defmodule FactoryRun do
     )
   end
 
-  def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [])
+  def supervise!(executable, args, timeout_ms, log_path \\ nil, env \\ [], grace \\ 5_000)
       when is_binary(executable) and is_list(args) and timeout_ms > 0 do
     log =
       case log_path do
@@ -744,8 +884,10 @@ defmodule FactoryRun do
       end
 
     try do
+      Process.put({__MODULE__, :grace}, grace)
       wait!(port, pid, System.monotonic_time(:millisecond) + timeout_ms, log)
     after
+      Process.delete({__MODULE__, :grace})
       if is_binary(log_path), do: File.close(log)
     end
   end
@@ -759,7 +901,7 @@ defmodule FactoryRun do
       receive do
         {^port, {:exit_status, _}} -> :ok
       after
-        5_000 -> :ok
+        Process.get({__MODULE__, :grace}, 5_000) -> :ok
       end
 
       raise "Run deadline exceeded; reconcile controller and worker processes before retrying"
@@ -780,6 +922,9 @@ defmodule FactoryRun do
   defp reject_unquarantined_container!(state) do
     if state["container"],
       do: raise("Container adoption disabled: worker Git metadata and tests require quarantine")
+
+    if Map.has_key?(state, "mirror"),
+      do: raise("Mirror adoption retired: worker-controlled Git metadata is not trusted")
   end
 
   defp state!(root) do
@@ -882,7 +1027,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         )
 
       ["plan"] ->
-        {plan, digest} = FactoryRun.publication!(options[:root], options[:evidence])
+        {plan, digest} = FactoryRun.save_publication!(options[:root], options[:evidence])
 
         IO.puts(
           "Repository: #{plan.repo}\nBranch: #{plan.branch}\nBase: #{plan.base} #{plan.base_sha}\nCommit: #{plan.commit}\nTitle: #{plan.title}\n\n#{plan.body}\nApproval SHA-256: #{digest}"
@@ -893,7 +1038,7 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
         IO.puts("Draft PR: #{FactoryPublish.publish!(plan, options[:approve])}")
 
         if plan.repo == "sondy91/software-factory" and plan.base == "main",
-          do: FactoryRun.sync_review!(options[:root], plan, 24, options[:approve])
+          do: FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
 
       ["container"] ->
         FactoryRun.start_container!(%{
@@ -907,7 +1052,14 @@ if System.get_env("FACTORY_RUN_TEST") != "1" do
 
       ["sync-review"] ->
         {plan, _} = FactoryRun.publication!(options[:root], options[:evidence])
-        FactoryRun.sync_review!(options[:root], plan, 0, options[:approve])
+
+        approval =
+          options[:approve] ||
+            if(is_nil(options[:evidence]),
+              do: FactoryRun.saved_publication(options[:root])["approval"]
+            )
+
+        FactoryRun.sync_review!(options[:root], plan, 0, approval)
 
       _ ->
         raise "Use start, container, review, resolve, snapshot, commit, plan, publish, or sync-review"

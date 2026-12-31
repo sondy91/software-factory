@@ -16,6 +16,41 @@ defmodule FactoryServiceTest do
     %{root: root, queue: Path.join(root, "queue")}
   end
 
+  test "delivery runs before dispatch only when enabled" do
+    root =
+      Path.join(System.tmp_dir!(), "factory-deliver-svc-#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(root, "scripts"))
+    on_exit(fn -> File.rm_rf!(root) end)
+    config = &File.write!(Path.join(root, "service.json"), JSON.encode!(%{auto_deliver: &1}))
+    owner = self()
+
+    run = fn result ->
+      FactoryService.deliver_then_dispatch(
+        root,
+        root,
+        fn ->
+          send(owner, :delivered)
+          result.()
+        end,
+        & &1
+      )
+    end
+
+    config.(true)
+    assert run.(fn -> {"", 0} end) == [{"FACTORY_AUTO_DELIVER", nil}]
+    File.write!(Path.join(root, "scripts/factory_deliver.exs"), "")
+    config.("true")
+    assert run.(fn -> {"", 0} end) == [{"FACTORY_AUTO_DELIVER", nil}]
+    refute_received :delivered
+    config.(true)
+    assert run.(fn -> raise "boom" end) == [{"FACTORY_AUTO_DELIVER", "1"}]
+    assert_received :delivered
+
+    assert %{"ok" => false, "output" => "boom"} =
+             JSON.decode!(File.read!(Path.join(root, "delivery-status.json")))
+  end
+
   test "cleanup diagnostics, errors and deadline stay separate from queue work", %{root: root} do
     run = fn cmd ->
       FactoryService.cleanup_result("/bin/sh", ["-c", cmd], root, "fixture", 500)

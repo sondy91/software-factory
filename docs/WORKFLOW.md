@@ -10,15 +10,16 @@ The existing Linear status names are `Backlog`, `Todo`, `In Progress`, `In Revie
 
 ## Transition gates
 
-| From                         | To                  | Gate and actor                                                                                                                                     |
-| ---------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                            |
-| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim. |
-| In Progress                  | In Review           | A linked non-draft PR has a current independent pass, evidence and passing required CI.                                                            |
-| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.              |
-| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.           |
-| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Initial workers do not merge.                           |
-| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                               |
+| From                         | To                  | Gate and actor                                                                                                                                                                                                                                       |
+| ---------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backlog                      | Todo                | Austin marks the issue ready with bounded acceptance criteria; assignee remains Austin.                                                                                                                                                              |
+| Todo                         | In Progress         | Controller verifies project, Austin assignment, explicit opt-in/selection, no unresolved blockers, available capacity, and an exclusive run claim.                                                                                                   |
+| In Progress                  | In Review           | A linked non-draft PR has a current independent pass, evidence and passing required CI.                                                                                                                                                              |
+| In Progress                  | Todo                | The controller requeues an unpublished run after a cloud usage limit, when the workspace is untouched, or the worker stopped cleanly and either a local fallback is set or Grok ran it. Austin can also run `factory retry` after execution stopped. |
+| In Review                    | In Progress         | Austin requests rework or the required checks/review show concrete changes are needed. Reconcile the existing run/PR before resuming.                                                                                                                |
+| Todo, In Progress, In Review | Backlog             | Austin defers or withdraws readiness. Confirm active execution stopped/reconciled first; never silently park a failing issue to hide it.                                                                                                             |
+| In Review                    | Done                | An approved merge into the intended base branch is observed and issue/PR identity matches. Workers and the controller do not merge.                                                                                                                  |
+| Any nonterminal state        | Canceled, Duplicate | Austin explicitly chooses the terminal outcome; stop/reconcile execution first and retain the reason/duplicate link.                                                                                                                                 |
 
 All other transitions are denied by this policy until explicitly decided. Terminal states are not automatically reopened. A temporary outage does not justify changing the issue to Backlog or Done; pause/reconcile the attempt and report the condition.
 
@@ -32,6 +33,7 @@ stateDiagram-v2
     InProgress --> InReview: PR and required checks ready
     InReview --> Done: approved merge observed
     InReview --> InProgress: rework requested
+    InProgress --> Todo: unpublished run requeued
     InProgress --> Backlog: Austin defers after execution stops
     InReview --> Backlog: Austin defers after execution stops
     Todo --> Backlog: Austin withdraws readiness
@@ -55,15 +57,15 @@ The issue lifecycle is deliberately coarser than the internal run lifecycle in [
 1. **Session bootstrap:** load AGENTS.md and the selected issue's compact snapshot. Resolve team status IDs once. Include only issue ID, title, relevant acceptance criteria, assignee, current state, blockers, selected repository/branch, PR link, and run identity as needed.
 2. **During coding:** work from that bounded snapshot and the repository instructions. Read large issue threads, project documents, or extra tool schemas only when the task actually requires them. Do not repeatedly enumerate all statuses, teams, projects, or issues.
 3. **At a decision point:** refresh the selected issue's state, assignee, blockers, and readiness before dispatch or a state mutation; verify relevant PR/CI facts at review/Done gates. Cached context is not authority for mutable facts.
-4. **Mutation:** apply the allowed transition and inspect the returned state/assignee. If state IDs are rejected or names differ, refresh the status mapping and stop guessing. A read-then-write is not atomic: future runtime ownership/conditional-write behavior must handle races.
+4. **Mutation:** apply the allowed transition and inspect the returned state/assignee. If state IDs are rejected or names differ, refresh the status mapping and stop guessing. A read-then-write is not atomic, so the controller rechecks state around each write.
 5. **Reconnect or failure:** refresh affected facts and reconcile existing effects before retrying. Preserve raw evidence outside the always-loaded context and summarize the outcome into the run record.
 
-This reduces repeated discovery and tool output without a measured token-saving claim. It does not eliminate authenticated calls that perform writes or verify live conditions. The controller should own deterministic eligibility and transition validation when implemented, leaving the model to reason about the code change.
+This reduces repeated discovery and tool output without a measured token-saving claim. It does not eliminate authenticated calls that perform writes or verify live conditions. The controller owns deterministic eligibility and transition validation, leaving the model to reason about the code change.
 
-## Current enforcement and next proof
+## Current enforcement
 
-The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The controller can use one Linear credential for its reads and updates. The worker's Codex process starts with Linear credentials removed. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
+The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The queue returns an issue to Todo only for the requeue cases above. The controller can use one Linear credential for its reads and updates. The worker's Codex or Grok process starts with Linear credentials removed. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
-A worker's `ready` report hands the candidate to the operator. Use it to locate the saved changes and test evidence, then review the exact snapshot and publication plan. Follow the [independent review procedure](INDEPENDENT-REVIEW.md). Keep drafts In Progress until review passes, checks pass and the operator promotes the PR.
+A worker's `ready` report hands the candidate to the operator or, with unattended delivery enabled under [ADR 0007](decisions/0007-unattended-delivery.md), to the controller. In both cases follow the [independent review procedure](INDEPENDENT-REVIEW.md). Under [ADR 0010](decisions/0010-automatic-repair.md) the controller may repair findings for up to three review rounds and create one follow-up issue in Backlog, assigned to Austin and without `factory-run`. Keep drafts In Progress until review passes, checks pass and the PR is promoted.
 
-Before enabling evaluation, prove a selected eligible Todo issue can dispatch, an unassigned/reassigned/blocked/backlog issue cannot dispatch, a premature Done transition is rejected, and a rework request resumes the existing PR. Configure one selected scratch repository/issue first; no broad backlog polling is authorized by this document.
+The queue polls only this project and dispatches only issues carrying the `factory-run` opt-in label.

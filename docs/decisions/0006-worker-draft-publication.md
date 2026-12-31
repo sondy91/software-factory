@@ -1,7 +1,7 @@
 # ADR 0006: Worker draft publication
 
 Status: proposed, not implemented. Current runtime still uses
-controller-published drafts from the checkpoint mirror. This ADR records
+controller-published drafts from a single operator-created commit. This ADR records
 the intended policy change and its prerequisites; do not rely on it
 until implementation and verification are separately proven.
 
@@ -29,8 +29,8 @@ required CI, and evidence. A worker's own report is never a pass.
 In Codex `workspace-write`, `.git` is protected by the sandbox itself,
 so `git add` and `git commit` fail regardless of credentials. The
 factory workflow additionally sets `networkAccess: false`,
-`approval_policy: never`, and strips `LINEAR_API_KEY` and GitHub tokens
-from the worker environment. Interactive Codex sessions behave
+`approval_policy: never`, and starts Codex with an allowlisted
+environment that excludes `LINEAR_API_KEY` and GitHub tokens. Interactive Codex sessions behave
 differently because approvals are granted and network access and
 credentials are present. None of this is a Symphony restriction.
 
@@ -48,12 +48,12 @@ credentials are present. None of this is a Symphony restriction.
 4. Controller verification on adoption: PR branch, base, head SHA,
    commit chain, and CI must match the reviewed snapshot before any
    promotion. A worker-created draft is untrusted input until verified.
-5. The checkpoint mirror remains the fallback until the above are
-   proven on a live scratch run.
+5. The single operator-created commit remains the fallback until the
+   above are proven on a live scratch run.
 
 ## Consequences
 
 The controller stops being the only publisher, but remains the only
 promoter. Review, promotion, merge, and `Done` gates in `docs/WORKFLOW.md`
 are unchanged. If the credential or egress boundary cannot be proven,
-the mirror policy stands and this ADR remains proposed.
+the operator commit policy stands and this ADR remains proposed.

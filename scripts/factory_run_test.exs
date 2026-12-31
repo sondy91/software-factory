@@ -105,6 +105,64 @@ defmodule FactoryRunTest do
     end
   end
 
+  test "existing mirror runs are refused at every delivery gate", c do
+    path = Path.join(c.root, "run.json")
+    state = JSON.decode!(File.read!(path)) |> Map.put("mirror", "/tmp/factory-mirror")
+    File.write!(path, JSON.encode!(state))
+
+    for gate <- [
+          fn -> FactoryRun.snapshot!(c.root) end,
+          fn -> FactoryRun.commit!(c.root, String.duplicate("0", 64), "fix: update") end,
+          fn -> FactoryRun.publication!(c.root, "fixture evidence") end,
+          fn -> FactoryRun.sync_review!(c.root, %{}) end
+        ] do
+      assert_raise RuntimeError, ~r/Mirror adoption retired/, gate
+    end
+
+    refute File.read!(Path.join(__DIR__, "../eval/WORKFLOW.md")) =~ "FACTORY_EVAL_MIRROR"
+  end
+
+  test "a failed independent review check withholds promotion approval", c do
+    plan = %{
+      repo: "sondy91/software-factory",
+      base: "main",
+      base_sha: String.duplicate("a", 40),
+      commit: String.duplicate("b", 40)
+    }
+
+    promote = fn _plan, approval ->
+      send(self(), {:promote, approval})
+      :pending
+    end
+
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        with_env([{"LINEAR_API_KEY", nil}], fn ->
+          FactoryRun.sync_review!(c.root, plan, 24, String.duplicate("c", 64), promote)
+        end)
+      end)
+
+    assert output =~ "pending independent review"
+    assert_received {:promote, nil}
+    refute_received {:promote, _}
+  end
+
+  test "publication evidence and approval are remembered for later steps", c do
+    {_, digest} = FactoryRun.snapshot!(c.root)
+    commit = FactoryRun.commit!(c.root, digest, "docs: update")
+    {plan, approval} = FactoryRun.save_publication!(c.root, "QA passed")
+
+    assert FactoryRun.saved_publication(c.root) == %{
+             "evidence" => "QA passed",
+             "approval" => approval,
+             "commit" => commit
+           }
+
+    assert FactoryRun.publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.save_publication!(c.root, nil) == {plan, approval}
+    assert FactoryRun.saved_publication(c.root)["evidence"] == "QA passed"
+  end
+
   test "codex_home! defaults to ~/.software-factory/codex and preserves an explicit home" do
     home = Path.join(System.tmp_dir!(), "codex-home-#{System.unique_integer([:positive])}")
     default = Path.join([home, ".software-factory", "codex"])
@@ -214,6 +272,25 @@ defmodule FactoryRunTest do
     File.rm!(path)
     File.ln_s!("/etc/passwd", path)
     assert_raise RuntimeError, ~r/unsafe/, fn -> FactoryRun.snapshot!(c.root) end
+  end
+
+  test "tidied local model reports pass validation and keep the original", c do
+    path = Path.join(c.workspace, ".factory-worker-report.json")
+    tests = [%{"command" => "npm run qa", "result" => "passed"}, "git diff clean"]
+    report = %{c.report | "tests" => tests, "summary" => "Changed\ntask", "improvement" => nil}
+
+    File.write!(path, JSON.encode!(%{report | "tests" => ["token lin_api_abcdef"]}))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    assert_raise RuntimeError, ~r/sensitive-looking/, fn -> FactoryRun.snapshot!(c.root) end
+
+    File.write!(path, JSON.encode!(report))
+    FactoryModels.tidy_report(c.root, c.workspace)
+    {_, saved} = FactoryRun.validate_run!(c.root)
+    assert saved["tests"] == "command: npm run qa, result: passed; git diff clean"
+    assert saved["summary"] == "Changed task"
+    assert saved["improvement"] == "none"
+    assert JSON.decode!(File.read!(path)) == saved
+    assert JSON.decode!(File.read!(Path.join(c.root, "report.raw.json"))) == report
   end
 
   test "blocked report is retained but cannot advance", c do

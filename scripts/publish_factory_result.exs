@@ -36,16 +36,39 @@ defmodule FactoryPublish do
     unless git.(["status", "--porcelain=v1", "--untracked-files=all"]) == "",
       do: raise("Workspace must be clean")
 
-    unless git.(["rev-list", "--parents", "-n", "1", commit]) == "#{commit} #{base_sha}",
-      do: raise("Expected exactly one commit on the recorded base")
+    # `earlier` lists the commits before the tip of an automatic repair series.
+    earlier = Map.get(opts, :earlier, [])
 
-    if git.(["rev-parse", "HEAD^{tree}"]) == git.(["rev-parse", "HEAD^1^{tree}"]),
-      do: raise("Commit contains no changes")
+    unless is_list(earlier) and length(earlier) <= 2 and Enum.all?(earlier, &valid?(@sha, &1)),
+      do: raise("Invalid repair series")
+
+    if earlier == [] do
+      unless git.(["rev-list", "--parents", "-n", "1", commit]) == "#{commit} #{base_sha}",
+        do: raise("Expected exactly one commit on the recorded base")
+
+      if git.(["rev-parse", "HEAD^{tree}"]) == git.(["rev-parse", "HEAD^1^{tree}"]),
+        do: raise("Commit contains no changes")
+    else
+      series = earlier ++ [commit]
+      expected = Enum.zip_with(series, [base_sha | series], &"#{&1} #{&2}")
+
+      unless String.split(
+               git.(["rev-list", "--reverse", "--parents", "#{base_sha}..#{commit}"]),
+               "\n"
+             ) ==
+               expected,
+             do: raise("Repair commits do not form one line on the recorded base")
+
+      trees = Enum.map([base_sha | series], &git.(["rev-parse", &1 <> "^{tree}"]))
+
+      if List.last(trees) == hd(trees) or
+           Enum.any?(Enum.chunk_every(trees, 2, 1, :discard), fn [a, b] -> a == b end),
+         do: raise("Commit contains no changes")
+    end
 
     title = "Factory handoff for #{Enum.at(issue, 1)}"
 
-    body =
-      "Linear issue: #{issue_url}\n\nOperator-created commit: `#{commit}`\n\n## Operator-reviewed test evidence\n\n#{String.trim(evidence)}\n"
+    body = body(issue_url, commit, earlier, evidence)
 
     plan = %{
       workspace: Path.expand(workspace),
@@ -58,12 +81,95 @@ defmodule FactoryPublish do
       body: body
     }
 
+    # Plans without repairs keep their original shape and approval hash.
+    plan =
+      if earlier == [] do
+        plan
+      else
+        previous = List.last(earlier)
+
+        Map.merge(plan, %{
+          previous: previous,
+          previous_body: body(issue_url, previous, Enum.drop(earlier, -1), evidence)
+        })
+      end
+
     {plan, hash(plan)}
+  end
+
+  defp body(issue_url, commit, earlier, evidence) do
+    repairs =
+      if earlier == [],
+        do: "",
+        else:
+          "Earlier commits in this repair series: " <>
+            Enum.map_join(earlier, ", ", &"`#{&1}`") <> "\n\n"
+
+    "Linear issue: #{issue_url}\n\nOperator-created commit: `#{commit}`\n\n#{repairs}## Operator-reviewed test evidence\n\n#{String.trim(evidence)}\n"
+  end
+
+  # Fast-forward the open draft by one repair commit and point its body at it.
+  def publish_repair!(%{previous: previous} = plan, approval, run \\ &run!/3, pause \\ 3_000) do
+    unless is_binary(approval) and approval == hash(plan),
+      do: raise("Approval does not match the reviewed plan")
+
+    git = fn args -> run.("git", ["-C", plan.workspace | args], []) |> String.trim() end
+
+    unless git.(["branch", "--show-current"]) == plan.branch and
+             git.(["rev-parse", "HEAD"]) == plan.commit and
+             git.(["status", "--porcelain=v1", "--untracked-files=all"]) == "",
+           do: raise("Local branch or workspace changed after preview")
+
+    remote = "git@github.com:#{plan.repo}.git"
+    ref = "refs/heads/#{plan.branch}"
+    before = %{plan | commit: previous, body: plan.previous_body}
+    check_base!(git, remote, plan)
+
+    unless remote_ref!(git, remote, ref) == previous,
+      do: raise("Remote branch differs from the reviewed commit; reconcile manually")
+
+    url = draft!(run, before)
+    git.(["push", remote, "#{plan.commit}:#{ref}"])
+
+    unless remote_ref!(git, remote, ref) == plan.commit,
+      do: raise("Remote branch does not match after push; reconcile manually")
+
+    # GitHub shows the new head on the PR a few seconds after the push.
+    await_head!(run, %{before | commit: plan.commit}, url, 10, pause)
+    run.("gh", ["pr", "edit", url, "--repo", plan.repo, "--body-file", "-"], input: plan.body)
+    check_base!(git, remote, plan)
+
+    unless draft!(run, plan) == url,
+      do: raise("The repaired PR could not be verified; reconcile manually")
+
+    url
+  end
+
+  defp draft!(run, plan) do
+    case existing_prs!(run, plan) do
+      [url] -> url
+      _ -> raise "The draft PR is no longer open"
+    end
+  end
+
+  defp await_head!(run, plan, url, tries, pause) do
+    case draft!(run, plan) do
+      ^url -> :ok
+      _ -> raise "The repaired PR could not be verified; reconcile manually"
+    end
+  rescue
+    error in RuntimeError ->
+      if tries <= 1, do: reraise(error, __STACKTRACE__)
+      Process.sleep(pause)
+      await_head!(run, plan, url, tries - 1, pause)
   end
 
   def publish!(plan, approval, run \\ &run!/3) do
     unless is_binary(approval) and approval == hash(plan),
       do: raise("Approval does not match the reviewed plan")
+
+    if Map.has_key?(plan, :previous),
+      do: raise("A repair series is published only by automatic delivery")
 
     git = fn args -> run.("git", ["-C", plan.workspace | args], []) |> String.trim() end
 
@@ -182,6 +288,30 @@ defmodule FactoryPublish do
         raise "Publish the reviewed draft before synchronizing Linear"
     end
   end
+
+  # One non-blocking look at CI for the exact published head and base.
+  def ci_status!(plan, run \\ &run!/3) do
+    git = fn args -> run.("git", ["-C", plan.workspace | args], []) |> String.trim() end
+    check_base!(git, "git@github.com:#{plan.repo}.git", plan)
+
+    case existing_prs!(run, plan, false) do
+      [url] ->
+        checks = pr_state!(run, plan, url).checks || []
+
+        cond do
+          Enum.any?(checks, &failed_check?/1) -> :failed
+          checks_passed?(checks) -> :passed
+          true -> :pending
+        end
+
+      _ ->
+        raise "The published PR is no longer open"
+    end
+  end
+
+  defp failed_check?(%{"status" => "COMPLETED"} = check), do: not passed_check?(check)
+  defp failed_check?(%{"state" => state}), do: state in ["FAILURE", "ERROR"]
+  defp failed_check?(_), do: false
 
   defp pr_state!(run, plan, url) do
     json =
@@ -303,8 +433,11 @@ defmodule FactoryPublish do
     end
   end
 
+  # Approvals outlive the process, so the encoding must not depend on atom order.
   defp hash(plan),
-    do: :crypto.hash(:sha256, :erlang.term_to_binary(plan)) |> Base.encode16(case: :lower)
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(plan, [:deterministic]))
+      |> Base.encode16(case: :lower)
 
   defp valid?(regex, value) when is_binary(value), do: Regex.match?(regex, value)
   defp valid?(_, _), do: false

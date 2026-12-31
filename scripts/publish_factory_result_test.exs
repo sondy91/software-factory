@@ -57,6 +57,97 @@ defmodule FactoryPublishTest do
     assert Agent.get(c.state, &{&1.pushes, &1.creates}) == {1, 1}
   end
 
+  test "a repair fast-forwards the same draft once and updates its body", c do
+    {first, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    url = FactoryPublish.publish!(first, digest, c.runner)
+    tip = repair(c, "fixed\n")
+    opts = Map.merge(c.opts, %{commit: tip, earlier: [c.opts.commit]})
+    {plan, approval} = FactoryPublish.prepare!(opts, c.runner)
+    assert plan.previous == c.opts.commit and plan.previous_body == first.body
+    assert plan.body =~ "Operator-created commit: `#{tip}`"
+    assert plan.body =~ "Earlier commits in this repair series: `#{c.opts.commit}`"
+
+    assert_raise RuntimeError, ~r/only by automatic delivery/, fn ->
+      FactoryPublish.publish!(plan, approval, c.runner)
+    end
+
+    assert_raise RuntimeError, ~r/Approval/, fn ->
+      FactoryPublish.publish_repair!(plan, digest, c.runner, 0)
+    end
+
+    # GitHub shows the old head for a moment after the push.
+    {:ok, lag} = Agent.start_link(fn -> 2 end)
+
+    runner = fn
+      "gh", ["pr", "list" | _] = args, options ->
+        Agent.update(c.state, fn s ->
+          if s.head == tip and Agent.get_and_update(lag, &{&1, &1 - 1}) <= 0,
+            do: put_in(s.pr.commit, tip),
+            else: s
+        end)
+
+        c.runner.("gh", args, options)
+
+      "gh", ["pr", "edit", ^url, "--repo", @repo, "--body-file", "-"], options ->
+        Agent.update(c.state, &put_in(&1.pr.body, options[:input]))
+        ""
+
+      command, args, options ->
+        c.runner.(command, args, options)
+    end
+
+    assert FactoryPublish.publish_repair!(plan, approval, runner, 0) == url
+    assert Agent.get(c.state, &{&1.head, &1.pr.body}) == {tip, plan.body}
+
+    # A second attempt finds the branch moved and writes nothing.
+    assert_raise RuntimeError, ~r/Remote branch differs/, fn ->
+      FactoryPublish.publish_repair!(plan, approval, runner, 0)
+    end
+
+    assert Agent.get(c.state, &{&1.pushes, &1.creates}) == {2, 1}
+  end
+
+  test "a repair series must be one short line of real changes", c do
+    tip = repair(c, "fixed\n")
+    prepare = &FactoryPublish.prepare!(Map.merge(c.opts, %{commit: tip, earlier: &1}), c.runner)
+
+    assert_raise RuntimeError, ~r/exactly one commit/, fn -> prepare.([]) end
+    assert_raise RuntimeError, ~r/one line/, fn -> prepare.([c.opts.base_sha]) end
+
+    assert_raise RuntimeError, ~r/Invalid repair series/, fn ->
+      prepare.(List.duplicate(tip, 3))
+    end
+
+    {plan, approval} = prepare.([c.opts.commit])
+
+    Agent.update(
+      c.state,
+      &%{&1 | head: c.opts.commit, pr: %{body: "edited", commit: c.opts.commit}}
+    )
+
+    assert_raise RuntimeError, ~r/body does not match/, fn ->
+      FactoryPublish.publish_repair!(plan, approval, c.runner, 0)
+    end
+
+    assert Agent.get(c.state, & &1.pushes) == 0
+
+    undone = repair(c, "before\n")
+    opts = Map.merge(c.opts, %{commit: undone, earlier: [c.opts.commit, tip]})
+    assert_raise RuntimeError, ~r/no changes/, fn -> FactoryPublish.prepare!(opts, c.runner) end
+  end
+
+  defp repair(c, text) do
+    File.write!(Path.join(c.opts.workspace, "task"), text)
+    git(c.opts.workspace, ["commit", "-qam", "fix: repair"])
+    String.trim(git(c.opts.workspace, ["rev-parse", "HEAD"]))
+  end
+
+  test "approval hash is stable across processes", c do
+    {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
+    encoded = :erlang.term_to_binary(plan, [:deterministic])
+    assert digest == :crypto.hash(:sha256, encoded) |> Base.encode16(case: :lower)
+  end
+
   test "rejects a changed base or unexpected remote branch before push", c do
     {plan, digest} = FactoryPublish.prepare!(c.opts, c.runner)
     Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
@@ -122,6 +213,16 @@ defmodule FactoryPublishTest do
     end
 
     assert FactoryPublish.reviewable_pr!(plan, runner.(plan.commit, [])) == :pending
+
+    ci = &FactoryPublish.ci_status!(plan, view.(plan.commit, &1, true, plan.base_sha))
+    assert ci.([]) == :pending
+    assert ci.([%{success | "status" => "IN_PROGRESS", "conclusion" => ""}]) == :pending
+    assert ci.([%{success | "conclusion" => "FAILURE"}]) == :failed
+    assert ci.([success, %{"state" => "ERROR"}]) == :failed
+    assert ci.([success]) == :passed
+    Agent.update(c.state, &%{&1 | base: String.duplicate("1", 40)})
+    assert_raise RuntimeError, ~r/Remote base/, fn -> ci.([success]) end
+    Agent.update(c.state, &%{&1 | base: plan.base_sha})
 
     assert FactoryPublish.reviewable_pr!(
              plan,

@@ -40,7 +40,7 @@ function screenedForms(value, unsafe) {
     (source) => unsafe(source) || unsafe(source.replace(/\\[ \t]*\r?\n/g, "")),
   );
 }
-function sensitiveDiff(diff) {
+export function sensitiveDiff(diff) {
   return screenedForms(diff, unsafePatch);
 }
 function unsafePatch(diff) {
@@ -91,7 +91,7 @@ function sameFinding(a, b) {
   return a.problem === b.problem && a.location === b.location;
 }
 // Old reports lack impact. Keep their original policy, especially for moderate findings.
-function blocks(f) {
+export function blocks(f) {
   if (f.severity === "low") return f.impact === "defect";
   return (
     f.severity !== "moderate" ||
@@ -428,29 +428,11 @@ function stalledRepairs(rounds, report) {
   return !improved(first, second) && !improved(second, report);
 }
 
-export function reviewRound(state, input, run = reviewSession, now = Date.now) {
-  const { base, head, criteria, evidence, builder, model, answers = {}, diff } = input;
-  const { rounds, deadline, limit, budget } = state;
-  const prev = rounds.findLast((r) => r.report);
-  requireThat(!state.stopped && !state.manualReconciliation, "Review paused");
-  // Only completed reviews consume the round limit; transient reviewer
-  // failures (timeout, provider error) must not burn review budget.
-  requireThat(rounds.filter((r) => r.report).length < limit, "Review paused. Round limit reached");
-  requireThat(now() < deadline, "Review paused. Deadline reached");
-  requireThat(state.spent < budget, "Review paused. Token budget exhausted");
+export function acceptanceCriteria(criteria, diff) {
   requireThat(
-    sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
-    "Missing snapshot or criteria",
+    typeof criteria === "string",
+    "Use a single acceptance list with indented continuation lines",
   );
-  // Re-reviewing the same head repeatedly is a dispute loop, not a repair.
-  // Require a new commit after five reported rounds on one head.
-  let sameHead = 0;
-  for (const r of [...rounds].reverse()) {
-    if (!r.report) continue;
-    if (r.head === head && r.base === base) sameHead++;
-    else break;
-  }
-  requireThat(sameHead < 5, "Stalled. Commit a repair before re-review.");
   requireThat(
     !screenedForms(
       criteria,
@@ -464,7 +446,8 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     ),
     "Unsafe criterion text",
   );
-  requireThat(!sensitiveDiff(diff), "Inspect sensitive candidate diff before review");
+  if (diff !== undefined)
+    requireThat(!sensitiveDiff(diff), "Inspect sensitive candidate diff before review");
   const sections = criteria
     .replaceAll("\r\n", "\n")
     .split(/^(#{1,6})[ \t]+Acceptance criteria[ \t]*$/im);
@@ -519,14 +502,191 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     );
     conditions.at(-1).push(anchors);
   }
+  return { items, conditions };
+}
+
+// --- Controller evidence ---
+// The controller supplies facts it observed itself. The reviewer verifies each
+// criterion against the diff and cites one changed file.
+
+const controllerError = "Invalid controller evidence";
+const changedFiles = (diff) =>
+  Array.from(diff.matchAll(/^diff --git a\/(.+?) b\/\1$/gm), (match) => match[1]);
+
+export function reviewableCriteria(criteria) {
+  const { items } = acceptanceCriteria(criteria);
+  requireThat(items.length > 0 && items.length <= 20, "Provide 1 to 20 acceptance criteria");
+  return items;
+}
+
+// Automatic delivery reviews a run at most this many times (ADR 0010).
+export const REPAIR_ROUNDS = 3;
+
+// Untrusted worker text made safe to post.
+export function claim(value, max = 1000) {
+  try {
+    return text(plain(value).slice(0, max));
+  } catch {
+    return "Withheld because it was empty or looked sensitive.";
+  }
+}
+
+export function controllerInput({ base, head, criteria, builder, model, files, report }) {
+  return {
+    base,
+    head,
+    criteria,
+    builder,
+    model,
+    evidence: reviewableCriteria(criteria).map((criterion) => ({ criterion })),
+    controller: {
+      files,
+      ci: { check: "Repository quality", head, conclusion: "SUCCESS" },
+      worker: { trust: "untrusted", summary: claim(report?.summary), tests: claim(report?.tests) },
+    },
+  };
+}
+
+// Remove formatting that the text screen rejects or that breaks a paragraph.
+// Credential-like content is left in place so the screen still catches it.
+function plain(value) {
+  if (typeof value !== "string") return value;
+  return value
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(/\bhttps?:\/\//gi, "")
+    .replace(/\b(https?):/gi, "$1")
+    .replace(/@/g, " at ")
+    .replace(/[`\\]/g, " ")
+    .replace(/\]\(/g, "] (")
+    .replace(/!\[/g, "[")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+function plainReport(report) {
+  if (!report || typeof report !== "object") return report;
+  const copy = structuredClone(report);
+  copy.summary = plain(copy.summary);
+  if (typeof copy.summary === "string")
+    copy.summary = copy.summary.replace(/^(?:[#>*+-]+|\d+[.)])\s*/, "") || copy.summary;
+  for (const a of Array.isArray(copy.assessments) ? copy.assessments : [])
+    if (a && typeof a === "object") a.basis = plain(a.basis);
+  for (const f of Array.isArray(copy.findings) ? copy.findings : [])
+    if (f && typeof f === "object")
+      for (const key of ["location", "problem", "fix", "verify"]) f[key] = plain(f[key]);
+  return copy;
+}
+
+function validController(controller, head) {
+  return (
+    exactFields(controller, "files ci worker") &&
+    Array.isArray(controller.files) &&
+    controller.files.length > 0 &&
+    controller.files.every(
+      (file) => typeof file === "string" && /^[a-zA-Z0-9_.\/ -]+$/.test(file),
+    ) &&
+    exactFields(controller.ci, "check head conclusion") &&
+    controller.ci.check === "Repository quality" &&
+    controller.ci.head === head &&
+    controller.ci.conclusion === "SUCCESS" &&
+    exactFields(controller.worker, "trust summary tests") &&
+    controller.worker.trust === "untrusted"
+  );
+}
+
+// A later controller round follows a repair verdict on an earlier commit.
+function followsRepair(state, prev, { base, head, criteria }) {
+  return (
+    !prev ||
+    (prev.controller !== undefined &&
+      prev === state.rounds.at(-1) &&
+      prev.decision === "repair" &&
+      prev.base === base &&
+      prev.head !== head &&
+      prev.criteriaHash === digest(criteria) &&
+      state.rounds.filter((r) => r.report).length < REPAIR_ROUNDS)
+  );
+}
+
+// Keep carried findings stable in a later controller round. A finding keeps its
+// identity and cannot lose its blocking status, and an omitted optional finding
+// stays open. An omitted blocker still fails validation.
+function carryFindings(report, previous) {
+  if (!Array.isArray(report?.findings) || !Array.isArray(report.resolved)) return report;
+  const old = new Map(previous.map((f) => [f.id, f]));
+  const findings = report.findings.map((f) => {
+    const before = old.get(f?.id);
+    if (!before || !severities.includes(f.severity) || !impacts.includes(f.impact)) return f;
+    const kept = { ...f, location: before.location, problem: before.problem };
+    if (blocks(before) && !blocks(kept)) {
+      kept.severity = before.severity;
+      kept.impact = before.impact ?? "defect";
+    }
+    return kept;
+  });
+  const named = new Set([...findings.map((f) => f?.id), ...report.resolved]);
+  for (const f of previous) if (!named.has(f.id) && !blocks(f)) findings.push({ ...f });
+  return { ...report, findings };
+}
+
+function citedAssessment(a, controller) {
+  return (
+    exactFields(a, "number verified file basis") &&
+    Number.isSafeInteger(a.number) &&
+    typeof a.verified === "boolean" &&
+    typeof a.file === "string" &&
+    (controller.files.includes(a.file) || (!a.verified && a.file === "")) &&
+    observedResult(a.basis) &&
+    a.basis.trim().split(/\s+/).length >= 5
+  );
+}
+
+export function reviewRound(state, input, run = reviewSession, now = Date.now) {
+  const { base, head, criteria, evidence, builder, model, answers = {}, diff, controller } = input;
+  const { rounds, deadline, limit, budget } = state;
+  const prev = rounds.findLast((r) => r.report);
+  requireThat(!state.stopped && !state.manualReconciliation, "Review paused");
+  // Only completed reviews consume the round limit; transient reviewer
+  // failures (timeout, provider error) must not burn review budget.
+  requireThat(rounds.filter((r) => r.report).length < limit, "Review paused. Round limit reached");
+  requireThat(now() < deadline, "Review paused. Deadline reached");
+  requireThat(state.spent < budget, "Review paused. Token budget exhausted");
+  requireThat(
+    sha.test(base) && sha.test(head) && base !== head && diff.trim() && criteria.trim(),
+    "Missing snapshot or criteria",
+  );
+  // Re-reviewing the same head repeatedly is a dispute loop, not a repair.
+  // Require a new commit after five reported rounds on one head.
+  let sameHead = 0;
+  for (const r of [...rounds].reverse()) {
+    if (!r.report) continue;
+    if (r.head === head && r.base === base) sameHead++;
+    else break;
+  }
+  requireThat(sameHead < 5, "Stalled. Commit a repair before re-review.");
+  const { items, conditions } = acceptanceCriteria(criteria, diff);
   const count = items.length;
   requireThat(
     count && Array.isArray(evidence) && evidence.length === count,
     "Provide one result per acceptance criterion",
   );
+  if (controller !== undefined) {
+    requireThat(
+      validController(controller, head) &&
+        followsRepair(state, prev, { base, head, criteria }) &&
+        !Object.keys(answers).length &&
+        JSON.stringify(controller.files) === JSON.stringify(changedFiles(diff)) &&
+        evidence.every(
+          (entry, i) => exactFields(entry, "criterion") && entry.criterion === items[i],
+        ),
+      controllerError,
+    );
+    text(controller.worker.summary);
+    text(controller.worker.tests);
+  }
   const observed = new Set();
   const workflows = new Set();
-  for (const [i, entry] of evidence.entries()) {
+  for (const [i, entry] of controller ? [] : evidence.entries()) {
     requireThat(
       exactFields(entry, "criterion workflow expected result check target") &&
         hasObservation(entry),
@@ -592,13 +752,16 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     if (dispute) disputes.push(id);
   }
   const blocking = findings.filter(blocks);
-  for (const f of blocking) requireThat(answers[f.id], "Reply to each blocking finding");
+  // In controller mode the new commit is the reply, and the reviewer judges the diff.
+  for (const f of controller ? [] : blocking)
+    requireThat(answers[f.id], "Reply to each blocking finding");
   if (state.attempt)
     Object.assign(state.attempt, {
       builder,
       builderModel: model,
       answers,
       evidence,
+      ...(controller ? { controller } : {}),
       criteriaHash: digest(criteria),
     });
   const renewed = state.continuations?.at(-1);
@@ -625,17 +788,21 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
             r.head === head &&
             r.base === base &&
             (blocking.length || r.criteriaHash === digest(criteria)) &&
-            evidenceKey(r.evidence) === evidenceKey(evidence),
+            (r.controller || evidenceKey(r.evidence) === evidenceKey(evidence)),
         ),
       "Already reviewed. Supply new evidence for disputes",
     );
   }
   const prior = rounds.map((r) => r.report).filter(Boolean);
+  const priorRounds = rounds.filter((r) => r.report);
   for (const [i, report] of prior.entries()) {
     decide(report, prior.slice(0, i));
     for (const a of report.assessments) {
       requireThat(
-        exactFields(a, "number verified basis") &&
+        exactFields(
+          a,
+          priorRounds[i].controller ? "number verified file basis" : "number verified basis",
+        ) &&
           Number.isSafeInteger(a.number) &&
           typeof a.verified === "boolean",
         "Invalid prior assessment",
@@ -649,6 +816,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     head,
     criteria,
     evidence,
+    ...(controller ? { controller } : {}),
     diff,
     answers,
     scope: "full",
@@ -662,13 +830,17 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
     packet,
     timeout: Math.min(process.env.FACTORY_REVIEW_BASE_URL ? 1800000 : 240000, remaining),
     model: state.reviewer,
+    ...(state.harness === "grok" ? { harness: "grok" } : {}),
   });
   return review?.then ? review.then(complete) : complete(review);
   function complete(review) {
     requireThat(
       review.session &&
         review.session !== builder &&
+        !(controller && builder.startsWith(review.session)) &&
+        !(controller && rounds.some((r) => r.builder?.startsWith(review.session))) &&
         !rounds.some((r) => r.session === review.session) &&
+        !(state.handoffs ?? []).some((h) => h.session === review.session) &&
         review.model === state.reviewer &&
         Number.isSafeInteger(review.tokens) &&
         review.tokens > 0,
@@ -691,33 +863,50 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
           }
         }
       }
+      if (controller) review = { ...review, report: plainReport(review.report) };
+      if (controller && prev) review.report = carryFindings(review.report, findings);
       // Packet history is compact. Validate identities against the complete ledger.
       decision = decide(review.report, prior);
       const assessments = review.report.assessments;
-      requireThat(
-        assessments?.length === count &&
-          assessments.every(
-            (a, i) =>
-              exactFields(a, "number verified basis") &&
-              a.number === i + 1 &&
-              observedResult(a.basis) &&
-              a.basis.includes(evidence[i].target) &&
-              (!a.verified || explains(a.basis, evidence[i], conditions[i])) &&
-              a.basis.includes(measurement(evidence[i].workflow)[0]) &&
-              /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
-                a.basis,
-              ) &&
-              comparisonText(a.basis, evidence[i]).split(/\s+/).length >= 6 &&
-              a.basis.includes(measurement(evidence[i].result)[0]) &&
-              (!a.verified ||
-                measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
-              assessments.findIndex(
-                (other) => distinctKey(other.basis) === distinctKey(a.basis),
-              ) === i &&
-              typeof a.verified === "boolean",
-          ),
-        "Missing criterion assessment",
-      );
+      if (controller)
+        requireThat(
+          Array.isArray(assessments) &&
+            assessments.length === count &&
+            assessments.every(
+              (a, i) =>
+                citedAssessment(a, controller) &&
+                a.number === i + 1 &&
+                assessments.findIndex(
+                  (other) => distinctKey(String(other?.basis)) === distinctKey(a.basis),
+                ) === i,
+            ),
+          "Missing criterion assessment",
+        );
+      else
+        requireThat(
+          assessments?.length === count &&
+            assessments.every(
+              (a, i) =>
+                exactFields(a, "number verified basis") &&
+                a.number === i + 1 &&
+                observedResult(a.basis) &&
+                a.basis.includes(evidence[i].target) &&
+                (!a.verified || explains(a.basis, evidence[i], conditions[i])) &&
+                a.basis.includes(measurement(evidence[i].workflow)[0]) &&
+                /\b(?:matches|differs|contradicts|conflicts|confirms|supports|fails|lacks|exceeds|falls short|cannot verify)\b/i.test(
+                  a.basis,
+                ) &&
+                comparisonText(a.basis, evidence[i]).split(/\s+/).length >= 6 &&
+                a.basis.includes(measurement(evidence[i].result)[0]) &&
+                (!a.verified ||
+                  measurement(evidence[i].expected)[0] === measurement(evidence[i].result)[0]) &&
+                assessments.findIndex(
+                  (other) => distinctKey(other.basis) === distinctKey(a.basis),
+                ) === i &&
+                typeof a.verified === "boolean",
+            ),
+          "Missing criterion assessment",
+        );
       if (decision === "pass" && assessments.some((a) => !a.verified)) decision = "hold";
     } catch (error) {
       // Do not accept resolutions or persist rejected assessment text.
@@ -810,6 +999,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
       builderModel: model,
       criteriaHash: digest(criteria),
       evidence,
+      ...(controller ? { controller } : {}),
       answers,
       decision,
       number: rounds.length + 1,
@@ -832,7 +1022,7 @@ export function reviewRound(state, input, run = reviewSession, now = Date.now) {
   }
 }
 
-function findingDetails(report) {
+export function findingDetails(report) {
   return report.findings.map(
     (f) =>
       "**" +
@@ -879,7 +1069,18 @@ export function messages(r) {
     ];
   }
   const items = [];
-  if (r.number > 1 && r.answers)
+  if (r.number > 1 && r.answers && r.controller && r.repair)
+    items.push(
+      "**Builder" +
+        prefix +
+        "**\n\nThe repair worker changed the code after the previous review. Its unverified report — " +
+        r.controller.worker.summary +
+        " Tests — " +
+        r.controller.worker.tests,
+    );
+  else if (r.number > 1 && r.answers && r.controller)
+    items.push("**Builder" + prefix + "**\n\nController evidence for a fresh review.");
+  else if (r.number > 1 && r.answers)
     items.push(
       "**Builder" +
         prefix +
@@ -916,10 +1117,18 @@ export function messages(r) {
       "**Reviewer" + prefix + " · " + r.decision + "**",
       r.reviewFrom && r.reviewFrom !== r.base
         ? "Repair review since " + r.reviewFrom.slice(0, 12)
-        : "",
+        : r.repair
+          ? "Full review after the repair of " + r.repair.slice(0, 12)
+          : "",
       r.report.summary,
+      r.controller ? "CI — " + r.controller.ci.check + " passed on " + r.head.slice(0, 12) : "",
       ...r.report.assessments.map(
-        (a) => "Criterion " + a.number + (a.verified ? " verified — " : " open — ") + a.basis,
+        (a) =>
+          "Criterion " +
+          a.number +
+          (a.verified ? " verified — " : " open — ") +
+          (r.controller && a.file ? a.file + " — " : "") +
+          a.basis,
       ),
       ...details,
       r.decision === "hold" ? r.reason + ". Reconcile unresolved findings before a new run." : "",
@@ -941,7 +1150,11 @@ export function ready(state, { issue, base, head, criteria }) {
     r?.decision === "pass" &&
     r.report.assessments.length === r.evidence.length &&
     r.report.assessments.every(
-      (a, i) => a.verified === true && explains(a.basis, r.evidence[i], []),
+      (a, i) =>
+        a.verified === true &&
+        (r.controller
+          ? validController(r.controller, head) && citedAssessment(a, r.controller)
+          : explains(a.basis, r.evidence[i], [])),
     ) &&
     decide(
       r.report,
@@ -992,24 +1205,78 @@ export function requirePass(root, id, issue, base, head) {
   return input.criteria;
 }
 
+// What automatic delivery does after the latest round: "repair", "followup", or "stop".
+export function nextStep(state, now = Date.now()) {
+  const last = state.rounds.at(-1);
+  if (!last?.controller || !last.report || last.deliveryHold || last.withheld) return "stop";
+  if (state.manualReconciliation) return "stop";
+  const open = last.report.findings;
+  if (last.decision === "pass") return open.length ? "followup" : "stop";
+  if (!open.some(blocks)) return "stop";
+  const done = state.rounds.filter((r) => r.report).length;
+  if (
+    last.decision === "repair" &&
+    !state.stopped &&
+    done < REPAIR_ROUNDS &&
+    now < state.deadline &&
+    state.spent < state.budget
+  )
+    return "repair";
+  return "followup";
+}
+
 function openIds(last) {
   return last?.outstanding ?? (last?.report?.findings.map((f) => f.id).join(", ") || "none");
 }
 const baseMismatch = "Remote main changed. Reconcile the base and repeat independent review.";
 const draftMismatch = "Remote draft head changed. Reconcile the published and local revisions.";
+function github(args) {
+  return execFileSync("gh", args, {
+    encoding: "utf8",
+    timeout: 15000,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    },
+  });
+}
+// Controller evidence claims green CI on an open draft. Confirm both independently.
+function checkControllerCI(meta, head) {
+  const rows = JSON.parse(
+    github([
+      "pr",
+      "list",
+      "--repo",
+      meta.repo,
+      "--state",
+      "open",
+      "--head",
+      "factory-eval/" + meta.issue_id,
+      "--json",
+      "headRefOid,statusCheckRollup",
+    ]),
+  );
+  const checks = rows[0]?.statusCheckRollup;
+  requireThat(
+    rows.length === 1 &&
+      rows[0].headRefOid === head &&
+      Array.isArray(checks) &&
+      checks.some(
+        (c) =>
+          c.name === "Repository quality" && c.status === "COMPLETED" && c.conclusion === "SUCCESS",
+      ) &&
+      checks.every((c) =>
+        c.status === "COMPLETED"
+          ? ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)
+          : c.state === "SUCCESS",
+      ),
+    controllerError,
+  );
+}
 function checkDraft(meta, base, head) {
-  const github = (args) =>
-    execFileSync("gh", args, {
-      encoding: "utf8",
-      timeout: 15000,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        GH_TOKEN: process.env.GH_TOKEN,
-        GITHUB_TOKEN: process.env.GITHUB_TOKEN,
-      },
-    });
   const rows = JSON.parse(
     github([
       "pr",
@@ -1043,6 +1310,51 @@ function checkDraft(meta, base, head) {
   requireThat(currentBase === base, baseMismatch);
   requireThat(!rows.length || rows[0].headRefOid === head, draftMismatch);
 }
+
+// Why the controller chose a local reviewer (ADR 0008). Kept private in the ledger.
+function fallbackRecord(value) {
+  const { from, reason, until } = JSON.parse(value);
+  requireThat(
+    typeof from === "string" &&
+      /^[a-z]+$/.test(from) &&
+      typeof reason === "string" &&
+      reason.length <= 500 &&
+      (until == null || Number.isSafeInteger(until)),
+    "Invalid review fallback",
+  );
+  return { from, reason, until: until ?? null };
+}
+// Which harness reviews (ADR 0009). Older ledgers have none and used Codex.
+function reviewHarness(env = process.env) {
+  const asked = env.FACTORY_REVIEW_HARNESS;
+  if (asked === "grok") {
+    requireThat(
+      /^grok-[a-z0-9][a-z0-9.-]{0,40}$/.test(env.FACTORY_REVIEWER_MODEL ?? "") &&
+        !env.FACTORY_REVIEW_BASE_URL,
+      "A Grok review needs a Grok model",
+    );
+    return "grok";
+  }
+  requireThat(!asked, "Unknown review harness");
+  return env.FACTORY_REVIEW_BASE_URL ? "ollama" : "codex";
+}
+const sessionFailure = "Review failed or timed out. Reconcile before retry.";
+const holdRound = (state, attempt, head, base, last, reason) => ({
+  head,
+  base,
+  decision: "hold",
+  ...attempt,
+  builder: attempt.builder,
+  builderModel: attempt.builderModel,
+  answers: attempt.answers,
+  evidence: attempt.evidence,
+  outstanding: openIds(last),
+  repeated: [],
+  intervention: reason + " Open findings — " + openIds(last),
+  number: state.rounds.length + 1,
+  comments: [],
+  attempt: attempt.id,
+});
 
 export async function main([mode, root, approval], post, reviewer = reviewSession) {
   const meta = read(join(root, "run.json"));
@@ -1094,6 +1406,10 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           budget: 400000,
           spent: 0,
           reviewer: process.env.FACTORY_REVIEWER_MODEL || "gpt-6.3-astra",
+          harness: reviewHarness(),
+          ...(process.env.FACTORY_REVIEW_FALLBACK
+            ? { fallback: fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK) }
+            : {}),
         };
     requireThat(state.issue === meta.issue_key && state.id === meta.issue_id, "Wrong review run");
     const save = () => {
@@ -1165,7 +1481,78 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       });
       delete state.attempt;
       save();
+    } else if (mode === "handoff" || mode === "abandon") {
+      const held = state.interrupted;
+      requireThat(
+        held && approval === held.id && !state.attempt && !state.rounds.length,
+        "No interrupted review attempt matches",
+      );
+      delete state.interrupted;
+      if (mode === "abandon") {
+        state.stopped = true;
+        state.rounds.push(holdRound(state, held, held.head, base, last, sessionFailure));
+        save();
+      } else {
+        // The controller confirmed a usage limit. Switch reviewers once.
+        const next = process.env.FACTORY_REVIEWER_MODEL;
+        requireThat(
+          next && next !== state.reviewer && process.env.FACTORY_REVIEW_BASE_URL,
+          "A review handoff needs a local reviewer",
+        );
+        state.fallback = fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK ?? "{}");
+        state.handoffs = [{ ...held, attempt: held.id, to: next }];
+        state.reviewer = next;
+        state.harness = "ollama";
+        state.deadline = Date.now() + 86400000;
+        save();
+        return { decision: "handoff", reviewer: next };
+      }
+    } else if (mode === "move") {
+      // The cloud reviewer ran out of usage between automatic rounds. Switch once.
+      const next = process.env.FACTORY_REVIEWER_MODEL;
+      requireThat(
+        last?.controller &&
+          last.decision === "repair" &&
+          !state.stopped &&
+          !state.pending &&
+          !state.attempt &&
+          !state.interrupted &&
+          !state.handoffs &&
+          !state.fallback &&
+          ["codex", "grok"].includes(state.harness) &&
+          last.comments.length === messages(last).length,
+        "This review cannot move to another reviewer",
+      );
+      requireThat(
+        next && next !== state.reviewer && process.env.FACTORY_REVIEW_BASE_URL,
+        "A review handoff needs a local reviewer",
+      );
+      state.fallback = fallbackRecord(process.env.FACTORY_REVIEW_FALLBACK ?? "{}");
+      state.handoffs = [
+        { after: last.number, model: state.reviewer, harness: state.harness, to: next },
+      ];
+      state.reviewer = next;
+      state.harness = "ollama";
+      state.deadline = Math.max(state.deadline, Date.now() + 86400000);
+      save();
+      return { decision: "handoff", reviewer: next };
     } else if (mode === "run") {
+      requireThat(!state.interrupted, "Reconcile interrupted reviewer attempt");
+      requireThat(
+        !state.handoffs || state.reviewer === process.env.FACTORY_REVIEWER_MODEL,
+        "This review moved to another reviewer",
+      );
+      requireThat(
+        (state.harness === "grok") === (process.env.FACTORY_REVIEW_HARNESS === "grok"),
+        "This review belongs to another harness",
+      );
+      // A local model name must never reach the cloud, nor the reverse.
+      if (process.env.FACTORY_REVIEW_LOOP === "1" && last)
+        requireThat(
+          (state.harness === "ollama") === Boolean(process.env.FACTORY_REVIEW_BASE_URL) &&
+            state.reviewer === (process.env.FACTORY_REVIEWER_MODEL || "gpt-6.3-astra"),
+          "This review belongs to another reviewer",
+        );
       requireThat(
         !state.stopped &&
           !state.pending &&
@@ -1173,6 +1560,9 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           (!last || last.comments.length === messages(last).length),
         "Reconcile previous round first",
       );
+      // Waiting for usage between automatic rounds must not expire the ledger.
+      if (process.env.FACTORY_REVIEW_LOOP === "1" && last?.controller && last.decision === "repair")
+        state.deadline = Math.max(state.deadline, Date.now() + 86400000);
       state.attempt = {
         head,
         base,
@@ -1180,6 +1570,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         session: null,
         tokens: null,
         model: state.reviewer,
+        ...(state.harness ? { harness: state.harness } : {}),
       };
       save();
       let round;
@@ -1236,7 +1627,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "--",
           );
           requireThat(
-            process.env.CODEX_HOME &&
+            (state.harness === "grok" || process.env.CODEX_HOME) &&
               inventory &&
               !/^:(?:160000|\d+ 160000)/m.test(inventory) &&
               !/^Binary files .* differ$/m.test(diff) &&
@@ -1273,9 +1664,15 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
         }
         reason = "Restore draft status or reconcile the GitHub branch before review.";
         checkDraft(meta, base, head);
+        if (input.controller !== undefined) checkControllerCI(meta, head);
         reason = "Check each criterion, evidence, builder identity, limits and replies.";
+        // Later controller rounds judge every criterion again, so they need the full diff.
+        const repaired = input.controller !== undefined && previous?.report ? previous.head : null;
         round = await reviewRound(state, { ...input, diff }, async (options) => {
-          if (delta) {
+          if (delta && repaired) {
+            options.packet.from = previous.head;
+            options.packet.repair = delta;
+          } else if (delta) {
             options.packet.scope = "repair";
             options.packet.from = previous.head;
             options.packet.diff = delta;
@@ -1285,6 +1682,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           state.attempt.builderModel = input.model;
           state.attempt.answers = input.answers;
           state.attempt.evidence = input.evidence;
+          if (input.controller) state.attempt.controller = input.controller;
           save();
           reason = "Inspect malformed or incomplete reviewer output before retry.";
           const record = (info) => {
@@ -1306,9 +1704,24 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
           record({ session: response.session, tokens: response.tokens });
           return response;
         });
-        round.reviewFrom = delta ? previous.head : base;
+        round.reviewFrom = delta && !repaired ? previous.head : base;
+        if (repaired) round.repair = repaired;
+        if (state.harness) round.harness = state.harness;
         round.inputHash = digest(input);
       } catch (error) {
+        if (
+          process.env.FACTORY_REVIEW_HANDOFF === "1" &&
+          error.exited === true &&
+          state.attempt.controller &&
+          !state.rounds.length &&
+          !state.handoffs &&
+          !state.fallback
+        ) {
+          state.interrupted = state.attempt;
+          delete state.attempt;
+          save();
+          return { decision: "interrupted", attempt: state.interrupted.id };
+        }
         state.stopped = true;
         if (
           [
@@ -1342,6 +1755,7 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
             "Invalid reviewer identity or usage",
             "Already reviewed. Supply new evidence for disputes",
             "Review failed or timed out. Reconcile before retry.",
+            controllerError,
           ].includes(error.message)
         )
           reason = error.message;
@@ -1425,11 +1839,13 @@ export async function main([mode, root, approval], post, reviewer = reviewSessio
       );
     } else requireThat(mode === "show", "Use run, show, post, interrupt or continue");
     const result = state.rounds.at(-1);
-    if (state.attempt) throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
+    if (state.attempt || state.interrupted)
+      throw Error(state.intervention ?? "Reconcile interrupted reviewer attempt");
     if (result)
       return {
         decision: result.decision,
         comments: messages(result),
+        ...(process.env.FACTORY_REVIEW_LOOP === "1" ? { next: nextStep(state) } : {}),
         approval: approvalFor(result),
         continuation: renewal(),
       };
