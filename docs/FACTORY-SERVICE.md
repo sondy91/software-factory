@@ -22,16 +22,17 @@ flowchart LR
 
 ## Operate
 
-| Task                                   | Command                           |
-| -------------------------------------- | --------------------------------- |
-| See the current state                  | `factory status`                  |
-| Find setup problems                    | `factory doctor`                  |
-| Stop or start pickup                   | `factory pause`, `factory resume` |
-| Clear a held queue                     | `factory release`                 |
-| Try an unpublished issue again         | `factory retry AS-123`            |
-| Adopt or re-publish an interrupted run | `factory adopt AS-123`            |
-| Publish or continue delivery by hand   | `factory publish AS-123`          |
-| List models and cloud usage            | `factory models`                  |
+| Task                                        | Command                           |
+| ------------------------------------------- | --------------------------------- |
+| See the current state                       | `factory status`                  |
+| Confirm the executing and service revisions | `factory --version`               |
+| Find setup problems                         | `factory doctor`                  |
+| Stop or start pickup                        | `factory pause`, `factory resume` |
+| Clear a held queue                          | `factory release`                 |
+| Try an unpublished issue again              | `factory retry AS-123`            |
+| Adopt or re-publish an interrupted run      | `factory adopt AS-123`            |
+| Publish or continue delivery by hand        | `factory publish AS-123`          |
+| List models and cloud usage                 | `factory models`                  |
 
 `factory` shows each issue's title beside its identifier. `factory doctor` marks exhausted or unknown cloud usage as `WARN` and shows the share left. Warnings do not fail the command.
 
