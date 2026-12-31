@@ -24,7 +24,7 @@ A root is one run directory containing `run.json` and `report.json`, or a parent
 
 Local records carry no structured test, CI, or pull-request result, so they always show `tests: :missing`, `ci: :missing`, and no PR. A `ready` report therefore classifies as `:uncertain` (or `:stale` when old), never `:review_ready`. Free-text test output is never rendered. This is a plain read-only layout, not the wireframe-gated AS-79 design, and it is not a complete sanitizer.
 
-This development endpoint uses a public signing key, plain HTTP, and no authentication. Other software on the host can reach it. Keep it on loopback. Loopback limits inbound reachability. It does not enforce process isolation, outbound restrictions, or access control. Hex and Rebar setup and dependency download need network access on a fresh machine. The application itself has no database, dispatch process, outbound service clients, mutation routes, browser socket, or decision events.
+This development endpoint uses a public signing key, plain HTTP, and no authentication. Privileged UI actions are not enabled: [ADR 0012](../docs/decisions/0012-operator-approval-isolation.md) requires a separate controller-held HMAC approval bound to one run and action, proven by `scripts/operator_approval_test.exs`, before any mutation route may be added. Other software on the host can reach it. Keep it on loopback. Loopback limits inbound reachability. It does not enforce process isolation, outbound restrictions, or access control. Hex and Rebar setup and dependency download need network access on a fresh machine. The application itself has no database, dispatch process, outbound service clients, mutation routes, browser socket, or decision events.
 
 ## Fixture model
 
