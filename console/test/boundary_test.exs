@@ -4,7 +4,11 @@ defmodule FactoryConsole.BoundaryTest do
   alias FactoryConsole.{Endpoint, Fixtures, Router}
 
   test "routes serve the read-only inbox and detail LiveViews" do
-    assert [%{verb: :get, path: "/"}, %{verb: :get, path: "/runs/:id"}] =
+    assert [
+             %{verb: :get, path: "/"},
+             %{verb: :get, path: "/runs/:id"},
+             %{verb: :get, path: "/guild"}
+           ] =
              Phoenix.Router.routes(Router)
 
     for path <- ["/", "/runs/fixture-4"] do

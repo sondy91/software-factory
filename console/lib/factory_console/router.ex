@@ -5,5 +5,6 @@ defmodule FactoryConsole.Router do
   scope "/", FactoryConsole do
     live("/", InboxLive)
     live("/runs/:id", DetailLive)
+    live("/guild", GuildLive)
   end
 end
