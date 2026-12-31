@@ -10,7 +10,7 @@ The repository currently has a pinned Symphony evaluation, scripts for preparing
 
 ## Product direction
 
-Think of a calm factory floor and a manager's inbox, not a wall of graphs. Use a compact, information-dense interface with clear labels, restrained color, strong typography and enough whitespace to scan. Reserve prominent color for genuinely actionable or uncertain conditions. The visual direction is a proposal: Austin will create and link an Excalidraw wireframe to the first UI issue before implementation.
+Think of a calm factory floor and a manager's inbox, not a wall of graphs. Use a compact, information-dense interface with clear labels, restrained color, strong typography and enough whitespace to scan. Reserve prominent color for genuinely actionable or uncertain conditions. The visual direction is proposed here; the AS-78 wireframe (draft, for Austin review) is recorded in [docs/wireframes/AS-78-operator-console.md](wireframes/AS-78-operator-console.md) with the Excalidraw board beside it. Austin creates and links the hosted visual design before AS-79 implementation.
 
 1. **Needs attention:** a prioritized list of blocked work, access requests, failed checks, uncertain outcomes and draft PRs ready for review. Each item shows issue, run/attempt, reason, age and the next available action. Empty, stale and unknown states are explicit.
 2. **Run detail:** issue and branch, current stage and freshness, a chronological timeline, worker summary and proposed improvement, test/CI evidence, and links to the matching Linear issue and GitHub PR. Show source and observation time; never present a stale snapshot as live fact. Keep raw logs behind an explicit local-only view with redaction and access controls.
@@ -87,7 +87,7 @@ The improvement-review portion is tracked at a high level by [AS-84](https://lin
 ## Decisions and open questions
 
 - **Fixed:** Elixir/OTP and Phoenix/LiveView are the intended initial stack; one selected issue and one worker remain the operating target. We will not use WorkOS Airlock.
-- **To decide during the wireframe:** desktop layout density, navigation, terminology and how much evidence belongs in the inbox versus detail.
+- **Decided by the AS-78 wireframe (draft, pending Austin approval):** desktop two-pane versus narrow single-column layout, one reason line per list row with evidence and remedies in detail only, stage and freshness as separate labels, and read-only decision placeholders. See [the wireframe decisions](wireframes/AS-78-operator-console.md).
 - **To prove before decisions:** which host isolation and operator authentication mechanism can protect the actual workflow, including local same-user and browser threats.
 - **To decide after observing the read-only slice:** whether to adopt a database, which events need persistence, and which single external read is most useful to broker first.
 - **Out of scope initially:** multiple personas, unattended merges, generic automation builders, multi-tenant administration, remote workers and permission changes driven automatically by worker suggestions.
