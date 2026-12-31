@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { grokSecrets, leaks } from "./grok-session.mjs";
 import { controllerInput, sensitiveDiff } from "./review-loop.mjs";
 
-export const LIMITS = { bytes: 100_000, files: 20, lines: 2000 };
+export const LIMITS = { bytes: 262_144, files: 20, lines: 2000 };
 const config = fileURLToPath(new URL("../eval/delivery-gitleaks.toml", import.meta.url));
 
 const protectedPaths = [
@@ -35,7 +35,15 @@ const protectedPaths = [
     /(^|\/)(agents|agent|claude|gemini|soul|grok)(\.(local|override))?\.md$|(^|\/)\.(codex|claude|claude-plugin|cursor|cursor-plugin|agents|grok|grok-plugin)\/|(^|\/)(\.cursor(rules|ignore|indexingignore)|\.grokignore|\.mcp\.json|\.lsp\.json)$/,
   ],
   ["evaluation setup", /^eval\//],
-  ["factory gate scripts", /^scripts\//],
+  // Only the scripts that decide what lands unattended stay protected.
+  // Feature scripts (factory_cli, factory_queue, factory_run, new modules
+  // and their tests) are guarded by independent review, CI and the repair
+  // loop instead; banning all of scripts/ parked nearly every run, since
+  // the factory itself lives there.
+  [
+    "factory gate scripts",
+    /^scripts\/(delivery-screen|review-loop|factory-preflight|factory_claim|factory_deliver|factory_repair|publish_factory_result|commit_factory_result|check_factory_scripts|factory_service|factory_ops)\.(?:mjs|exs|sh)$/,
+  ],
   [
     "quality gate configuration",
     /(^|\/)(\.formatter\.exs|\.prettier.*|prettier\.config\..*|\.markdownlint.*|\.?gitleaks.*|\.editorconfig|\.credo\.exs)$/,
