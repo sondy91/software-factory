@@ -14,7 +14,13 @@ export function codexReading(result) {
   if (!limits || typeof limits !== "object") return fail("Codex reported no usage limits");
   const windows = [limits.primary, limits.secondary]
     .filter((w) => w != null)
-    .map((w) => ({ used: w.usedPercent, resets_at: w.resetsAt }));
+    .map((w) => ({
+      used: w.usedPercent,
+      resets_at: w.resetsAt,
+      ...(Number.isSafeInteger(w.windowDurationMins) && w.windowDurationMins > 0
+        ? { minutes: w.windowDurationMins }
+        : {}),
+    }));
   if (!windows.length || !windows.every(valid)) return fail("Codex usage data is incomplete");
   const exhausted =
     result.ordinaryUsageAllowed === false ||

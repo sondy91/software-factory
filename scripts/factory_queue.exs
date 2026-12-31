@@ -307,6 +307,13 @@ defmodule FactoryQueue do
       started_at: DateTime.utc_now()
     }
 
+    title = FactoryOps.title(row["title"])
+    intent = if title, do: Map.put(intent, :title, title), else: intent
+
+    notify = fn subject, body ->
+      notify.(subject, if(title, do: "#{title}. #{body}", else: body))
+    end
+
     write_new!(Path.join(active_path(root), "intent.json"), intent)
     File.mkdir!(dispatch)
     write_new!(Path.join(dispatch, "intent.json"), intent)
