@@ -82,6 +82,21 @@ defmodule FactoryCommit do
     :ok
   end
 
+  # Apply a screened repair patch to the working tree of a clean workspace.
+  def apply_repair!(workspace, issue, tip, patch) do
+    verify_unattended_git!(workspace)
+    unless preview!(workspace, issue, tip) == "", do: raise("Workspace must be clean")
+    git!(workspace, ["-c", "core.hooksPath=/dev/null", "apply", "--whitespace=nowarn", patch])
+    :ok
+  end
+
+  # The whole change from `base` to the working tree, including uncommitted repairs.
+  def total!(workspace, base) do
+    unless valid?(@sha, base), do: raise("Provide a full base SHA")
+    verify_unattended_git!(workspace)
+    snapshot!(workspace, base)
+  end
+
   defp record!(workspace, digest, command) do
     git!(workspace, ["add", "-A", "--", "."])
     # If anything changes between verification and staging, retain the index for inspection.
@@ -189,7 +204,7 @@ defmodule FactoryCommit do
       do: raise("Index must be clean")
   end
 
-  defp snapshot!(workspace) do
+  defp snapshot!(workspace, from \\ "HEAD") do
     temp =
       Path.join(
         System.tmp_dir!(),
@@ -205,7 +220,7 @@ defmodule FactoryCommit do
       git!(workspace, ["add", "-A", "--", "."], index)
 
       raw =
-        git!(workspace, ["diff", "--cached", "--raw", "--no-renames", "-z", "HEAD", "--"], index)
+        git!(workspace, ["diff", "--cached", "--raw", "--no-renames", "-z", from, "--"], index)
 
       entries = String.split(raw, <<0>>, trim: true) |> Enum.take_every(2)
 
@@ -215,7 +230,7 @@ defmodule FactoryCommit do
          ),
          do: raise("Changed symlinks and submodules require manual review")
 
-      git!(workspace, ["diff", "--cached", "--check", "HEAD", "--"], index)
+      git!(workspace, ["diff", "--cached", "--check", from, "--"], index)
 
       git!(
         workspace,
@@ -226,7 +241,7 @@ defmodule FactoryCommit do
           "--no-ext-diff",
           "--no-textconv",
           "--no-renames",
-          "HEAD",
+          from,
           "--"
         ],
         index

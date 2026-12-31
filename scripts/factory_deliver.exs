@@ -3,14 +3,22 @@ unless Code.ensure_loaded?(FactoryQueue) do
   Code.require_file("factory_queue.exs", __DIR__)
 end
 
+unless Code.ensure_loaded?(FactoryRepair), do: Code.require_file("factory_repair.exs", __DIR__)
+
 defmodule FactoryDeliver do
   @moduledoc """
-  Opt-in unattended delivery (ADR 0007). Each tick advances every enrolled run
-  by one step. Progress lives in delivery.json; outcome.json is never touched.
+  Opt-in unattended delivery (ADR 0007) with bounded repair (ADR 0010). Each
+  tick advances every enrolled run by one step. Progress lives in
+  delivery.json; outcome.json is never touched.
   """
 
-  @steps ~w(screen commit publish ci review post promote)
-  @writes ~w(commit publish review post promote)
+  @steps ~w(screen commit publish ci review post repair fix push followup promote)
+  @writes ~w(commit publish review post repair fix push followup promote)
+  @slow ~w(review repair)
+  # Three review rounds leave room for two repairs.
+  @repairs 2
+  @repair_wait 86_400
+  @loop {"FACTORY_REVIEW_LOOP", "1"}
   @ci_limit 3600
   @ci_errors 5
   @evidence "Published by the factory controller under the standing authorization in ADR 0007. " <>
@@ -55,10 +63,10 @@ defmodule FactoryDeliver do
           |> Enum.reverse()
           |> Enum.filter(fn {_, d} -> active?(d) end)
           |> Enum.map_reduce(false, fn {run, d}, reviewed ->
-            # One review per tick keeps the tick bounded.
-            if d["step"] == "review" and reviewed,
+            # One review or repair per tick keeps the tick bounded.
+            if d["step"] in @slow and reviewed,
               do: {{run, d}, reviewed},
-              else: {{run, advance(run, d, ops)}, reviewed or d["step"] == "review"}
+              else: {{run, advance(run, d, ops)}, reviewed or d["step"] in @slow}
           end)
 
         results
@@ -102,7 +110,7 @@ defmodule FactoryDeliver do
 
   def advance(run, %{"step" => step} = d, ops) do
     d =
-      if step in @writes and not (step == "review" and waiting?(ops.review_wait, run)),
+      if step in @writes and not hold?(step, run, d, ops),
         do: save!(run, Map.put(d, "inflight", step)),
         else: d
 
@@ -115,8 +123,12 @@ defmodule FactoryDeliver do
           |> Map.merge(%{"step" => next, "since" => now()})
           |> then(&save!(run, &1))
           |> tap(fn saved ->
-            if next == "done",
-              do: ops.notify.("#{saved["issue"]} is ready for review", saved["pr"])
+            if next == "done" do
+              left =
+                if saved["followup"], do: " Remaining findings: #{saved["followup"]}", else: ""
+
+              ops.notify.("#{saved["issue"]} is ready for review", "#{saved["pr"]}#{left}")
+            end
           end)
 
         {:wait, changes} ->
@@ -124,11 +136,23 @@ defmodule FactoryDeliver do
 
         {:park, reason} ->
           park(run, d, reason, ops)
+
+        {:park, reason, changes} ->
+          park(run, Map.merge(d, changes), reason, ops)
       end
     rescue
       error -> park(run, d, "#{step} failed: #{Exception.message(error)}", ops)
     end
   end
+
+  defp hold?("review", run, _d, ops), do: waiting?(ops.review_wait, run)
+
+  defp hold?("repair", run, d, ops),
+    do: not expired?(d) and waiting?(ops.repair_wait, run)
+
+  defp hold?(_step, _run, _d, _ops), do: false
+
+  defp expired?(d), do: now() - (d["since"] || 0) > @repair_wait
 
   defp waiting?(wait, run) when is_function(wait, 1), do: wait.(run)
   defp waiting?(wait, _run), do: wait.()
@@ -174,8 +198,9 @@ defmodule FactoryDeliver do
         %{"decision" => "handoff", "reviewer" => reviewer} when not is_map_key(d, "handoff") ->
           {:next, "review", %{"handoff" => reviewer}}
 
-        %{"decision" => decision, "approval" => approval} ->
-          {:next, "post", %{"decision" => decision, "review_approval" => approval}}
+        %{"decision" => decision, "approval" => approval} = result ->
+          {:next, "post",
+           %{"decision" => decision, "review_approval" => approval, "next" => result["next"]}}
       end
     else
       {:wait, %{}}
@@ -184,10 +209,71 @@ defmodule FactoryDeliver do
 
   defp step("post", run, d, ops) do
     decision = ops.post.(run, d["review_approval"])
+    same? = decision == d["decision"]
 
-    if decision == "pass" and d["decision"] == "pass",
-      do: {:next, "promote", %{}},
-      else: {:park, "Independent review decided: #{decision}"}
+    cond do
+      same? and d["next"] == "followup" ->
+        {:next, "followup", %{}}
+
+      same? and decision == "pass" ->
+        {:next, "promote", %{}}
+
+      same? and decision == "repair" and d["next"] == "repair" ->
+        if (d["repairs"] || 0) < @repairs,
+          do: {:next, "repair", %{}},
+          else: {:next, "followup", %{"why" => "No repair rounds are left."}}
+
+      true ->
+        {:park, "Independent review decided: #{decision}"}
+    end
+  end
+
+  defp step("repair", _run, d, _ops) when not is_map_key(d, "inflight"), do: {:wait, %{}}
+
+  defp step("repair", run, d, ops) do
+    n = (d["repairs"] || 0) + 1
+
+    result =
+      if expired?(d),
+        do: {:gave_up, "No worker was available for a repair within a day."},
+        else: ops.repair.(run, n, d["adopted"] == true)
+
+    case result do
+      {:fixed, digest, message} ->
+        {:next, "fix", %{"repairs" => n, "digest" => digest, "message" => message}}
+
+      {:gave_up, why} ->
+        {:next, "followup", %{"why" => FactoryOps.clean(why, 400)}}
+    end
+  end
+
+  defp step("fix", run, d, ops),
+    do: {:next, "push", %{"commit" => ops.fix.(run, d["repairs"], d["digest"], d["message"])}}
+
+  defp step("push", run, d, ops) do
+    if ops.push.(run) == d["pr"],
+      do: {:next, "ci", %{}},
+      else: {:park, "The repair reached a different PR"}
+  end
+
+  defp step("followup", run, d, ops) do
+    %{"issue" => issue, "url" => url} = ops.followup.(run, d["pr"], d["why"])
+    made = %{"followup" => issue, "followup_url" => url}
+
+    if d["decision"] == "pass" do
+      {:next, "promote", made}
+    else
+      reason =
+        Enum.join(
+          Enum.reject(
+            ["Independent review decided: #{d["decision"]}.", d["why"], "Follow-up: #{issue}"],
+            &is_nil/1
+          ),
+          " "
+        )
+
+      {:park, reason, made}
+    end
   end
 
   defp step("promote", run, _d, ops) do
@@ -248,12 +334,70 @@ defmodule FactoryDeliver do
       end,
       review: fn run -> review!(queue, run, Process.delete({__MODULE__, run})) end,
       post: fn run, approval -> review_loop!(["post", run, approval])["decision"] end,
+      repair_wait: fn run ->
+        choice = FactoryRepair.choose(queue, FactoryOps.read(Path.join(run, "run.json")) || %{})
+        Process.put({FactoryRepair, run}, choice)
+        match?({:wait, _}, choice)
+      end,
+      repair: fn run, n, adopted -> repair!(queue, run, n, adopted) end,
+      fix: &FactoryRepair.commit!/4,
+      push: fn run ->
+        {plan, approval} = FactoryRun.save_publication!(run, nil)
+        FactoryPublish.publish_repair!(plan, approval)
+      end,
+      followup: fn run, pr, why ->
+        with_file(run, JSON.encode!(%{"pr" => pr, "why" => why}), fn facts ->
+          node!(["review-followup.mjs", "create", run, facts])
+        end)
+      end,
       promote: fn run ->
         {plan, _} = FactoryRun.publication!(run, nil)
         FactoryRun.deliver_review!(run, plan, FactoryRun.saved_publication(run)["approval"])
       end,
-      notify: &FactoryOps.notify/2
+      notify: notifier(queue)
     }
+  end
+
+  # Lead each notification with the issue title recorded at dispatch.
+  def notifier(queue, notify \\ &FactoryOps.notify/2) do
+    fn subject, body ->
+      issue = subject |> String.split(" ") |> hd()
+
+      title =
+        Enum.find_value(FactoryQueue.dispatches(queue), &(&1["issue"] == issue && &1["title"]))
+
+      notify.(subject, if(title, do: "#{title}. #{body}", else: body))
+    end
+  end
+
+  defp repair!(queue, run, n, adopted) do
+    choice =
+      Process.delete({FactoryRepair, run}) ||
+        FactoryRepair.choose(queue, FactoryOps.read(Path.join(run, "run.json")) || %{})
+
+    case choice do
+      {:wait, why} ->
+        {:gave_up, "No worker was available for a repair. #{why}"}
+
+      choice ->
+        # Confirm the base, the draft and its head before spending a worker.
+        {plan, _} = FactoryRun.publication!(run, nil)
+
+        unless FactoryPublish.ci_status!(plan) == :passed and
+                 FactoryPublish.reviewable_pr!(plan) == :draft,
+               do: raise("The PR is no longer a draft with passing CI")
+
+        brief = node!(["review-followup.mjs", "brief", run])
+
+        screen = fn diff ->
+          case with_file(run, diff, &node!(["delivery-screen.mjs", "screen", &1])) do
+            %{"ok" => true} -> nil
+            %{"reason" => reason} -> reason
+          end
+        end
+
+        FactoryRepair.run!(queue, run, n, choice, brief, screen, adopted: adopted)
+    end
   end
 
   defp screen!(run) do
@@ -300,6 +444,9 @@ defmodule FactoryDeliver do
     cloud? = reviewer == :hosted or match?({:codex, _}, reviewer) or harness == "grok"
 
     cond do
+      match?(%{"rounds" => [_ | _], "reviewer" => _}, ledger) ->
+        pinned(queue, ledger, config, spare, plain, opts)
+
       match?(%{"rounds" => [], "handoffs" => [%{"to" => _}]}, ledger) ->
         [%{"to" => model}] = ledger["handoffs"]
 
@@ -334,31 +481,85 @@ defmodule FactoryDeliver do
     end
   end
 
+  # Later rounds keep the recorded reviewer. A cloud reviewer out of usage may
+  # move once to the local fallback.
+  defp pinned(queue, %{"reviewer" => model} = ledger, config, spare, plain, opts) do
+    harness = ledger["harness"] || "codex"
+    plain = %{plain | harness: harness}
+
+    if harness == "ollama" do
+      %{plain | reviewer: FactoryModels.qualified(model, opts)}
+    else
+      reviewer =
+        if harness == "grok", do: FactoryModels.grok_qualified(model, opts), else: {:codex, model}
+
+      spare = if is_nil(ledger["handoffs"]) and is_nil(ledger["fallback"]), do: spare
+
+      if is_nil(spare) and harness == "codex" do
+        %{plain | reviewer: reviewer}
+      else
+        answer = FactoryUsage.check(queue, harness, Keyword.put(opts, :cutoffs, config.cutoffs))
+
+        choice =
+          cond do
+            FactoryUsage.available?(answer) -> %{plain | reviewer: reviewer}
+            is_nil(spare) -> %{plain | reviewer: {:wait, answer["reason"]}}
+            true -> nil
+          end
+
+        choice ||
+          case FactoryModels.qualified(spare, opts) do
+            {:wait, why} -> %{plain | reviewer: {:wait, "#{answer["reason"]} #{why}"}}
+            local -> %{plain | reviewer: local, move: FactoryQueue.record(answer)}
+          end
+      end
+    end
+  end
+
   defp move_env(nil), do: [{"FACTORY_REVIEW_FALLBACK", nil}]
 
   defp move_env(move),
     do: [{"FACTORY_REVIEW_FALLBACK", JSON.encode!(Map.take(move, ~w(from reason until)))}]
 
   defp review!(queue, run, choice) do
-    reviewer = FactoryModels.reviewer_env(choice.reviewer, []) ++ move_env(choice.move)
+    reviewer = [@loop | FactoryModels.reviewer_env(choice.reviewer, [])] ++ move_env(choice.move)
     handoff = [{"FACTORY_REVIEW_HANDOFF", if(choice.spare, do: "1")}]
 
     review = fn ->
       FactoryOps.awake(fn -> node!(["review-loop.mjs", "run", run], reviewer ++ handoff) end)
     end
 
-    if choice.resume do
-      review.()
-    else
-      prepare_review!(run)
+    repairs = (read(run) || %{})["repairs"]
 
-      case review.() do
-        %{"decision" => "interrupted", "attempt" => attempt} ->
-          settle(queue, run, attempt, choice.spare, harness: choice.harness)
+    cond do
+      repairs ->
+        prepare_repair!(run, repairs)
+        if choice.move, do: node!(["review-loop.mjs", "move", run], reviewer)
+        review.()
 
-        result ->
-          result
-      end
+      choice.resume ->
+        review.()
+
+      true ->
+        first_review!(queue, run, choice, review)
+    end
+  end
+
+  defp prepare_repair!(run, n) do
+    FactoryRun.validate_run!(run)
+    facts = FactoryRepair.facts!(run, n)
+    with_file(run, JSON.encode!(facts), &node!(["delivery-screen.mjs", "prepare", run, &1]))
+  end
+
+  defp first_review!(queue, run, choice, review) do
+    prepare_review!(run)
+
+    case review.() do
+      %{"decision" => "interrupted", "attempt" => attempt} ->
+        settle(queue, run, attempt, choice.spare, harness: choice.harness)
+
+      result ->
+        result
     end
   end
 

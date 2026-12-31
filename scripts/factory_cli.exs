@@ -243,6 +243,14 @@ defmodule FactoryCLI do
     if commit = FactoryOps.read(Path.join(dir, "commit.json")),
       do: line("Commit", commit["commit"])
 
+    case FactoryOps.read(Path.join(dir, "repairs.json")) do
+      %{"commits" => repairs} when is_list(repairs) ->
+        for repair <- repairs, do: line("Repair", repair)
+
+      _ ->
+        :ok
+    end
+
     if ledger = FactoryOps.read(Path.join(dir, "independent-review.json")) do
       last = List.last(ledger["rounds"] || []) || %{}
 
@@ -532,7 +540,10 @@ defmodule FactoryCLI do
 
   defp after_publish(ctx, dir, issue, url, plan, approval) do
     if not File.exists?(Path.join(dir, "independent-review.json")) and
-         yes?(ctx, "Wait for CI, run independent review, and mark the PR ready if it passes?") do
+         yes?(
+           ctx,
+           "Wait for CI, review and repair up to 3 rounds, file leftover findings, and mark the PR ready if it passes?"
+         ) do
       FactoryDeliver.adopt!(dir, issue, url)
       drive(ctx, dir, issue)
     else
@@ -553,6 +564,7 @@ defmodule FactoryCLI do
 
       d["step"] == "done" ->
         IO.puts("Ready for your review: #{d["pr"]}")
+        if d["followup_url"], do: IO.puts("Remaining findings: #{d["followup_url"]}")
 
       true ->
         raise "#{issue} is parked: #{d["reason"]}. See: factory show #{issue}"
@@ -562,7 +574,12 @@ defmodule FactoryCLI do
   defp delivery_label(%{"step" => "done"}), do: "in review"
   defp delivery_label(%{"step" => "parked"}), do: "parked"
 
-  defp delivery_label(%{"step" => step}) do
+  defp delivery_label(%{"step" => step} = d) do
+    round =
+      if is_integer(d["repairs"]) and step in ~w(fix push ci review post),
+        do: ", round #{d["repairs"] + 1} of 3",
+        else: ""
+
     "delivering (" <>
       Map.get(
         %{
@@ -572,11 +589,15 @@ defmodule FactoryCLI do
           "ci" => "waiting for CI",
           "review" => "reviewing",
           "post" => "posting review",
+          "repair" => "repairing",
+          "fix" => "committing repair",
+          "push" => "pushing repair",
+          "followup" => "filing follow-up",
           "promote" => "promoting PR"
         },
         step,
         step
-      ) <> ")"
+      ) <> round <> ")"
   end
 
   defp open_pr(plan) do
@@ -875,6 +896,7 @@ defmodule FactoryCLI do
     if d = FactoryDeliver.read(dir) do
       line("Delivery", delivery_label(d))
       if d["pr"], do: line("PR", d["pr"])
+      if d["followup_url"], do: line("Follow-up", d["followup_url"])
 
       if d["step"] == "parked" do
         line("Reason", d["reason"])
@@ -882,6 +904,9 @@ defmodule FactoryCLI do
         line(
           "Next",
           cond do
+            Path.wildcard(Path.join(dir, "repairs/*/work/.controller-lock")) != [] ->
+              "Confirm the repair worker stopped, then see docs/FACTORY-SERVICE.md to clear its claim."
+
             d["pr"] && File.exists?(Path.join(dir, "independent-review.json")) ->
               "Fix or close the PR on GitHub."
 

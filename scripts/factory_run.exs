@@ -378,13 +378,16 @@ defmodule FactoryRun do
     {state, report}
   end
 
-  defp preserve_report!(root, state) do
-    report_path = Path.join(state["workspace"], ".factory-worker-report.json")
+  # A repair worker's report, checked like the original one.
+  def repair_report!(workspace, issue),
+    do: checked_report!(Path.join(workspace, ".factory-worker-report.json"), issue)
+
+  defp checked_report!(report_path, issue) do
     report = read_object!(report_path, 16_384)
     required = ~w(issue status summary tests improvement)
 
     unless Enum.sort(Map.keys(report)) == Enum.sort(required) and
-             report["issue"] == state["issue_key"] and
+             report["issue"] == issue and
              report["status"] in ["ready", "blocked"] and
              Enum.all?(required, fn key ->
                value = report[key]
@@ -397,6 +400,16 @@ defmodule FactoryRun do
              raise(
                "Worker report is malformed or contains sensitive-looking text; review it locally"
              )
+
+    report
+  end
+
+  defp preserve_report!(root, state) do
+    report =
+      checked_report!(
+        Path.join(state["workspace"], ".factory-worker-report.json"),
+        state["issue_key"]
+      )
 
     target = Path.join(root, "report.json")
     encoded = JSON.encode!(report)
@@ -666,6 +679,46 @@ defmodule FactoryRun do
     commit
   end
 
+  # --- Automatic repair series (ADR 0010) ---
+
+  # Repair commits recorded after the original one, oldest first.
+  def repairs!(root) do
+    path = Path.join(root, "repairs.json")
+
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        []
+
+      _ ->
+        case read_object!(path, 2048) do
+          %{"commits" => [_ | _] = commits} -> commits
+          _ -> raise "Invalid repair record"
+        end
+    end
+  end
+
+  def tip!(root),
+    do: List.last(repairs!(root)) || read_object!(Path.join(root, "commit.json"), 2048)["commit"]
+
+  def commit_repair!(root, from, digest, message) do
+    {state, _} = validate_run!(root)
+    unless tip!(root) == from, do: raise("The repair does not start at the latest commit")
+    earlier = repairs!(root)
+    if length(earlier) >= 2, do: raise("This run has no repair rounds left")
+
+    commit =
+      FactoryCommit.commit_unattended!(
+        state["workspace"],
+        state["issue_id"],
+        from,
+        digest,
+        message
+      )
+
+    FactoryOps.write!(Path.join(root, "repairs.json"), %{"commits" => earlier ++ [commit]})
+    commit
+  end
+
   # Returns :synced only when Linear confirmed In Review.
   def deliver_review!(root, plan, approval) do
     state = state!(root)
@@ -716,7 +769,7 @@ defmodule FactoryRun do
     if not is_binary(evidence) or evidence == "" or Regex.match?(@sensitive, evidence),
       do: raise("Provide reviewed evidence without sensitive-looking text")
 
-    FactoryPublish.prepare!(%{
+    opts = %{
       workspace: state["workspace"],
       issue_id: state["issue_id"],
       issue_url: state["issue_url"],
@@ -725,7 +778,19 @@ defmodule FactoryRun do
       base_sha: state["base_sha"],
       commit: record["commit"],
       evidence: evidence
-    })
+    }
+
+    case repairs!(root) do
+      [] ->
+        FactoryPublish.prepare!(opts)
+
+      repairs ->
+        series = [record["commit"] | repairs]
+
+        FactoryPublish.prepare!(
+          Map.merge(opts, %{commit: List.last(series), earlier: Enum.drop(series, -1)})
+        )
+    end
   end
 
   def sync_review!(
