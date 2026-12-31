@@ -64,7 +64,7 @@ Current-phase work: [AS-78 wireframe](https://linear.app/austins-personal-worksp
 
 Introduce a durable controller-owned representation only after the read-only adapter reveals its needs. Specify run/attempt identities, event provenance, state transitions, crash recovery, claim scope, and how observed Linear/GitHub state is refreshed. Select storage based on demonstrated single-host requirements. Test interruption, restart, concurrent attempts and uncertain external outcomes. Preserve existing files and explain any migration and rollback.
 
-Tracked at a high level by [AS-82](https://linear.app/austins-personal-workspace/issue/AS-82/design-durable-factory-run-state-and-reconciliation).
+Tracked at a high level by [AS-82](https://linear.app/austins-personal-workspace/issue/AS-82/design-durable-factory-run-state-and-reconciliation). AS-82 is implemented as [ADR 0012](decisions/0012-durable-run-state.md): a controller-owned `run-state.json` per run; multi-controller fencing and a database remain deferred.
 
 ### 3. Operator decisions and isolated execution
 

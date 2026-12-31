@@ -37,6 +37,25 @@ defmodule FactoryConsole.RunRootsTest do
     assert %DateTime{} = run.observed_at
   end
 
+  test "reads the attempt number from durable run-state.json when present", %{root: root} do
+    dir = Path.join(root, "AS-999-abc123")
+    write_run(dir, %{"issue" => "AS-999", "status" => "ready", "summary" => "ok"})
+
+    write_json(Path.join(dir, "run-state.json"), %{
+      "schema_version" => 1,
+      "attempts" => [
+        %{"attempt" => 1, "status" => "finished"},
+        %{"attempt" => 2, "status" => "running"}
+      ]
+    })
+
+    assert {[%{attempt: 2}], []} = RunRoots.load([root])
+
+    File.write!(Path.join(dir, "run-state.json"), ~s({"schema_version": 2, "attempts": []}))
+    assert {[], [%{reason: reason}]} = RunRoots.load([root])
+    assert reason =~ "schema v1"
+  end
+
   test "a parent root loads every run subdirectory and keeps sibling errors", %{root: root} do
     write_run(Path.join(root, "AS-999-a"), %{
       "issue" => "AS-999",

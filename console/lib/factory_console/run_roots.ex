@@ -143,18 +143,19 @@ defmodule FactoryConsole.RunRoots do
          :ok <- validate(run_record, report),
          {:ok, observed_at} <- observed_at(Path.join(dir, "report.json")),
          {:ok, commit} <- optional_commit(dir),
+         {:ok, attempt} <- optional_attempt(dir),
          :ok <- validate_operator_review(dir, run_record) do
-      {:ok, to_run(dir, run_record, report, observed_at, commit)}
+      {:ok, to_run(dir, run_record, report, observed_at, commit, attempt)}
     end
   end
 
-  defp to_run(dir, run_record, report, observed_at, commit) do
+  defp to_run(dir, run_record, report, observed_at, commit, attempt) do
     proposal = clean_text(report["improvement"])
 
     %Run{
       id: Path.basename(dir),
       issue: run_record["issue_key"],
-      attempt: nil,
+      attempt: attempt,
       observed_at: observed_at,
       source: :local_file,
       stage: stage_for(report["status"]),
@@ -196,6 +197,28 @@ defmodule FactoryConsole.RunRoots do
 
       true ->
         :ok
+    end
+  end
+
+  # Durable controller state (ADR 0012) is optional for legacy runs; when
+  # present it is the authority for the attempt number, and a malformed
+  # file is reported rather than guessed at.
+  defp optional_attempt(dir) do
+    path = Path.join(dir, "run-state.json")
+
+    if File.regular?(path) do
+      case read_json(path) do
+        {:ok, %{"schema_version" => 1, "attempts" => attempts}} when is_list(attempts) ->
+          {:ok, List.last(attempts, %{}) |> Map.get("attempt")}
+
+        {:ok, _} ->
+          {:error, %{path: path, reason: "run-state.json is not schema v1"}}
+
+        {:error, _} = error ->
+          error
+      end
+    else
+      {:ok, nil}
     end
   end
 
