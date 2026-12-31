@@ -10,22 +10,26 @@ Under that authorization the controller may, for one run on `sondy91/software-fa
 
 1. Create one commit from the screened worker diff.
 2. Push that commit to the run's `factory-eval/<issue-id>` branch and open a draft PR.
-3. Run one independent review and post its result to the Linear issue.
-4. Mark the PR ready and move the issue to `In Review`.
+3. Run up to three independent reviews and post each result to the Linear issue.
+4. Between reviews, start a repair worker, commit its screened fix, and push it to the same draft, as [ADR 0010](0010-automatic-repair.md) describes.
+5. Create one follow-up issue for remaining findings and comment on the original issue.
+6. Mark the PR ready and move the issue to `In Review`.
 
-The controller never merges, closes issues, force-pushes, or starts repair rounds. The worker gains no new authority: it still cannot commit, push, or write to Linear. [ADR 0006](0006-worker-draft-publication.md) remains proposed.
+The controller never merges, closes issues, or force-pushes. The worker gains no new authority: it still cannot commit, push, or write to Linear. [ADR 0006](0006-worker-draft-publication.md) remains proposed.
 
 ```mermaid
 flowchart LR
     Ticket["Linear issue with factory-run"] --> Worker["Codex or Grok worker"]
     Worker --> Screen["Screen diff"]
     Screen -->|flagged| Manual["Park for operator"]
-    Screen -->|clean| Draft["Commit and open draft PR"]
+    Screen -->|clean| Draft["Commit and push to draft PR"]
     Draft --> CI["GitHub CI"]
     CI -->|fail| Manual
     CI -->|pass| Review["Independent review"]
     Review -->|pass| Ready["Ready PR, In Review"]
-    Review -->|repair or hold| Manual
+    Review -->|repair, rounds left| Repair["Repair worker"]
+    Repair --> Screen
+    Review -->|blockers left or hold| Manual
 ```
 
 ## Gates
@@ -35,11 +39,12 @@ flowchart LR
 - **Protected paths.** Changes to CI, hooks, dependencies, agent instructions (including those Grok reads), `eval/`, `scripts/`, and quality gate configuration wait for manual publishing.
 - **No host execution.** The automatic commit runs no candidate code, Git hook, or signing program. GitHub CI, which has a read-only token and no Actions secrets, runs the tests.
 - **Review.** The controller supplies the exact criteria, the changed files, the CI result for that head, and the worker report marked untrusted. The reviewer runs in a separate session, must verify every criterion, and must cite a changed file for each. The existing SHA binding, blocking rules, budgets, and posted receipts apply.
+- **Repair.** [ADR 0010](0010-automatic-repair.md) covers later rounds, repair workers, and the follow-up issue.
 - **Promotion.** Promotion needs a posted pass and green CI on the same base and head.
 
 ## Failure
 
-Each service tick advances a run by one step and records progress in `delivery.json`. A flagged diff, failed or stalled CI, a moved base or head, a repair or hold verdict, or an interrupted or uncertain write parks that run and notifies the operator. Other runs continue. Writes are recorded before they start and are never repeated automatically. The one exception is a review: with a [local fallback](0008-local-fallback.md), a cloud review cut off by a confirmed usage limit before any verdict runs once more on the qualified local reviewer.
+Each service tick advances a run by one step and records progress in `delivery.json`. A flagged diff, failed or stalled CI, a moved base or head, blockers left when the repair loop ends, a hold verdict, or an interrupted or uncertain write parks that run and notifies the operator. Other runs continue. Writes are recorded before they start and are never repeated automatically. A repair is a new attempt on a new commit and repeats no earlier write. The one repeated step is a review: with a [local fallback](0008-local-fallback.md), a cloud review cut off by a confirmed usage limit before any verdict runs once more on the qualified local reviewer.
 
 ## Worker read access
 

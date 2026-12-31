@@ -356,7 +356,8 @@ defmodule FactoryModels do
 
     case harness do
       "codex" ->
-        env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
+        # Name each variable once. A port keeps the last of two entries.
+        env = [{~c"FACTORY_EVAL_GROK", false} | env]
 
         case codex!(Map.take(choice, ["model"])) do
           %{"model" => model} ->
@@ -364,7 +365,7 @@ defmodule FactoryModels do
              [{~c"FACTORY_EVAL_CODEX_MODEL", String.to_charlist(model)} | env]}
 
           _ ->
-            {%{"harness" => "codex"}, env}
+            {%{"harness" => "codex"}, [{~c"FACTORY_EVAL_CODEX_MODEL", false} | env]}
         end
 
       "grok" ->

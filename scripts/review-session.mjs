@@ -60,6 +60,18 @@ const controllerPrompt =
   "Verdict pass when every criterion is verified and no defect remains. Verdict repair when a defect needs a fix. Verdict hold when the diff is not enough to judge. resolved must be an empty array. " +
   "Write plain single-line text under 600 characters per field, with no Markdown, links, URLs, at signs, secrets or raw logs.\n";
 
+export const repairPrompt = controllerPrompt
+  .replace(
+    "Give each finding an ID F1, F2 and so on,",
+    "This is a later round. packet.prior[0] is the previous review. packet.repair is what changed since packet.from, and packet.diff is the full change. " +
+      "Account for every finding in packet.prior[0].findings. If the diff now fixes it, put its ID in resolved and leave it out of findings. Otherwise repeat it in findings with exactly the same id, severity, impact, location and problem. " +
+      "Give each new finding an ID that is not in packet.reservedIds, continuing the F numbering,",
+  )
+  .replace(
+    " resolved must be an empty array. ",
+    " Verdict pass when only optional findings remain. resolved lists only fixed prior IDs. ",
+  );
+
 function providerConfig() {
   const base = process.env.FACTORY_REVIEW_BASE_URL;
   if (!base) return [];
@@ -180,7 +192,7 @@ export async function reviewSession({ packet, timeout, model, record = () => {},
       out = join(temp, "result.json");
     writeFileSync(format, JSON.stringify(packet.controller ? controllerSchema : schema));
     const prompt = packet.controller
-      ? controllerPrompt + JSON.stringify(packet)
+      ? (packet.prior?.length ? repairPrompt : controllerPrompt) + JSON.stringify(packet)
       : (packet.scope === "repair"
           ? "Review the delta from packet.from to head, prior findings, replies and affected behavior. Check regressions and interactions. Do not reopen unrelated unchanged code. Hold if context is insufficient. For every prior finding: if the delta removes the defect, put its ID in resolved and do not re-emit it; if it persists, re-emit it only with a problem rewritten from evidence in the delta, never copied verbatim from the prior report. "
           : "Review the full proposed change independently. ") +

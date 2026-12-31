@@ -1,6 +1,13 @@
 // Screen a worker diff before unattended publication and build review input.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -136,10 +143,19 @@ export function screen(raw, { scan = scanSecrets, secrets = knownSecrets() } = {
   return scan(added + "\n");
 }
 
-export function prepareInput(root, { criteria, builder, model }, secrets = grokLogin()) {
+// `repair` names a later commit and its worker's report. It replaces the input
+// of the previous round and keeps that round's criteria.
+export function prepareInput(root, { criteria, builder, model, repair }, secrets = grokLogin()) {
   const meta = JSON.parse(readFileSync(join(root, "run.json"), "utf8"));
-  const { commit } = JSON.parse(readFileSync(join(root, "commit.json"), "utf8"));
-  const report = JSON.parse(readFileSync(join(root, "report.json"), "utf8"));
+  const target = join(root, "review-input.json");
+  const { commit } = repair ?? JSON.parse(readFileSync(join(root, "commit.json"), "utf8"));
+  const report = repair
+    ? repair.report
+    : JSON.parse(readFileSync(join(root, "report.json"), "utf8"));
+  if (repair) {
+    if (!/^[a-f0-9]{40}$/.test(commit ?? "")) throw Error("Invalid repair commit");
+    criteria = JSON.parse(readFileSync(target, "utf8")).criteria;
+  }
   if (leaks(JSON.stringify(report), secrets))
     throw Error("The worker report contains a factory credential");
   const files = execFileSync(
@@ -176,10 +192,9 @@ export function prepareInput(root, { criteria, builder, model }, secrets = grokL
     files,
     report,
   });
-  writeFileSync(join(root, "review-input.json"), JSON.stringify(input), {
-    mode: 0o600,
-    flag: "wx",
-  });
+  const path = repair ? target + ".next" : target;
+  writeFileSync(path, JSON.stringify(input), { mode: 0o600, flag: "wx" });
+  if (repair) renameSync(path, target);
   return input;
 }
 

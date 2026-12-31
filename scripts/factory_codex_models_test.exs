@@ -78,6 +78,11 @@ defmodule FactoryCodexModelsTest do
       {state, env} = FactoryRun.model_setup!(opts.root, opts)
       assert state == %{"harness" => "codex", "model" => "gpt-6.1-terra"}
       assert {~c"FACTORY_EVAL_CODEX_MODEL", ~c"gpt-6.1-terra"} in env
+      # Launch through a real port, the way the supervisor does.
+      log = Path.join(opts.root, "env.log")
+      script = ~S(echo "$FACTORY_EVAL_CODEX_MODEL")
+      assert 0 = FactoryRun.supervise!("/bin/sh", ["-c", script], 10_000, log, env)
+      assert File.read!(log) == "gpt-6.1-terra\n"
       assert {~c"FACTORY_MODEL_LABEL", ~c"hosted"} in env
       FactoryOps.write!(Path.join(opts.root, "run.json"), state)
     end
@@ -96,6 +101,7 @@ defmodule FactoryCodexModelsTest do
     for opts <- [
           %{local: moved["local"], fallback: moved["fallback"]},
           %{cloud: pick(c, ["model-grok"])["cloud"], timeout: 900},
+          %{cloud: %{"harness" => "codex", "label" => "hosted"}, timeout: 900},
           %{}
         ] do
       {_, env} = FactoryRun.model_setup!(c.base, opts)

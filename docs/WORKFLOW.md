@@ -66,6 +66,6 @@ This reduces repeated discovery and tool output without a measured token-saving 
 
 The local queue verifies eligibility and records In Progress from the host after it claims an issue. The run coordinator verifies the matching PR, commit and CI before recording In Review. The queue returns an issue to Todo only for the requeue cases above. The controller can use one Linear credential for its reads and updates. The worker's Codex or Grok process starts with Linear credentials removed. An operator reconciles interrupted or uncertain transitions using the saved run and Linear state.
 
-A worker's `ready` report hands the candidate to the operator or, with unattended delivery enabled under [ADR 0007](decisions/0007-unattended-delivery.md), to the controller. In both cases follow the [independent review procedure](INDEPENDENT-REVIEW.md). Keep drafts In Progress until review passes, checks pass and the PR is promoted.
+A worker's `ready` report hands the candidate to the operator or, with unattended delivery enabled under [ADR 0007](decisions/0007-unattended-delivery.md), to the controller. In both cases follow the [independent review procedure](INDEPENDENT-REVIEW.md). Under [ADR 0010](decisions/0010-automatic-repair.md) the controller may repair findings for up to three review rounds and create one follow-up issue in Backlog, assigned to Austin and without `factory-run`. Keep drafts In Progress until review passes, checks pass and the PR is promoted.
 
 The queue polls only this project and dispatches only issues carrying the `factory-run` opt-in label.

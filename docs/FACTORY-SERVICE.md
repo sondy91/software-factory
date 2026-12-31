@@ -40,12 +40,24 @@ flowchart LR
 
 ## Turn on automatic delivery
 
-1. Read [ADR 0007](decisions/0007-unattended-delivery.md) and install `gitleaks`. If you use Grok, also read its [measured exposure](decisions/0009-grok-adapter.md#measured-exposure).
+1. Read [ADR 0007](decisions/0007-unattended-delivery.md) and [ADR 0010](decisions/0010-automatic-repair.md) and install `gitleaks`. If you use Grok, also read its [measured exposure](decisions/0009-grok-adapter.md#measured-exposure).
 2. [Reinstall the supervisor](#reinstall-the-supervisor).
 3. Add `"auto_deliver": true` to `service.json`.
 4. Run `factory doctor`.
 
 Only runs that start afterward are delivered automatically. Remove the setting to stop at the next poll.
+
+Delivery commits, opens a draft PR, waits for CI, and reviews. After a `repair` verdict it [repairs and reviews again](INDEPENDENT-REVIEW.md#automatic-repair), up to three rounds in all. `factory runs` then shows `delivering (repairing)` and `delivering (waiting for CI, round 2 of 3)`. Remaining findings go to a follow-up issue in Backlog, which `factory show AS-123` links. The Linear key must be allowed to create issues. New work waits while a review or repair runs.
+
+### Clear a stuck repair
+
+If `factory show AS-123` says to confirm the repair worker stopped, the run keeps its claim.
+
+1. Check that no process uses the run folder: `lsof +D "<run>/repairs"`.
+2. From a trusted checkout, run `bash scripts/factory_claim.sh reconcile <issue-id> --confirmed-stopped-and-reviewed "<what you checked>"`. The issue ID is `issue_id` in `<run>/run.json`.
+3. Remove the empty `<run>/repairs/<n>/work/.controller-lock` folder. Finish or close the PR on GitHub.
+
+If delivery parked while filing a follow-up, `<run>/followup.json` holds the IDs to look up in Linear.
 
 ## How pickup works
 
@@ -86,7 +98,7 @@ By default the service only previews cleanup in `cleanup-preview.json`.
 2. To retire one workspace, run `elixir scripts/factory_cleanup.exs --apply <token>` with the token from the preview.
 3. To do this automatically, add `"cleanup_after_merge": true` to `service.json`.
 
-Cleanup retires files inside the run folder, so disk use stays until you delete old runs. If the service reports `Reconcile interrupted cleanup`, see the [cleanup reference](CLEANUP-REFERENCE.md).
+Cleanup retires files inside the run folder and leaves repair clones in place, so disk use stays until you delete old runs. If the service reports `Reconcile interrupted cleanup`, see the [cleanup reference](CLEANUP-REFERENCE.md).
 
 ## Where things live
 
@@ -96,6 +108,7 @@ Everything is under `~/Library/Application Support/SoftwareFactory/`. Keep it pr
 - `queue/runs/` holds one folder per run. `queue/dispatches/` records attempts.
 - `queue-reconciled/` and `queue/retired/` hold released holds and retried attempts.
 - `queue/deferral*.json` and `queue/handoffs/` track usage limits. `reviewer-trials/` holds passed reviewer trials.
+- Automatic repair adds `repairs.json`, one `repairs/<n>/` folder per attempt, and `followup.json` to a run folder.
 - A Grok run adds `grok-settings.json`, `grok-events.jsonl`, and `grok-result.json` to its folder.
 
 ## Uninstall

@@ -2,9 +2,11 @@ flowchart LR
     Ticket["Linear issue with factory-run"] --> Worker["Codex or Grok worker"]
     Worker --> Screen["Screen diff"]
     Screen -->|flagged| Manual["Park for operator"]
-    Screen -->|clean| Draft["Commit and open draft PR"]
+    Screen -->|clean| Draft["Commit and push to draft PR"]
     Draft --> CI["GitHub CI"]
     CI -->|fail| Manual
     CI -->|pass| Review["Independent review"]
     Review -->|pass| Ready["Ready PR, In Review"]
-    Review -->|repair or hold| Manual
+    Review -->|repair, rounds left| Repair["Repair worker"]
+    Repair --> Screen
+    Review -->|blockers left or hold| Manual
