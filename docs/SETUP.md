@@ -137,8 +137,8 @@ Install Ollama, pull the models, and create matching labels in Linear. Labels mu
 ```json
 {
   "models": {
-    "model-qwen": "qwen4:35b-a3b-nvfp4-155k",
-    "model-muse": { "model": "muse-glimmer-1.5:30b-nvfp4-262k", "effort": "medium" }
+    "model-qwen": "qwen4:35b-155k",
+    "model-muse": { "model": "glimmer1.5:30b-128k", "effort": "xhigh" }
   },
   "fallback": "model-muse"
 }
