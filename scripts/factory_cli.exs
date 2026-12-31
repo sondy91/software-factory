@@ -445,9 +445,10 @@ defmodule FactoryCLI do
 
     unless File.exists?(Path.join(dir, "commit.json")) do
       {diff, digest} = FactoryRun.snapshot!(dir)
+      IO.puts(changed_files(diff))
       IO.puts(diff)
       line("Summary", report["summary"])
-      line("Tests", report["tests"])
+      line("Tests", "worker reported: " <> report["tests"])
       message = opts[:message] || default_message(diff, issue, title(state))
       confirm!(ctx, "Run checks and commit as \"#{message}\"?")
       FactoryRun.commit!(dir, digest, message)
@@ -937,6 +938,11 @@ defmodule FactoryCLI do
   defp when_text(_), do: "unknown"
 
   defp line(name, value), do: IO.puts("#{String.pad_trailing(name, 10)} #{value}")
+
+  def changed_files(diff) do
+    count = diff |> String.split("\n") |> Enum.count(&String.starts_with?(&1, "diff --git "))
+    if count == 1, do: "1 file changed", else: "#{count} files changed"
+  end
 end
 
 if System.get_env("FACTORY_CLI_TEST") != "1" do

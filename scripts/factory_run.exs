@@ -588,16 +588,9 @@ defmodule FactoryRun do
     path = Path.join(root, "resolution.json")
     if File.exists?(path), do: raise("Resolution record exists; reconcile before retrying")
 
-    {_, status} =
-      FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
-        System.cmd("npm", ["run", "qa"],
-          cd: state["workspace"],
-          into: IO.stream(:stdio, :line),
-          stderr_to_stdout: true
-        )
-      end)
-
-    unless status == 0, do: raise("Operator quality checks failed; blocker remains")
+    FactoryOps.with_deps(FactoryOps.deps_cache(state["scratch"]), state["workspace"], fn ->
+      FactoryCommit.qa!(state["workspace"])
+    end)
 
     diff = preview_diff!(state)
 

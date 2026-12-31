@@ -32,6 +32,8 @@ flowchart LR
 | Publish or continue delivery by hand | `factory publish AS-123`          |
 | List models and cloud usage          | `factory models`                  |
 
+`factory publish` shows the reviewed diff, then runs `npm run qa` without `FACTORY_AUTO_DELIVER`, the Linear key, or the factory Codex home. A passing check prints one result line. A failing check prints the failing tests and does not create the commit.
+
 `factory release` refuses while any process from the run is alive. If it reports a leftover claim, confirm the worker is gone and run `factory release --stale-claim`.
 
 ## Turn on automatic delivery

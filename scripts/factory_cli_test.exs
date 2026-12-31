@@ -72,4 +72,11 @@ defmodule FactoryCLITest do
 
     assert FactoryCLI.default_message("", "AS-1", "") == "feat: apply as-1"
   end
+
+  test "publish preview counts the changed files" do
+    assert FactoryCLI.changed_files("diff --git a/docs/A.md b/docs/A.md\n") == "1 file changed"
+
+    assert FactoryCLI.changed_files("diff --git a/a.md b/a.md\ndiff --git a/b.md b/b.md\n") ==
+             "2 files changed"
+  end
 end
