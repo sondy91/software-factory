@@ -62,21 +62,38 @@ defmodule FactoryRepair do
   defp local({:ok, model}), do: {:local, model}
   defp local({:skip, why}), do: {:wait, why}
 
-  defp cloud(%{"harness" => "grok", "model" => model}, config),
-    do:
-      {:cloud,
-       config.grok
-       |> Map.merge(%{
-         "harness" => "grok",
-         "label" => "hosted",
-         "model" => model,
-         "cutoff" => FactoryUsage.cutoff("grok", config.cutoffs)
-       })}
+  defp cloud(%{"harness" => "grok", "model" => model} = state, config) do
+    choice =
+      config.grok
+      |> Map.merge(%{
+        "harness" => "grok",
+        "label" => "hosted",
+        "model" => model,
+        "cutoff" => FactoryUsage.cutoff("grok", config.cutoffs)
+      })
+      |> then(fn choice ->
+        if effort = state["effort"] || config.grok["effort"],
+          do: Map.put(choice, "effort", effort),
+          else: choice
+      end)
+
+    {:cloud, choice}
+  end
 
   defp cloud(state, config) do
     model = state["model"] || config.codex["model"]
     choice = %{"harness" => "codex", "label" => "hosted"}
-    {:cloud, if(model, do: Map.put(choice, "model", model), else: choice)}
+
+    choice =
+      choice
+      |> then(fn choice -> if(model, do: Map.put(choice, "model", model), else: choice) end)
+      |> then(fn choice ->
+        if effort = state["effort"] || config.codex["effort"],
+          do: Map.put(choice, "effort", effort),
+          else: choice
+      end)
+
+    {:cloud, choice}
   end
 
   # --- Running the attempt ---

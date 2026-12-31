@@ -372,6 +372,10 @@ test("queue pages rank opted-in work by priority, age and stable ID without expo
     ["AS-4", "AS-5", "AS-1", "AS-2", "AS-3"],
   );
   assert.deepEqual(
+    rows.filter((row) => !row.reasons.length).map((row) => row.priority),
+    [1, 2, 2, 2, 0],
+  );
+  assert.deepEqual(
     rows
       .filter((row) => row.reasons.length)
       .map((row) => row.issue)
@@ -384,7 +388,7 @@ test("queue pages rank opted-in work by priority, age and stable ID without expo
         row.state &&
         !("description" in row) &&
         Object.keys(row).every((key) =>
-          ["id", "issue", "reasons", "state", "labels", "title"].includes(key),
+          ["id", "issue", "reasons", "state", "labels", "title", "priority"].includes(key),
         ),
     ),
   );
@@ -600,8 +604,13 @@ test("live GitHub verification rejects stale or incomplete review evidence", asy
 
 test("lookup resolves an identifier only inside the factory project", async () => {
   const found = (node) => async () => ({ ok: true, json: async () => ({ data: { issue: node } }) });
-  const result = await lookup("AS-999", token, found(transitionIssue({ title: "Task" })));
+  const result = await lookup(
+    "AS-999",
+    token,
+    found(transitionIssue({ title: "Task", priority: 1 })),
+  );
   assert.equal(result.id, issueId);
+  assert.equal(result.priority, 1);
   assert.deepEqual(result.reasons, []);
   await assert.rejects(
     lookup("AS-999", token, found(transitionIssue({ project: { id: issueId } }))),

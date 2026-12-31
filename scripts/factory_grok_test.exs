@@ -42,7 +42,7 @@ defmodule FactoryGrokTest do
     [read: fn h -> reading(c, if(h == "grok", do: grok, else: codex)) end] ++ c.opts
   end
 
-  defp row(labels \\ []),
+  defp row(labels),
     do: %{"id" => @id, "issue" => "AS-970", "reasons" => [], "labels" => ["factory-run" | labels]}
 
   defp pick(c, labels \\ []), do: hd(FactoryModels.annotate([row(labels)], c.opts))
@@ -64,11 +64,11 @@ defmodule FactoryGrokTest do
     assert reason =~ "Conflicting"
 
     FactoryOps.write!(c.path, %{grok: %{}})
-    assert pick(c) == row()
+    assert pick(c)["cloud"] == %{"harness" => "codex", "label" => "hosted", "effort" => "low"}
     assert pick(c, ["model-grok"])["harness"] == "grok"
 
     FactoryOps.write!(c.path, %{models: %{}})
-    assert pick(c) == row()
+    assert pick(c)["cloud"] == %{"harness" => "codex", "label" => "hosted", "effort" => "low"}
     assert [reason] = pick(c, ["model-grok"])["reasons"]
     assert reason =~ "Grok is not set up"
     assert FactoryModels.harnesses(FactoryModels.load!(c.path)) == ["codex"]
@@ -129,11 +129,12 @@ defmodule FactoryGrokTest do
       assert opts.timeout == 600
       File.mkdir_p!(opts.root)
       {state, env} = FactoryRun.model_setup!(opts.root, opts)
-      assert state == %{"harness" => "grok", "model" => "grok-4.7"}
+      assert state == %{"harness" => "grok", "model" => "grok-4.7", "effort" => "low"}
       assert {~c"FACTORY_EVAL_GROK", ~c"1"} in env
       assert {~c"FACTORY_MODEL_LABEL", ~c"model-grok"} in env
       settings = FactoryOps.read(Path.join(opts.root, "grok-settings.json"))
       assert settings["cutoff"] == 80 and settings["max_turns"] == 100
+      assert settings["effort"] == "low"
       assert settings["deadline"] < System.os_time(:second) + 600
       FactoryOps.write!(Path.join(opts.root, "run.json"), state)
 

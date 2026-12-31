@@ -47,6 +47,12 @@ defmodule FactoryModelsTest do
   defp row(labels), do: %{"id" => @id, "issue" => "AS-7", "reasons" => [], "labels" => labels}
   defp pick(labels, opts), do: hd(FactoryModels.annotate([row(labels)], opts))
 
+  defp row_priority(labels, priority),
+    do: Map.put(row(labels), "priority", priority)
+
+  defp pick_priority(labels, priority, opts),
+    do: hd(FactoryModels.annotate([row_priority(labels, priority)], opts))
+
   test "a label selects its model and no label keeps hosted Codex", c do
     assert %{"local" => %{"model" => "qwen:35b", "label" => "model-qwen", "context" => 80_000}} =
              pick(["factory-run", " Model-Qwen"], c.opts)
@@ -54,6 +60,72 @@ defmodule FactoryModelsTest do
     assert pick(["model-muse"], c.opts)["local"]["context"] == 100_000
     plain = row(["factory-run", "docs", "modeling"])
     assert FactoryModels.annotate([plain], get: fn _, _ -> flunk("no lookup") end) == [plain]
+  end
+
+  test "effort follows priority and explicit effort wins", c do
+    assert FactoryModels.effort_for_priority(1) == "high"
+    assert FactoryModels.effort_for_priority(2) == "high"
+    assert FactoryModels.effort_for_priority(3) == "medium"
+    assert FactoryModels.effort_for_priority(4) == "low"
+    assert FactoryModels.effort_for_priority(0) == "low"
+    assert FactoryModels.effort_for_priority(nil) == "low"
+    assert FactoryModels.effort_for_priority(99) == "low"
+    assert FactoryModels.effective_effort("medium", 1) == "medium"
+    assert FactoryModels.effective_effort(nil, 1) == "high"
+    assert FactoryModels.effective_effort("bogus", 3) == "medium"
+
+    FactoryOps.write!(c.path, %{
+      models: %{"model-qwen" => "qwen:35b"},
+      codex: %{model: "gpt-6.1-terra"}
+    })
+
+    for {priority, effort} <- [{1, "high"}, {2, "high"}, {3, "medium"}, {4, "low"}, {0, "low"}] do
+      assert pick_priority(["model-codex"], priority, c.opts)["cloud"]["effort"] == effort
+      assert pick_priority([], priority, c.opts)["cloud"]["effort"] == effort
+    end
+
+    assert pick_priority(["model-codex"], nil, c.opts)["cloud"]["effort"] == "low"
+
+    FactoryOps.write!(c.path, %{
+      models: %{"model-qwen" => "qwen:35b"},
+      codex: %{model: "gpt-6.1-terra", effort: "medium"}
+    })
+
+    assert pick_priority(["model-codex"], 1, c.opts)["cloud"]["effort"] == "medium"
+    assert FactoryModels.load!(c.path).codex["effort"] == "medium"
+
+    for bad <- [%{"codex" => %{"effort" => "max"}}, %{"codex" => %{"effort" => 6}}] do
+      FactoryOps.write!(c.path, bad)
+      assert_raise RuntimeError, ~r/"codex" takes/, fn -> FactoryModels.load!(c.path) end
+    end
+  end
+
+  test "local models default to xhigh unless effort is explicit", c do
+    assert pick(["model-qwen"], c.opts)["local"]["effort"] == "xhigh"
+    assert pick(["model-muse"], c.opts)["local"]["effort"] == "medium"
+    assert FactoryModels.local_effort(%{"model" => "qwen:35b"}) == "xhigh"
+
+    assert FactoryModels.local_effort(%{"model" => "muse:30b", "effort" => "medium"}) ==
+             "medium"
+
+    assert FactoryModels.codex_config(%{"model" => "qwen:35b"}) =~
+             ~s(model_reasoning_effort = "xhigh")
+
+    assert FactoryModels.codex_config(%{"model" => "muse:30b", "effort" => "medium"}) =~
+             ~s(model_reasoning_effort = "medium")
+  end
+
+  test "a hosted run applies the resolved effort", c do
+    FactoryOps.write!(c.path, %{
+      models: %{"model-qwen" => "qwen:35b"},
+      codex: %{model: "gpt-6.1-terra"}
+    })
+
+    cloud = pick_priority(["model-codex"], 1, c.opts)["cloud"]
+    {state, env} = FactoryModels.prepare_cloud!(c.base, cloud, 900)
+    assert state == %{"harness" => "codex", "model" => "gpt-6.1-terra", "effort" => "high"}
+    assert {~c"FACTORY_EVAL_CODEX_EFFORT", ~c"high"} in env
+    assert {~c"FACTORY_EVAL_CODEX_MODEL", ~c"gpt-6.1-terra"} in env
   end
 
   test "unknown, conflicting and unavailable models are skipped", c do
@@ -128,6 +200,7 @@ defmodule FactoryModelsTest do
 
     assert state == %{
              "model" => "muse:30b",
+             "effort" => "medium",
              "model_label" => "model-muse",
              "provider" => "ollama",
              "codex_home" => home

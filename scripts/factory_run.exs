@@ -208,7 +208,8 @@ defmodule FactoryRun do
                {~c"FACTORY_MODEL_LABEL", ~c"hosted"},
                {~c"FACTORY_EVAL_LOCAL_MODEL", false},
                {~c"FACTORY_EVAL_GROK", false},
-               {~c"FACTORY_EVAL_CODEX_MODEL", false}
+               {~c"FACTORY_EVAL_CODEX_MODEL", false},
+               {~c"FACTORY_EVAL_CODEX_EFFORT", false}
              ]}
 
           cloud ->

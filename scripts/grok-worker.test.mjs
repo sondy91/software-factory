@@ -526,6 +526,7 @@ test("the Grok reviewer has no tools and must match the schema", async (t) => {
   const allowed = args[args.indexOf("--tools") + 1];
   assert.ok(args[args.indexOf("--disallowed-tools") + 1].split(",").includes(allowed));
   assert.ok(!args.includes("--always-approve"));
+  assert.equal(args[args.indexOf("--effort") + 1], "low");
   assert.match(prompt, /"additionalProperties":false/);
   assert.match(
     readFileSync(join(f.setup.grokHome, "sandbox.toml"), "utf8"),

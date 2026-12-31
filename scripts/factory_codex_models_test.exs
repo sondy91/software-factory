@@ -40,7 +40,7 @@ defmodule FactoryCodexModelsTest do
     [read: fn _ -> reading end] ++ c.opts
   end
 
-  defp row(labels \\ []),
+  defp row(labels),
     do: %{"id" => @id, "issue" => "AS-980", "reasons" => [], "labels" => ["factory-run" | labels]}
 
   defp pick(c, labels \\ []), do: hd(FactoryModels.annotate([row(labels)], c.opts))
@@ -52,13 +52,19 @@ defmodule FactoryCodexModelsTest do
   end
 
   test "the codex block is validated", c do
-    for bad <- ["gpt-6.1-terra", %{model: "muse:30b"}, %{reviewer: 6}, %{effort: "high"}] do
+    for bad <- [
+          "gpt-6.1-terra",
+          %{model: "muse:30b"},
+          %{reviewer: 6},
+          %{effort: "max"},
+          %{effort: 6}
+        ] do
       FactoryOps.write!(c.path, %{codex: bad})
       assert_raise RuntimeError, ~r/"codex" takes/, fn -> FactoryModels.load!(c.path) end
     end
 
     FactoryOps.write!(c.path, %{codex: %{reviewer: "gpt-6.2-sol"}})
-    assert pick(c) == row()
+    assert pick(c)["cloud"] == %{"harness" => "codex", "label" => "hosted", "effort" => "low"}
     assert FactoryModels.reviewer(c.opts) == {:codex, "gpt-6.2-sol"}
 
     FactoryOps.write!(c.path, %{codex: %{model: "gpt-6.1-terra"}})
@@ -76,8 +82,9 @@ defmodule FactoryCodexModelsTest do
       assert opts.timeout == 900
       File.mkdir_p!(opts.root)
       {state, env} = FactoryRun.model_setup!(opts.root, opts)
-      assert state == %{"harness" => "codex", "model" => "gpt-6.1-terra"}
+      assert state == %{"harness" => "codex", "model" => "gpt-6.1-terra", "effort" => "low"}
       assert {~c"FACTORY_EVAL_CODEX_MODEL", ~c"gpt-6.1-terra"} in env
+      assert {~c"FACTORY_EVAL_CODEX_EFFORT", ~c"low"} in env
       # Launch through a real port, the way the supervisor does.
       log = Path.join(opts.root, "env.log")
       script = ~S(echo "$FACTORY_EVAL_CODEX_MODEL")
@@ -144,5 +151,16 @@ defmodule FactoryCodexModelsTest do
       assert status =~ "Default    hosted Codex (gpt-6.1-terra)"
       assert status =~ "Reviewer   hosted Codex (gpt-6.2-sol)"
     end
+  end
+
+  test "factory models shows the effort that will be used", c do
+    models = cli(c, ["models"])
+    assert models =~ "No model label: hosted Codex (gpt-6.1-terra) (effort by priority)"
+    assert models =~ "model-muse: muse:30b (available, effort xhigh)"
+    assert models =~ "Reviewer: hosted Codex (gpt-6.2-sol) (effort low)"
+
+    FactoryOps.write!(c.path, %{codex: %{model: "gpt-6.1-terra", effort: "high"}})
+    models = cli(c, ["models"])
+    assert models =~ "No model label: hosted Codex (gpt-6.1-terra) (effort high)"
   end
 end
