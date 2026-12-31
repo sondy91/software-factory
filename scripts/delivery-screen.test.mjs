@@ -30,7 +30,8 @@ test("clean diffs pass and risky diffs are held for manual review", () => {
   assert.equal(check(patch("docs/GLOSSARY.md")), null);
   assert.equal(check(patch("console/lib/app.ex")), null);
   assert.match(check(""), /no changes/);
-  assert.match(check(patch("a.md", "+" + "x".repeat(100_001))), /larger/);
+  assert.match(check(patch("a.md", "+" + "x".repeat(262_145))), /larger/);
+  assert.equal(check(patch("a.md", "+" + "x".repeat(150_000))), null);
   assert.match(check(patch("a.md", "+x\n".repeat(2001))), /lines/);
   assert.match(check(Array.from({ length: 21 }, (_, i) => patch(`f${i}.md`)).join("")), /files/);
   assert.match(check("diff --git a/a.png b/a.png\nGIT binary patch\nliteral 3\n"), /binary/);
@@ -55,10 +56,27 @@ test("protected paths need manual publishing", () => {
     "docs/agents.md",
     "eval/WORKFLOW.md",
     "scripts/factory_deliver.exs",
+    "scripts/delivery-screen.mjs",
+    "scripts/review-loop.mjs",
+    "scripts/factory-preflight.mjs",
+    "scripts/factory_claim.sh",
+    "scripts/factory_repair.exs",
+    "scripts/factory_service.exs",
     ".gitleaks.toml",
   ])
     assert.ok(protectedReason(file), file);
   assert.equal(protectedReason("README.md"), null);
+  // Feature scripts and their tests are review/CI-guarded, not parked.
+  for (const file of [
+    "scripts/factory_cli.exs",
+    "scripts/factory_queue.exs",
+    "scripts/factory_run.exs",
+    "scripts/factory_run_state.exs",
+    "scripts/operator_approval.exs",
+    "scripts/factory_cli_test.exs",
+    "scripts/capture-evidence.mjs",
+  ])
+    assert.equal(protectedReason(file), null, file);
 });
 
 test("a missing scanner fails closed", () => {
