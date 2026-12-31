@@ -18,16 +18,25 @@ workspace that precondition is not met:
 - No private `operator-review.json`, worker proposal, or access-request
   corpus is committed or present; worker files are kept out of Git by design
   (see [Worker proposals for Austin's review](AS-56-PREFLIGHT.md#worker-proposals-for-austins-review)).
-- A single-turn evaluation has no Linear or GitHub access, so no new run
-  evidence could be collected and the refinement cannot be recorded in the
-  issue from here.
+- A single-turn evaluation had no access to private run directories or to
+  Linear, so no new run evidence could be collected for this review.
 
-Refined scope, for the operator to record in the issue: group only friction
-patterns corroborated by at least two committed sources (decision records,
-code, tests, or sanitized evidence notes), label structural risks separately
-from observed reports, and record frequency as **unmeasured** until a
-retained, sanitized proposal corpus exists. Single anecdotes and future-phase
-ideas are excluded. Nothing in this refinement authorizes a fix.
+### Issue record for AS-84
+
+The following is the refined scope recorded for AS-84. It is the canonical
+text for the issue's scope note; any issue copy should match it verbatim
+apart from surrounding issue formatting.
+
+- **Corroboration requirement:** group only friction patterns corroborated
+  by at least two committed sources (decision records, code, tests, or
+  sanitized evidence notes).
+- **Structural-risk separation:** label structural risks separately from
+  observed reports.
+- **Frequency status:** record frequency as **unmeasured** until a retained,
+  sanitized proposal corpus exists.
+
+Single anecdotes and future-phase ideas are excluded. Nothing in this
+refinement authorizes a fix, grants access, or changes policy.
 
 ## Method
 
