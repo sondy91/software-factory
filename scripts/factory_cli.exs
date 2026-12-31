@@ -258,6 +258,176 @@ defmodule FactoryCLI do
     do: "#{sha} (#{String.slice(sha, 0, 8)})"
 
   defp sha_text(_), do: "unknown"
+  # --- Terminal styling (ADR 0011) ---
+  # Pure Elixir ANSI styling in the spirit of Charm/Lipgloss: no new
+  # dependency, no Go client. The controller still owns every operation.
+  # Colour is enabled only on a TTY, with TERM != "dumb" and NO_COLOR
+  # unset. `ctx[:color]` overrides the check for tests. Text labels are
+  # always printed, so output still makes sense without colour.
+
+  def styled?(env, tty?) when is_map(env) do
+    tty? and not Map.has_key?(env, "NO_COLOR") and Map.get(env, "TERM") != "dumb"
+  end
+
+  def color_enabled?(ctx \\ %{}) do
+    case Map.get(ctx, :color, :unset) do
+      true -> true
+      false -> false
+      _ -> styled?(System.get_env(), tty?(:standard_io))
+    end
+  end
+
+  defp tty?(:standard_io), do: fd_tty?("1")
+  defp tty?(:standard_error), do: fd_tty?("2")
+
+  defp fd_tty?(fd) do
+    case System.cmd("test", ["-t", fd], stderr_to_stdout: true) do
+      {_, 0} -> true
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  def paint(text, code, enabled \\ color_enabled?()) when is_binary(text) do
+    if enabled and code, do: "\e[#{code}m#{text}\e[0m", else: text
+  end
+
+  def state_color(state) when is_binary(state) do
+    down = String.downcase(state)
+
+    cond do
+      String.contains?(down, "fail") or String.contains?(down, "held") or
+        String.contains?(down, "parked") or String.contains?(down, "cancel") ->
+        "31"
+
+      String.contains?(down, "ok") or String.contains?(down, "ready") or
+        String.contains?(down, "pass") or String.contains?(down, "merged") or
+        String.contains?(down, "in review") or String.contains?(down, "committed") ->
+        "32"
+
+      String.contains?(down, "running") or String.contains?(down, "in progress") or
+        String.contains?(down, "deliver") or String.contains?(down, "waiting for ci") or
+          String.contains?(down, "active") ->
+        "36"
+
+      String.contains?(down, "paused") or String.contains?(down, "deferred") or
+        String.contains?(down, "warn") or String.contains?(down, "waiting") or
+        String.contains?(down, "interrupted") or String.contains?(down, "unknown") ->
+        "33"
+
+      true ->
+        nil
+    end
+  end
+
+  def state_color(_), do: nil
+
+  def colored_state(text, enabled \\ color_enabled?()) do
+    paint(text, state_color(text), enabled)
+  end
+
+  def progress_bar(percent, width \\ 20)
+
+  def progress_bar(percent, width) when is_number(percent) do
+    clamped = percent |> max(0) |> min(100)
+    filled = round(clamped / 100 * width)
+    bar = String.duplicate("█", filled) <> String.duplicate("░", width - filled)
+    "#{bar} #{round(clamped)}%"
+  end
+
+  def progress_bar(_, width), do: progress_bar(0, width)
+
+  # Aligned plain-text table: headers bold when colour is on, state column
+  # coloured by state_color/1. Column widths come from the longest cell.
+  def aligned_table(rows, headers \\ ["ISSUE", "TITLE", "STATE"]) do
+    cells =
+      Enum.map(rows, fn row ->
+        row |> Tuple.to_list() |> Enum.map(&to_string/1)
+      end)
+
+    widths =
+      headers
+      |> Enum.with_index()
+      |> Enum.map(fn {header, i} ->
+        Enum.map(cells, fn row -> String.length(Enum.at(row, i, "")) end)
+        |> Enum.max(fn -> 0 end)
+        |> max(String.length(header))
+      end)
+
+    enabled = color_enabled?()
+
+    render = fn row ->
+      row
+      |> Enum.with_index()
+      |> Enum.map_join("  ", fn {cell, i} ->
+        padded = String.pad_trailing(cell, Enum.at(widths, i))
+        if i == length(row) - 1, do: colored_state(cell, enabled), else: padded
+      end)
+    end
+
+    header =
+      headers
+      |> Enum.with_index()
+      |> Enum.map_join("  ", fn {h, i} -> String.pad_trailing(h, Enum.at(widths, i)) end)
+      |> String.trim_trailing()
+
+    lines = [paint(header, "1;36")]
+    lines = lines ++ Enum.map(cells, fn row -> render.(row) end)
+    Enum.join(lines, "\n") <> "\n"
+  end
+
+  def section_header(title, enabled \\ color_enabled?()) do
+    paint("## #{title}", "1;36", enabled)
+  end
+
+  # Spinner on stderr, only when stderr is a TTY (so piped output stays
+  # plain). Pass `false` to run without a spinner.
+  def spin(tty?, label, fun) do
+    if tty? do
+      frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+      parent = self()
+      pid = spawn(fn -> spin_loop(parent, frames, label) end)
+
+      try do
+        fun.()
+      after
+        Process.exit(pid, :normal)
+        Process.sleep(110)
+        IO.write(:stderr, "\r\e[2K")
+      end
+    else
+      fun.()
+    end
+  end
+
+  defp spin_loop(parent, frames, label, index \\ 0) do
+    if Process.alive?(parent) do
+      IO.write(:stderr, "\r#{Enum.at(frames, rem(index, length(frames)))} #{label}")
+      Process.sleep(100)
+      spin_loop(parent, frames, label, index + 1)
+    end
+  end
+
+  defp spinner?(enabled \\ color_enabled?()) do
+    enabled and tty?(:standard_error)
+  end
+
+  defp print_table(rows, headers \\ ["ISSUE", "TITLE", "STATE"]) do
+    IO.write(aligned_table(rows, headers))
+  end
+
+  defp usage_bar_line(name, value, enabled) do
+    case Regex.run(~r/(\d+)% left/, value) do
+      [_, pct] ->
+        IO.puts(
+          "#{paint(String.pad_trailing(name, 10), "36", enabled)} #{value}  #{progress_bar(String.to_integer(pct))}"
+        )
+
+      _ ->
+        line(name, value)
+    end
+  end
 
   def main([], _ctx), do: IO.write(@help)
 
@@ -279,6 +449,8 @@ defmodule FactoryCLI do
   end
 
   def main(args, ctx) do
+    Process.put(:factory_cli_color, color_enabled?(ctx))
+
     case help_topic(args) do
       {:ok, topic} -> IO.write(help_text(topic))
       {:unknown, topic} -> raise("Unknown command #{topic}.\n\n" <> @help)
@@ -364,6 +536,7 @@ defmodule FactoryCLI do
   end
 
   def dispatch(["status"], ctx) do
+    enabled = color_enabled?(ctx)
     status = FactoryOps.read(Path.join(ctx.service, "status.json")) || %{}
     current = FactoryOps.read(Path.join(ctx.service, "current.json")) || %{}
     held = held(ctx)
@@ -381,7 +554,8 @@ defmodule FactoryCLI do
         true -> status["phase"] || "unknown"
       end
 
-    line("Service", state)
+    IO.puts(section_header("Service", enabled))
+    line("Service", colored_state(state, enabled))
 
     if is_binary(current["sha"]) and current["sha"] != "",
       do: line("Release", sha_text(current["sha"]))
@@ -410,24 +584,31 @@ defmodule FactoryCLI do
         :ok
     end
 
-    case usage_lines(ctx) do
-      [] ->
-        if d = FactoryQueue.deferral(ctx.queue),
-          do: line("Hosted", "deferred until #{d["until_text"]} (usage limit)")
-
-      lines ->
-        for {name, value} <- lines, do: line(name, value)
-    end
-
     if held && !running? do
       failure = failure_for(ctx, held["run"])
       if failure, do: line("Reason", failure["message"])
       line("Next", "factory show #{held["issue"]}, then factory release")
     end
 
+    IO.puts(section_header("Usage", enabled))
+
+    case usage_lines(ctx) do
+      [] ->
+        if d = FactoryQueue.deferral(ctx.queue),
+          do: line("Hosted", "deferred until #{d["until_text"]} (usage limit)")
+
+      lines ->
+        for {name, value} <- lines, do: usage_bar_line(name, value, enabled)
+    end
+
+    IO.puts(section_header("Delivery", enabled))
+
     case runs do
-      [latest | _] -> line("Latest", "#{named.(latest["issue"])} #{label(latest)}")
-      [] -> line("Latest", "no runs yet")
+      [latest | _] ->
+        line("Latest", "#{named.(latest["issue"])} #{colored_state(label(latest), enabled)}")
+
+      [] ->
+        line("Latest", "no runs yet")
     end
 
     extra_status(ctx, titles)
@@ -479,19 +660,18 @@ defmodule FactoryCLI do
   end
 
   def dispatch(["queue"], ctx) do
+    enabled = color_enabled?(ctx)
     creds!(ctx)
     rows = FactoryQueue.discover!()
     preview = FactoryQueue.preview(ctx.queue, rows)
     if preview.busy, do: IO.puts("The queue is busy or held. See: factory status")
 
     if match?(%{grok: %{}}, try_load(model_opts(ctx)[:path])) do
-      for {name, value} <- usage_lines(ctx), do: line(name, value)
+      IO.puts(section_header("Usage", enabled))
+      for {name, value} <- usage_lines(ctx), do: usage_bar_line(name, value, enabled)
     end
 
-    case preview.candidate do
-      nil -> IO.puts("Nothing is ready to run.")
-      row -> IO.puts("Next: #{FactoryOps.named(row["issue"], row["title"])}#{model_note(row)}")
-    end
+    IO.puts(section_header("Queue", enabled))
 
     for row <- rows, row["state"] == "In Progress" do
       IO.puts(
@@ -503,11 +683,33 @@ defmodule FactoryCLI do
 
     titles = Map.new(rows, &{&1["issue"], &1["title"]})
 
-    # Hide issues that were never offered to the factory.
-    for %{issue: issue, reasons: reasons} <- preview.skipped,
-        not Enum.any?(reasons, &(&1 =~ "opt-in label")),
-        "Issue must be in Todo." not in reasons do
-      IO.puts("  #{FactoryOps.named(issue, titles[issue])}: #{Enum.join(reasons, " ")}")
+    skipped_rows =
+      for %{issue: issue, reasons: reasons} <- preview.skipped,
+          not Enum.any?(reasons, &(&1 =~ "opt-in label")),
+          "Issue must be in Todo." not in reasons do
+        {%{"issue" => issue, "title" => titles[issue]}, Enum.join(reasons, " ")}
+      end
+
+    table_rows =
+      Enum.filter(
+        [if(preview.candidate, do: {preview.candidate, "next to run"}, else: nil)] ++ skipped_rows,
+        & &1
+      )
+
+    if table_rows == [] do
+      IO.puts("Nothing is ready to run.")
+    else
+      print_table(
+        Enum.map(table_rows, fn {row, state} ->
+          {row["issue"], FactoryOps.title(row["title"], 60) || "", state}
+        end)
+      )
+
+      if preview.candidate,
+        do:
+          IO.puts(
+            "Next: #{FactoryOps.named(preview.candidate["issue"], preview.candidate["title"])}#{model_note(preview.candidate)}"
+          )
     end
 
     :ok
@@ -535,19 +737,12 @@ defmodule FactoryCLI do
       runs ->
         titles = titles(ctx, runs)
 
-        rows =
+        print_table(
           for run <- runs,
-              do: {run, FactoryOps.title(titles[run["issue"]], 60) || "", label(run)}
-
-        width = rows |> Enum.map(&String.length(elem(&1, 1))) |> Enum.max()
-
-        for {run, title, state} <- rows do
-          title = if width > 0, do: String.pad_trailing(title, width) <> "  ", else: ""
-
-          IO.puts(
-            "#{String.pad_trailing(run["issue"], 8)} #{title}#{when_text(run["started_at"])}  #{state}"
-          )
-        end
+              do:
+                {run["issue"], FactoryOps.title(titles[run["issue"]], 60) || "",
+                 "#{when_text(run["started_at"])}  #{label(run)}"}
+        )
     end
 
     :ok
@@ -799,14 +994,14 @@ defmodule FactoryCLI do
             _ -> false
           end
 
-        mark =
+        {mark, code} =
           case result do
-            true -> "ok  "
-            :warn -> "WARN"
-            _ -> "FAIL"
+            true -> {"ok  ", "32"}
+            :warn -> {"WARN", "33"}
+            _ -> {"FAIL", "31"}
           end
 
-        IO.puts("#{mark}  #{name}")
+        IO.puts("#{paint(mark, code, Process.get(:factory_cli_color, false))}  #{name}")
         mark == "FAIL"
       end)
 
@@ -852,13 +1047,15 @@ defmodule FactoryCLI do
     )
 
     result =
-      FactoryQueue.run_once!(
-        ctx.queue,
-        ctx.config["symphony"] || raise("service.json has no symphony path"),
-        fn -> Enum.filter(FactoryQueue.discover!(), &(&1["issue"] == issue)) end,
-        &FactoryQueue.launch!/1,
-        hooks(ctx)
-      )
+      spin(spinner?(), "Running #{issue}...", fn ->
+        FactoryQueue.run_once!(
+          ctx.queue,
+          ctx.config["symphony"] || raise("service.json has no symphony path"),
+          fn -> Enum.filter(FactoryQueue.discover!(), &(&1["issue"] == issue)) end,
+          &FactoryQueue.launch!/1,
+          hooks(ctx)
+        )
+      end)
 
     case result do
       :idle ->
@@ -907,7 +1104,10 @@ defmodule FactoryCLI do
       line("Tests", "worker reported: " <> report["tests"])
       message = opts[:message] || default_message(diff, issue, title(state))
       confirm!(ctx, "Run checks and commit as \"#{message}\"?")
-      FactoryRun.commit!(dir, digest, message)
+
+      spin(spinner?(), "Committing #{issue}...", fn ->
+        FactoryRun.commit!(dir, digest, message)
+      end)
     end
 
     saved = FactoryRun.saved_publication(dir)
@@ -922,7 +1122,12 @@ defmodule FactoryCLI do
       nil ->
         IO.puts("\n#{plan.title} -> #{plan.repo}:#{plan.base}\n\n#{plan.body}")
         confirm!(ctx, "Push and open this public draft PR?")
-        url = FactoryPublish.publish!(plan, approval)
+
+        url =
+          spin(spinner?(), "Opening draft PR...", fn ->
+            FactoryPublish.publish!(plan, approval)
+          end)
+
         IO.puts("Draft PR: #{url}")
         after_publish(ctx, dir, issue, url, plan, approval)
 
@@ -953,7 +1158,9 @@ defmodule FactoryCLI do
 
     cond do
       FactoryDeliver.active?(d) ->
-        if d["step"] == shown, do: Process.sleep(15_000)
+        if d["step"] == shown,
+          do: spin(spinner?(), "#{issue}: #{delivery_label(d)}", fn -> Process.sleep(15_000) end)
+
         drive(ctx, dir, issue, d["step"])
 
       d["step"] == "done" ->
@@ -1349,7 +1556,7 @@ defmodule FactoryCLI do
   defp worker_line(_), do: []
 
   defp section(_, ""), do: :ok
-  defp section(name, text), do: IO.puts("== #{name} ==\n#{text}\n")
+  defp section(name, text), do: IO.puts("#{section_header(name)}\n#{text}\n")
 
   defp label(%{"run" => dir, "status" => status}) do
     cond do
@@ -1493,7 +1700,10 @@ defmodule FactoryCLI do
 
   defp when_text(_), do: "unknown"
 
-  defp line(name, value), do: IO.puts("#{String.pad_trailing(name, 10)} #{value}")
+  defp line(name, value) do
+    enabled = Process.get(:factory_cli_color, false)
+    IO.puts("#{paint(String.pad_trailing(name, 10), "36", enabled)} #{value}")
+  end
 
   def changed_files(diff) do
     count = diff |> String.split("\n") |> Enum.count(&String.starts_with?(&1, "diff --git "))

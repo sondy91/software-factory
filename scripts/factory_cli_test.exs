@@ -211,6 +211,49 @@ defmodule FactoryCLITest do
     assert cli(again, ["show", "AS-991"]) =~ "Older work"
   end
 
+  test "colour is off when piped, dumb, or NO_COLOR is set", %{ctx: ctx} do
+    refute FactoryCLI.styled?(%{"TERM" => "xterm"}, false)
+    assert FactoryCLI.styled?(%{"TERM" => "xterm"}, true)
+    refute FactoryCLI.styled?(%{"TERM" => "dumb"}, true)
+    refute FactoryCLI.styled?(%{"TERM" => "xterm", "NO_COLOR" => ""}, true)
+    refute FactoryCLI.styled?(%{"TERM" => "xterm", "NO_COLOR" => "1"}, true)
+    assert FactoryCLI.color_enabled?(Map.put(ctx, :color, true))
+    refute FactoryCLI.color_enabled?(Map.put(ctx, :color, false))
+    assert FactoryCLI.paint("x", "32", false) == "x"
+    assert FactoryCLI.paint("x", "32", true) =~ "\e[32mx\e[0m"
+    assert FactoryCLI.colored_state("failed", false) == "failed"
+    assert FactoryCLI.colored_state("running", true) =~ "\e[36mrunning\e[0m"
+    assert FactoryCLI.section_header("Service", false) == "## Service"
+  end
+
+  test "progress bars and aligned tables keep plain text", %{ctx: ctx} do
+    assert FactoryCLI.progress_bar(0) == "░░░░░░░░░░░░░░░░░░░░ 0%"
+    assert FactoryCLI.progress_bar(50) == "██████████░░░░░░░░░░ 50%"
+    assert FactoryCLI.progress_bar(150) == "████████████████████ 100%"
+    assert FactoryCLI.progress_bar(-5) == "░░░░░░░░░░░░░░░░░░░░ 0%"
+
+    table =
+      FactoryCLI.aligned_table([
+        {"AS-1", "Short", "running"},
+        {"AS-22", "Longer title", "failed"}
+      ])
+
+    assert table =~ "ISSUE"
+    assert table =~ ~r/AS-1\s+Short\s+running/
+    assert table =~ ~r/AS-22\s+Longer title\s+failed/
+    # Colour off: captured status output has no escape sequences.
+    refute cli(Map.put(ctx, :color, false), ["status"]) =~ "\e["
+    assert cli(Map.put(ctx, :color, false), ["status"]) =~ "## Service"
+    assert cli(Map.put(ctx, :color, false), ["status"]) =~ "## Usage"
+    assert cli(Map.put(ctx, :color, false), ["status"]) =~ "## Delivery"
+  end
+
+  test "spin runs the function and stays quiet when disabled" do
+    assert FactoryCLI.spin(false, "Working", fn -> :done end) == :done
+    out = capture_io(fn -> FactoryCLI.spin(false, "Working", fn -> IO.puts("inside") end) end)
+    assert out == "inside\n"
+  end
+
   test "commit messages follow the changed files" do
     assert FactoryCLI.default_message(
              "diff --git a/docs/A.md b/docs/A.md\n",
