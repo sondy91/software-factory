@@ -378,7 +378,16 @@ test("queue pages rank opted-in work by priority, age and stable ID without expo
       .sort(),
     ["AS-6", "AS-7", "AS-8"],
   );
-  assert.ok(rows.every((row) => Object.keys(row).length === 3));
+  assert.ok(
+    rows.every(
+      (row) =>
+        row.state &&
+        !("description" in row) &&
+        Object.keys(row).every((key) =>
+          ["id", "issue", "reasons", "state", "labels", "title"].includes(key),
+        ),
+    ),
+  );
   await assert.rejects(queueCandidates(token, reply([])), /pagination/);
 });
 

@@ -22,19 +22,43 @@ flowchart LR
 
 ## Operate
 
-| Task                                 | Command                           |
-| ------------------------------------ | --------------------------------- |
-| See the current state                | `factory status`                  |
-| Find setup problems                  | `factory doctor`                  |
-| Stop or start pickup                 | `factory pause`, `factory resume` |
-| Clear a held queue                   | `factory release`                 |
-| Try an unpublished issue again       | `factory retry AS-123`            |
-| Publish or continue delivery by hand | `factory publish AS-123`          |
-| List models and cloud usage          | `factory models`                  |
+| Task                                   | Command                           |
+| -------------------------------------- | --------------------------------- |
+| See the current state                  | `factory status`                  |
+| Find setup problems                    | `factory doctor`                  |
+| Stop or start pickup                   | `factory pause`, `factory resume` |
+| Clear a held queue                     | `factory release`                 |
+| Try an unpublished issue again         | `factory retry AS-123`            |
+| Adopt or re-publish an interrupted run | `factory adopt AS-123`            |
+| Publish or continue delivery by hand   | `factory publish AS-123`          |
+| List models and cloud usage            | `factory models`                  |
 
 `factory` shows each issue's title beside its identifier. `factory doctor` marks exhausted or unknown cloud usage as `WARN` and shows the share left. Warnings do not fail the command.
 
 `factory publish` shows the reviewed diff, then runs `npm run qa` without `FACTORY_AUTO_DELIVER`, the Linear key, or the factory Codex home. A passing check prints one result line. A failing check prints the failing tests and does not create the commit.
+
+## Reconciling interrupted runs
+
+`factory resume` only unpauses automatic pickup, which dispatches Todo
+issues. It then prints a report-only reconciliation sweep over factory-owned
+runs (`queue/dispatches/<uuid>`, `queue/runs/<run>/work`, recorded
+`run.json` and `base_sha`). The sweep classifies each run as `adopt`,
+`republish`, `requeue`, `parked`, `retireable`, or `needs_decision` and
+starts no worker. `factory status` and `factory queue` show the same
+unreconciled entries, including In Progress issues.
+
+`factory adopt AS-123` handles one run explicitly. Adoption requires the
+issue to still be In Progress, Austin-owned, labelled `factory-run`, and
+unblocked, with no live claim, active dispatch, `.controller-lock`, or busy
+processes. It re-acquires the exclusive claim before any mutation, stays
+In Progress (no Todo bounce), writes `checkpoint.json` in the preserved
+workspace, and starts a new worker there with model, usage, and fallback
+routing identical to a fresh dispatch. A run with an open or merged PR, or
+with `commit.json`, `delivery.json`, or `continuation.json`, is not adopted
+as new work: a recorded commit or surviving `factory-eval/<uuid>` branch is
+re-published from existing evidence without a fresh worker, otherwise the
+run is parked. A dirty tree against a moved `main` base is parked or
+requeued fresh-clean; the sweep never auto-rebases it.
 
 `factory release` refuses while any process from the run is alive. If it reports a leftover claim, confirm the worker is gone and run `factory release --stale-claim`.
 

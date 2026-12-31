@@ -688,6 +688,34 @@ export async function finstrelTargetPreflight(
   };
 }
 
+export async function adoptionLookup(identifier, token, request = fetch) {
+  if (!/^AS-[0-9]+$/.test(identifier ?? ""))
+    throw new Error("Pass an issue identifier like AS-123.");
+  const { issue } = await linear(
+    `query FactoryAdoptionLookup($id: String!) { issue(id: $id) { ${DETAILS} url project { id } team { id } } }`,
+    { id: identifier },
+    token,
+    request,
+    "Linear did not return a usable issue lookup.",
+  );
+  if (
+    !UUID.test(issue?.id ?? "") ||
+    issue.identifier !== identifier ||
+    issue.project?.id !== PROJECT_ID
+  )
+    throw new Error("The selected issue was not found in the Software Factory project.");
+  return {
+    id: issue.id,
+    issue: issue.identifier,
+    title: issue.title,
+    state: issue.state?.name,
+    assignee: issue.assignee?.id ?? null,
+    labels: (completeNodes(issue.labels) ?? []).map((label) => label.name),
+    blocked: blocked(issue),
+    description: typeof issue.description === "string" ? issue.description : "",
+  };
+}
+
 export async function lookup(identifier, token, request = fetch) {
   if (!/^AS-[0-9]+$/.test(identifier ?? ""))
     throw new Error("Pass an issue identifier like AS-123.");
@@ -792,6 +820,7 @@ export async function queueCandidates(token, request = fetch) {
       rows.push({
         id: issue.id,
         issue: issue.identifier,
+        state: issue.state?.name,
         title: issue.title,
         reasons,
         labels: issueModels(issue),
@@ -807,10 +836,11 @@ export async function queueCandidates(token, request = fetch) {
             a.created - b.created ||
             a.id.localeCompare(b.id),
         )
-        .map(({ id, issue, title, reasons, labels }) => ({
+        .map(({ id, issue, title, reasons, labels, state }) => ({
           id,
           issue,
           reasons,
+          ...(typeof state === "string" && state ? { state } : {}),
           ...(labels.length ? { labels } : {}),
           ...(typeof title === "string" && title.trim() ? { title } : {}),
         }));
@@ -931,6 +961,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           description: issue.description,
         }),
       );
+    } else if (value === "--adoption" && mode && extra.length === 0) {
+      console.log(JSON.stringify(await adoptionLookup(mode, process.env.LINEAR_API_KEY)));
     } else if (value === "--lookup" && mode && extra.length === 0) {
       console.log(JSON.stringify(await lookup(mode, process.env.LINEAR_API_KEY)));
     } else if (value === "--titles" && mode) {

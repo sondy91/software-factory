@@ -45,7 +45,7 @@ defmodule FactoryCLITest do
 
   test "every subcommand supports --help with purpose, arguments, and flags", %{ctx: ctx} do
     for command <-
-          ~w(status doctor queue check run runs show logs publish retry release pause resume models help) do
+          ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models help) do
       help = cli(ctx, [command, "--help"])
       assert help =~ "Usage: factory #{command}", command
       assert help =~ "Purpose:", command
@@ -60,6 +60,7 @@ defmodule FactoryCLITest do
     assert cli(ctx, ["models", "trial", "--help"]) =~ "Usage: factory models trial"
     assert cli(ctx, ["models", "--help"]) =~ "Usage: factory models"
     assert cli(ctx, ["release", "--help"]) =~ "--stale-claim"
+    assert cli(ctx, ["adopt", "--help"]) =~ "checkpoint"
     assert cli(ctx, ["publish", "--help"]) =~ "--message"
     refute File.exists?(Path.join(ctx.service, "paused"))
   end

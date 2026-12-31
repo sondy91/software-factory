@@ -107,4 +107,156 @@ defmodule FactoryQueueTest do
       FactoryQueue.run_once!(root, "/upstream", fn -> flunk("unreconciled poll") end)
     end
   end
+
+  defp fixture(root, opts \\ []) do
+    run = Path.join([root, "runs", "AS-999-#{opts[:suffix] || "0123456789abcdef"}"])
+    dispatch = Path.join([root, "dispatches", @id])
+    File.mkdir_p!(dispatch)
+    File.mkdir_p!(Path.join([run, "work", "AS-999"]))
+
+    FactoryOps.write!(Path.join(dispatch, "intent.json"), %{
+      "issue_id" => @id,
+      "issue" => "AS-999",
+      "run" => run,
+      "started_at" => "2026-01-01T00:00:00Z"
+    })
+
+    FactoryOps.write!(Path.join(dispatch, "outcome.json"), %{
+      "status" => opts[:outcome] || "needs_attention"
+    })
+
+    FactoryOps.write!(Path.join(run, "run.json"), %{
+      "base_sha" => opts[:base] || "base-sha",
+      "workspace" => Path.join([run, "work", "AS-999"])
+    })
+
+    if opts[:commit],
+      do: FactoryOps.write!(Path.join(run, "commit.json"), %{"commit" => "abc123"})
+
+    if opts[:failure],
+      do: FactoryOps.write!(Path.join(run, "failure.json"), %{"message" => "boom"})
+
+    run
+  end
+
+  defp snapshot,
+    do: %{
+      "id" => @id,
+      "issue" => "AS-999",
+      "state" => "In Progress",
+      "assignee" => "5d1cde63-c19f-4de7-b168-031ea547bee4",
+      "labels" => ["factory-run"],
+      "blocked" => false,
+      "description" => "Do it.\n\n## Acceptance criteria\n- It works."
+    }
+
+  defp clean_opts(
+         _run,
+         git \\ %{
+           "exists" => true,
+           "status" => "",
+           "diff" => "",
+           "head" => "head-sha",
+           "commits" => ["head-sha"],
+           "base_sha" => "base-sha"
+         }
+       ),
+       do: [
+         inspect: fn _, _ -> [] end,
+         pr_state: fn _ -> :none end,
+         branch_exists: fn _ -> false end,
+         remote_base: fn -> "base-sha" end,
+         issue: snapshot(),
+         git: fn _, _ -> git end
+       ]
+
+  test "sweep adopts a committed clean run and adopt! hands a checkpoint to a new worker", %{
+    root: root
+  } do
+    run = fixture(root)
+    assert [%{"classification" => "adopt"}] = FactoryQueue.sweep(root, clean_opts(run))
+
+    owner = self()
+    acquire = fn _root, id, work -> send(owner, {:acquired, id, work}) end
+
+    launch = fn opts ->
+      assert opts.adopted and opts.root == run and
+               opts.checkpoint == Path.join(run, "checkpoint.json")
+
+      checkpoint = JSON.decode!(File.read!(opts.checkpoint))
+      assert checkpoint["base_sha"] == "base-sha"
+      assert checkpoint["acceptance_criteria"] =~ "It works."
+      assert checkpoint["local_commits"] == ["head-sha"]
+      assert checkpoint["last_outcome"] == "needs_attention"
+      :ok
+    end
+
+    assert {:adopted, "AS-999", ^run, _} =
+             FactoryQueue.adopt!(
+               root,
+               "AS-999",
+               clean_opts(run) ++ [acquire_claim: acquire, launch: launch]
+             )
+
+    assert_received {:acquired, @id, _}
+  end
+
+  test "sweep refuses a live-claim run", %{root: root} do
+    run = fixture(root)
+    File.mkdir_p!(claim = Path.join([Path.dirname(root), "claims", @id]))
+    on_exit(fn -> File.rm_rf!(claim) end)
+
+    assert [%{"classification" => "needs_decision", "reason" => reason}] =
+             FactoryQueue.sweep(root, clean_opts(run))
+
+    assert reason =~ "claim"
+  end
+
+  test "sweep refuses a dirty run against a moved base and never requeues it", %{root: root} do
+    run = fixture(root)
+
+    git = %{
+      "exists" => true,
+      "status" => " M docs/A.md",
+      "diff" => "diff",
+      "head" => "head-sha",
+      "commits" => [],
+      "base_sha" => "base-sha"
+    }
+
+    opts = Keyword.put(clean_opts(run, git), :remote_base, fn -> "moved-sha" end)
+
+    assert [%{"classification" => "needs_decision", "reason" => reason}] =
+             FactoryQueue.sweep(root, opts)
+
+    assert reason =~ "moved main base"
+  end
+
+  test "re-publishing a committed run reuses evidence without a fresh worker", %{root: root} do
+    run = fixture(root, commit: true)
+    opts = clean_opts(run) ++ [pr_state: fn _ -> :closed end, branch_exists: fn _ -> true end]
+    assert [%{"classification" => "republish"}] = FactoryQueue.sweep(root, opts)
+
+    assert {:republished, "AS-999", ^run, %{"commit" => "abc123", "fresh_worker" => false}} =
+             FactoryQueue.republish!(root, "AS-999", opts)
+
+    assert File.regular?(Path.join(run, "republish.json"))
+  end
+
+  test "sweep requeues an untouched run and parks delivery-started runs", %{root: root} do
+    run = fixture(root)
+
+    git = %{
+      "exists" => true,
+      "status" => "",
+      "diff" => "",
+      "head" => "base-sha",
+      "commits" => [],
+      "base_sha" => "base-sha"
+    }
+
+    assert [%{"classification" => "requeue"}] = FactoryQueue.sweep(root, clean_opts(run, git))
+    FactoryOps.write!(Path.join(run, "delivery.json"), %{"step" => "screen"})
+    assert [%{"classification" => "parked"}] = FactoryQueue.sweep(root, clean_opts(run, git))
+  end
 end

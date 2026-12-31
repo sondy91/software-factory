@@ -69,3 +69,20 @@ The local queue verifies eligibility and records In Progress from the host after
 A worker's `ready` report hands the candidate to the operator or, with unattended delivery enabled under [ADR 0007](decisions/0007-unattended-delivery.md), to the controller. In both cases follow the [independent review procedure](INDEPENDENT-REVIEW.md). Under [ADR 0010](decisions/0010-automatic-repair.md) the controller may repair findings for up to three review rounds and create one follow-up issue in Backlog, assigned to Austin and without `factory-run`. Keep drafts In Progress until review passes, checks pass and the PR is promoted.
 
 The queue polls only this project and dispatches only issues carrying the `factory-run` opt-in label.
+
+## Reconciling interrupted runs
+
+Automatic pickup never rediscovers In Progress issues. `factory resume`
+unpauses polling and prints a report-only sweep of factory-owned dispatch
+records, run workspaces, and remote `factory-eval/<uuid>` branches. The
+sweep classifies interrupted runs as adopt, re-publish, requeue, parked,
+retireable, or needs-operator-decision. Only `factory adopt AS-###`
+mutates state: it verifies the issue is still In Progress, Austin-owned,
+`factory-run`, and unblocked; re-acquires the exclusive claim before any
+mutation; stays In Progress; and starts a new worker in the preserved
+workspace with a checkpoint of acceptance criteria, base SHA, git status
+and diff, last outcome or failure, and local commits. Runs with an open or
+merged PR, or with `commit.json`, `delivery.json`, or `continuation.json`,
+take the re-publish or parked path, not adoption. Dirty trees against a
+moved main base are parked or requeued fresh-clean, never auto-rebased.
+Ambiguous, dirty, or live runs are reported, never touched.

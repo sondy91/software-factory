@@ -31,6 +31,10 @@ factory logs AS-123   # what the worker did
 
 You get a macOS notification when a run finishes, parks, or holds the queue.
 
+`factory status` and `factory queue` also report In Progress issues and
+unreconciled runs (closed-unmerged PRs with surviving branches, parked or
+failed runs with workspaces) instead of only "Nothing is ready to run".
+
 ## 3. Handle the outcome
 
 | You see                           | Do this                                                                                                                                                                                 |
@@ -53,8 +57,21 @@ You get a macOS notification when a run finishes, parks, or holds the queue.
 
 ```sh
 factory pause    # a run in progress still finishes
-factory resume
+factory resume   # unpauses polling, then prints a report-only reconciliation sweep
 ```
+
+`factory resume` pickup is not the same as reconciling interrupted work:
+automatic pickup still dispatches only Todo issues. The sweep classifies
+interrupted factory-owned runs as adopt, re-publish, requeue, parked,
+retireable, or needs-decision, and starts no worker. Run
+`factory adopt AS-123` for an adoptable run: it stays In Progress, re-acquires
+the claim, writes a checkpoint (acceptance criteria, base SHA, git status and
+diff, last outcome, local commits) in the preserved `queue/runs` workspace,
+and starts a new worker there, routing model and fallback exactly like a
+fresh dispatch. A closed-PR run with a surviving `factory-eval/<uuid>`
+branch is re-published from the recorded commit without a fresh worker.
+Live, dirty-against-a-moved-main, or delivery-started runs need an operator
+decision; the sweep never auto-rebases a dirty tree.
 
 ## Good to know
 

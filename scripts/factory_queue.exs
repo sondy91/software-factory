@@ -580,6 +580,492 @@ defmodule FactoryQueue do
     end)
   end
 
+  # --- Reconciliation of interrupted runs ---
+
+  @owner_id "5d1cde63-c19f-4de7-b168-031ea547bee4"
+
+  def pr_state(id, opts \\ []) do
+    if fun = Keyword.get(opts, :pr_state), do: fun.(id), else: live_pr_state(id)
+  end
+
+  defp live_pr_state(id) do
+    case System.cmd(
+           "gh",
+           [
+             "pr",
+             "list",
+             "--repo",
+             @repo,
+             "--head",
+             "factory-eval/#{id}",
+             "--state",
+             "all",
+             "--limit",
+             "1",
+             "--json",
+             "state,mergedAt"
+           ],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} ->
+        case JSON.decode(out) do
+          {:ok, [%{"mergedAt" => merged} | _]} when is_binary(merged) and merged != "" -> :merged
+          {:ok, [%{"state" => "OPEN"} | _]} -> :open
+          {:ok, [%{} | _]} -> :closed
+          {:ok, []} -> :none
+          _ -> :unknown
+        end
+
+      _ ->
+        :unknown
+    end
+  end
+
+  def branch_exists?(id, opts \\ []) do
+    if fun = Keyword.get(opts, :branch_exists), do: fun.(id), else: live_branch_exists?(id)
+  end
+
+  defp live_branch_exists?(id) do
+    case System.cmd(
+           "git",
+           [
+             "ls-remote",
+             "--refs",
+             "git@github.com:#{@repo}.git",
+             "refs/heads/factory-eval/#{id}"
+           ],
+           stderr_to_stdout: true
+         ) do
+      {refs, 0} -> String.trim(refs) != ""
+      _ -> false
+    end
+  end
+
+  def remote_base_sha(opts \\ []) do
+    if fun = Keyword.get(opts, :remote_base), do: fun.(), else: live_remote_base_sha()
+  end
+
+  defp live_remote_base_sha do
+    case System.cmd(
+           "git",
+           ["ls-remote", "--refs", "git@github.com:#{@repo}.git", "refs/heads/main"],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} ->
+        case String.split(String.trim(out)) do
+          [sha, _] when byte_size(sha) == 40 -> sha
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def git_info(run, issue, opts \\ []) do
+    if fun = Keyword.get(opts, :git), do: fun.(run, issue), else: live_git_info(run, issue)
+  end
+
+  defp live_git_info(run, issue) do
+    state = FactoryOps.read(Path.join(run, "run.json")) || %{}
+    work = Path.join([run, "work", issue])
+
+    workspace =
+      cond do
+        is_binary(state["workspace"]) and File.dir?(state["workspace"]) -> state["workspace"]
+        File.dir?(work) -> work
+        true -> nil
+      end
+
+    if is_nil(workspace) do
+      %{
+        "exists" => false,
+        "status" => "",
+        "diff" => "",
+        "head" => nil,
+        "commits" => [],
+        "base_sha" => state["base_sha"]
+      }
+    else
+      git = fn args ->
+        case System.cmd("git", ["-C", workspace] ++ args, stderr_to_stdout: true) do
+          {out, 0} -> String.trim_trailing(out, "\n")
+          _ -> ""
+        end
+      end
+
+      head = git.(["rev-parse", "HEAD"])
+      base = state["base_sha"]
+
+      commits =
+        if is_binary(base) and base != "" do
+          git.(["log", "--format=%H", base <> "..HEAD"]) |> String.split("\n", trim: true)
+        else
+          []
+        end
+
+      %{
+        "exists" => true,
+        "status" => git.(["status", "--porcelain"]),
+        "diff" => String.slice(git.(["diff", "HEAD"]), 0, 20_000),
+        "head" => if(head == "", do: nil, else: head),
+        "commits" => commits,
+        "base_sha" => base
+      }
+    end
+  end
+
+  def issue_snapshot(id, opts \\ []) do
+    cond do
+      is_map(Keyword.get(opts, :issue)) -> Keyword.get(opts, :issue)
+      is_function(Keyword.get(opts, :issue), 1) -> Keyword.get(opts, :issue).(id)
+      is_map(Keyword.get(opts, :issues)) -> Keyword.get(opts, :issues)[id]
+      is_function(Keyword.get(opts, :issues), 1) -> Keyword.get(opts, :issues).(id)
+      true -> live_issue_snapshot(id)
+    end
+  end
+
+  defp live_issue_snapshot(issue) do
+    case System.cmd(
+           "node",
+           [Path.join(__DIR__, "factory-preflight.mjs"), "--adoption", issue],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} ->
+        case JSON.decode(out) do
+          {:ok, %{} = snapshot} -> snapshot
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def adoption_reasons(snapshot, issue) do
+    cond do
+      not is_map(snapshot) ->
+        ["Issue state could not be verified."]
+
+      snapshot["issue"] not in [nil, issue] or snapshot["id"] in [nil, ""] ->
+        ["Issue identity does not match the run."]
+
+      snapshot["state"] != "In Progress" ->
+        ["Issue is not In Progress."]
+
+      snapshot["assignee"] != @owner_id ->
+        ["Issue is not assigned to Austin Sonderman."]
+
+      not is_list(snapshot["labels"]) or
+          not Enum.any?(snapshot["labels"], fn label ->
+            String.downcase(to_string(label)) == "factory-run"
+          end) ->
+        ["Issue lacks the factory-run label."]
+
+      snapshot["blocked"] == true ->
+        ["Issue is blocked."]
+
+      not is_binary(snapshot["description"]) or String.trim(snapshot["description"]) == "" ->
+        ["Issue has no description."]
+
+      true ->
+        []
+    end
+  end
+
+  def sweep(root, opts \\ []) do
+    base_inspect = Keyword.get(opts, :inspect, &busy_processes/2)
+
+    inspect = fn run, pid ->
+      try do
+        base_inspect.(run, pid)
+      rescue
+        _ -> ["process inspection failed"]
+      end
+    end
+
+    entries = Enum.map(dispatches(root), &classify(root, &1, opts, inspect))
+
+    known = MapSet.new(entries, & &1["run"])
+
+    orphans =
+      case File.ls(Path.join(root, "runs")) do
+        {:ok, names} ->
+          for name <- names,
+              Regex.match?(~r/\AAS-[0-9]+-[a-f0-9]{16}\z/, name),
+              run = Path.join([root, "runs", name]),
+              not MapSet.member?(known, run),
+              do: %{
+                "issue" => name |> String.split("-") |> Enum.take(2) |> Enum.join("-"),
+                "id" => nil,
+                "run" => run,
+                "status" => "unknown",
+                "classification" => "needs_decision",
+                "reason" => "Run workspace has no dispatch record."
+              }
+
+        _ ->
+          []
+      end
+
+    entries ++ orphans
+  end
+
+  def resume_sweep(root, opts \\ []) do
+    entries = sweep(root, opts)
+    FactoryOps.write!(Path.join(root, "reconcile-report.json"), %{"entries" => entries})
+    entries
+  end
+
+  defp classify(root, dispatch, opts, inspect) do
+    remote_base = remote_base_sha(opts)
+    %{"issue_id" => id, "issue" => issue, "run" => run} = dispatch
+
+    entry = %{
+      "issue" => issue,
+      "id" => id,
+      "run" => run,
+      "status" => dispatch["status"] || "unknown"
+    }
+
+    work = Path.join([run, "work"])
+    has = fn name -> occupied?(Path.join(run, name)) end
+    pr = pr_state(id, opts)
+    info = if File.dir?(run), do: git_info(run, issue, opts), else: %{"exists" => false}
+
+    {classification, reason} =
+      cond do
+        occupied?(active_path(root)) ->
+          {"needs_decision", "The queue is held."}
+
+        pr in [:open, :merged] ->
+          {"parked", "A pull request is #{pr}."}
+
+        has.("delivery.json") ->
+          {"parked", "Delivery already started."}
+
+        has.("commit.json") ->
+          {"republish", "A recorded commit can be re-published without a fresh worker."}
+
+        has.("continuation.json") ->
+          {"parked", "A continuation record already exists."}
+
+        pr == :closed and branch_exists?(id, opts) ->
+          {"republish", "Closed pull request with a surviving factory-eval branch."}
+
+        pr == :unknown ->
+          {"needs_decision", "Pull request state could not be verified."}
+
+        occupied?(claim_path(root, id)) or occupied?(Path.join(work, ".controller-lock")) ->
+          {"needs_decision", "A claim or controller lock is present."}
+
+        inspect.(run, nil) != [] ->
+          {"needs_decision", "Processes are still active for the run."}
+
+        adoption_reasons(issue_snapshot(id, opts), issue) != [] ->
+          {"needs_decision", Enum.join(adoption_reasons(issue_snapshot(id, opts), issue), " ")}
+
+        not info["exists"] ->
+          {"retireable", "No workspace remains and no branch or commit was recorded."}
+
+        info["status"] != "" and is_binary(info["base_sha"]) and is_binary(remote_base) and
+            remote_base != info["base_sha"] ->
+          {"needs_decision", "Dirty tree against a moved main base; never auto-rebase."}
+
+        info["status"] == "" and info["commits"] == [] ->
+          {"requeue", "No local work remains; safe to requeue to Todo."}
+
+        true ->
+          {"adopt", "Preserved workspace with local work and no live claim."}
+      end
+
+    Map.merge(entry, %{
+      "classification" => classification,
+      "reason" => reason,
+      "pr" => to_string(pr),
+      "dirty" => info["status"] not in [nil, ""],
+      "commits" => info["commits"] || [],
+      "base_sha" => info["base_sha"]
+    })
+  end
+
+  def adopt!(root, issue, opts \\ []) do
+    dispatch =
+      Enum.find(dispatches(root), &(&1["issue"] == issue)) ||
+        raise("#{issue} has no previous attempt.")
+
+    %{"issue_id" => id, "run" => run} = dispatch
+    entry = Enum.find(sweep(root, opts), &(&1["issue"] == issue and &1["run"] == run))
+
+    if entry["classification"] != "adopt",
+      do: raise("#{issue} is #{entry["classification"]}: #{entry["reason"]}")
+
+    snapshot = issue_snapshot(id, opts)
+    info = git_info(run, issue, opts)
+    work = Path.join([run, "work"])
+
+    acquire = Keyword.get(opts, :acquire_claim, &acquire_claim!/3)
+    acquire.(root, id, work)
+
+    checkpoint = %{
+      "issue" => issue,
+      "issue_id" => id,
+      "run" => run,
+      "base_sha" => info["base_sha"],
+      "acceptance_criteria" => acceptance_criteria(snapshot),
+      "git_status" => info["status"] || "",
+      "diff" => info["diff"] || "",
+      "head" => info["head"],
+      "local_commits" => info["commits"] || [],
+      "last_outcome" => dispatch["status"] || "unknown",
+      "failure" => dispatch["failure"],
+      "adopted_at" => DateTime.utc_now() |> DateTime.to_iso8601()
+    }
+
+    checkpoint_path = Path.join(run, "checkpoint.json")
+    FactoryOps.write!(checkpoint_path, checkpoint)
+
+    FactoryOps.write!(Path.join([root, "dispatches", id, "adopted.json"]), %{
+      "checkpoint" => checkpoint_path,
+      "adopted_at" => checkpoint["adopted_at"]
+    })
+
+    row =
+      if Keyword.has_key?(opts, :row),
+        do: route(root, [Keyword.get(opts, :row)], opts) |> List.first(),
+        else: nil
+
+    launch_opts = %{
+      issue_id: id,
+      issue: issue,
+      issue_url: @issue_url <> issue,
+      repo: @repo,
+      base: "main",
+      upstream: Keyword.get(opts, :upstream),
+      root: run,
+      work: work,
+      workspace: (FactoryOps.read(Path.join(run, "run.json")) || %{})["workspace"],
+      checkpoint: checkpoint_path,
+      adopted: true,
+      timeout: 900
+    }
+
+    launch_opts =
+      cond do
+        row && row["local"] ->
+          Map.merge(launch_opts, %{local: row["local"], timeout: FactoryModels.timeout()})
+
+        row && row["cloud"] ->
+          Map.merge(launch_opts, %{cloud: row["cloud"], timeout: row["cloud"]["timeout"] || 900})
+
+        true ->
+          launch_opts
+      end
+
+    launch_opts =
+      if row && row["fallback"],
+        do: Map.put(launch_opts, :fallback, row["fallback"]),
+        else: launch_opts
+
+    launch = Keyword.get(opts, :launch, &adopt_launch!/1)
+    launch.(launch_opts)
+    {:adopted, issue, run, checkpoint_path}
+  end
+
+  defp acceptance_criteria(nil), do: ""
+
+  defp acceptance_criteria(%{"description" => description}) when is_binary(description) do
+    case String.split(description, "## Acceptance criteria", parts: 2) do
+      [_, rest] -> String.slice(rest, 0, 8_000)
+      _ -> String.slice(description, 0, 8_000)
+    end
+  end
+
+  defp acceptance_criteria(_), do: ""
+
+  defp acquire_claim!(root, id, work) do
+    claim = claim_path(root, id)
+    File.mkdir_p!(Path.dirname(claim))
+
+    case File.mkdir(claim) do
+      :ok ->
+        File.write!(Path.join(claim, "launcher-pid"), "#{System.pid()}\n")
+        File.write!(Path.join(claim, "work-root"), "#{work}\n")
+        :ok
+
+      {:error, :eexist} ->
+        raise("Issue already claimed")
+
+      {:error, reason} ->
+        raise("Cannot acquire claim: #{reason}")
+    end
+  end
+
+  def adopt_launch!(opts) do
+    unless is_binary(opts[:upstream]) and File.dir?(opts[:upstream]),
+      do: raise("Adoption needs the pinned Symphony checkout path.")
+
+    state = FactoryOps.read(Path.join(opts[:root], "run.json")) || %{}
+
+    unless is_binary(state["scratch"]) and File.dir?(state["scratch"]),
+      do: raise("Adopted run has no preserved scratch checkout.")
+
+    # The worker script re-acquires the claim itself; release the pre-claim first.
+    claim = claim_path(Path.dirname(Path.dirname(opts[:root])), opts[:issue_id])
+    if File.dir?(claim), do: File.rm_rf!(claim)
+    ack = "--i-understand-that-this-will-be-running-without-the-usual-guardrails"
+
+    case System.cmd(
+           "bash",
+           [
+             Path.join(__DIR__, "run-symphony-eval.sh"),
+             opts[:upstream],
+             state["scratch"],
+             opts[:work],
+             opts[:issue_id],
+             ack,
+             "--queue-mode"
+           ],
+           stderr_to_stdout: true
+         ) do
+      {_, 0} -> :ok
+      {out, _} -> raise("Adopted worker failed: #{String.trim(out)}")
+    end
+  end
+
+  def republish!(root, issue, opts \\ []) do
+    dispatch =
+      Enum.find(dispatches(root), &(&1["issue"] == issue)) ||
+        raise("#{issue} has no previous attempt.")
+
+    %{"issue_id" => id, "run" => run} = dispatch
+    entry = Enum.find(sweep(root, opts), &(&1["issue"] == issue and &1["run"] == run))
+
+    if entry["classification"] != "republish",
+      do: raise("#{issue} is #{entry["classification"]}: #{entry["reason"]}")
+
+    commit_record = FactoryOps.read(Path.join(run, "commit.json")) || %{}
+    commit = commit_record["commit"] || git_info(run, issue, opts)["head"]
+
+    unless branch_exists?(id, opts) or is_binary(commit),
+      do: raise("#{issue} has no surviving branch or recorded commit to re-publish.")
+
+    record = %{
+      "issue" => issue,
+      "issue_id" => id,
+      "run" => run,
+      "branch" => "factory-eval/#{id}",
+      "commit" => commit,
+      "pr" => entry["pr"],
+      "commit_record" => commit_record,
+      "republished_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "fresh_worker" => false
+    }
+
+    FactoryOps.write!(Path.join(run, "republish.json"), record)
+    {:republished, issue, run, record}
+  end
+
   # --- Operator recovery ---
 
   def dispatches(root) do

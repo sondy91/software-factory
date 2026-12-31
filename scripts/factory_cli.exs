@@ -23,6 +23,7 @@ defmodule FactoryCLI do
     logs AS-123         Controller and worker logs
     publish AS-123      Review, commit, and open a draft PR
     retry AS-123        Allow one more attempt
+    adopt AS-123        Adopt an interrupted In Progress run in its preserved workspace
     release             Clear a held queue
     pause | resume      Stop or start automatic pickup
     models              Models, cloud usage, and the local fallback
@@ -41,7 +42,7 @@ defmodule FactoryCLI do
   successfully, and performs no factory actions.
   """
 
-  @commands ~w(status doctor queue check run runs show logs publish retry release pause resume models help)
+  @commands ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models help)
 
   @command_help %{
     "status" => """
@@ -135,6 +136,19 @@ defmodule FactoryCLI do
     Note: A retried issue starts on a later automatic poll, not immediately.
       Use factory run AS-123 to start it now.
     """,
+    "adopt" => """
+    Usage: factory adopt AS-123 [--help]
+
+    Purpose: Adopt an interrupted In Progress run in its preserved
+      queue/runs workspace, or re-publish it from a surviving branch.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: Adoption stays In Progress, re-acquires the exclusive claim,
+      and writes a checkpoint before starting a new worker. Closed-PR
+      runs with surviving branches are re-published without a worker.
+      Live, dirty-against-moved-main, or delivery-started runs need an
+      operator decision instead.
+    """,
     "release" => """
     Usage: factory release [--stale-claim] [--help]
 
@@ -154,7 +168,9 @@ defmodule FactoryCLI do
     Usage: factory resume [--help]
 
     Purpose: Start automatic pickup again; the next poll runs within a
-      minute.
+      minute, then report a read-only reconciliation sweep for
+      interrupted runs. This does not dispatch duplicate workers;
+      use factory adopt AS-123 for an adoptable run.
     Arguments: none.
     Flags: --help, -h (show this help; no factory action is taken).
     """,
@@ -228,7 +244,7 @@ defmodule FactoryCLI do
        do: {:ok, ["models", "trial"]}
 
   defp help_topic([command, _argument, flag])
-       when flag in ["-h", "--help"] and command in ~w(check run show logs publish retry) do
+       when flag in ["-h", "--help"] and command in ~w(check run show logs publish retry adopt) do
     {:ok, [command]}
   end
 
@@ -246,6 +262,7 @@ defmodule FactoryCLI do
               ["logs"],
               ["publish"],
               ["retry"],
+              ["adopt"],
               ["release"],
               ["pause"],
               ["resume"],
@@ -305,6 +322,7 @@ defmodule FactoryCLI do
     end
 
     extra_status(ctx, titles)
+    reconcile_lines(ctx)
   end
 
   def dispatch(["doctor"], ctx) do
@@ -365,6 +383,14 @@ defmodule FactoryCLI do
       nil -> IO.puts("Nothing is ready to run.")
       row -> IO.puts("Next: #{FactoryOps.named(row["issue"], row["title"])}#{model_note(row)}")
     end
+
+    for row <- rows, row["state"] == "In Progress" do
+      IO.puts(
+        "  In Progress (automatic pickup only dispatches Todo): #{FactoryOps.named(row["issue"], row["title"])}"
+      )
+    end
+
+    reconcile_lines(ctx)
 
     titles = Map.new(rows, &{&1["issue"], &1["title"]})
 
@@ -550,6 +576,8 @@ defmodule FactoryCLI do
     else
       File.rm(flag)
       IO.puts("Resumed. The next poll is within a minute.")
+      IO.puts("Reconciliation sweep (report only; no workers started):")
+      reconcile_lines(ctx)
     end
   end
 
@@ -566,6 +594,47 @@ defmodule FactoryCLI do
     FactoryQueue.retry!(ctx.queue, valid!(issue))
     name = FactoryOps.named(issue, titles(ctx, runs)[issue])
     IO.puts("#{name} is back in Todo and will run on a later poll.")
+  end
+
+  def dispatch(["adopt", issue], ctx) do
+    valid!(issue)
+    creds!(ctx)
+
+    case preflight(["--adoption", issue]) do
+      {out, 0} ->
+        snapshot = JSON.decode!(out)
+
+        case FactoryQueue.sweep(ctx.queue, issue: snapshot) do
+          [%{"classification" => "republish"} | _] ->
+            {:republished, name, _run, _record} =
+              FactoryQueue.republish!(ctx.queue, issue, issue: snapshot)
+
+            IO.puts(
+              "#{name} re-published from its surviving branch or recorded commit; no fresh worker was started."
+            )
+
+          _ ->
+            row = %{
+              "id" => snapshot["id"],
+              "issue" => issue,
+              "reasons" => [],
+              "labels" =>
+                Enum.filter(snapshot["labels"] || [], &String.starts_with?(&1, "model-"))
+            }
+
+            upstream = ctx.config["symphony"] || raise("service.json has no symphony path")
+
+            {:adopted, name, _run, _checkpoint} =
+              FactoryQueue.adopt!(ctx.queue, issue, issue: snapshot, row: row, upstream: upstream)
+
+            IO.puts(
+              "#{name} adopted in its preserved workspace and handed a checkpoint to a new worker."
+            )
+        end
+
+      {out, _} ->
+        raise String.trim(out)
+    end
   end
 
   def dispatch(["publish", issue | rest], ctx) do
@@ -1183,6 +1252,31 @@ defmodule FactoryCLI do
       status == "needs_attention" -> "failed"
       true -> "in progress or interrupted"
     end
+  end
+
+  defp reconcile_lines(ctx) do
+    entries =
+      try do
+        FactoryQueue.sweep(ctx.queue)
+      rescue
+        _ -> []
+      end
+
+    for entry <- entries,
+        entry["classification"] in [
+          "adopt",
+          "republish",
+          "requeue",
+          "needs_decision",
+          "parked",
+          "retireable"
+        ] do
+      IO.puts(
+        "  Unreconciled #{entry["issue"]} (#{entry["classification"]}): #{entry["reason"]} Next: factory adopt #{entry["issue"]}"
+      )
+    end
+
+    :ok
   end
 
   defp held(ctx) do
