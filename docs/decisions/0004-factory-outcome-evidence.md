@@ -77,6 +77,6 @@ selected GitHub facts separately from the synthetic verified outcome. The
 candidate and merge as separate facts and preserve the unknown human decision.
 This is not a host-journal export or the durable reducer in AS-109.
 
-The [synthetic fixture set](../fixtures/factory-outcome-evidence.json) contains one verified outcome, the same outcome with a duplicate delivery, and a rejected worker self-report. The expected projection is explicit in each scenario. AS-109 can use these as reducer cases once the durable model is available.
+The [synthetic fixture set](../fixtures/factory-outcome-evidence.json) contains one verified outcome, the same outcome with a duplicate delivery, and a rejected worker self-report. The expected projection is explicit in each scenario. AS-109 implements these as reducer cases in [scripts/factory_quest.exs](../../scripts/factory_quest.exs), persisted through the durable run-state boundary; the [AS-109 trace](../evidence/AS-109-quest-trace.md) records that the real AS-104 outcome stays unverified for lack of a recorded human acceptance.
 
 Keep the first projection tied to one explicit factory outcome. AS-110 owns persistent logical worker profiles, and AS-112 owns any accomplishment ledger and the policy for displaying corrections.
