@@ -10,13 +10,14 @@ end
 
 defmodule FactoryCLI do
   @help """
-  Usage: factory <command>
+  Usage: factory <command> [arguments] [flags]
 
-    status              Service, queue, and latest run
+  Commands:
+    status              Service state, last poll, and latest run
     doctor              Check setup and credentials
     queue               Issues waiting to run
     check AS-123        Why an issue will or will not run
-    run AS-123          Run one issue now
+    run AS-123          Run one issue now, without waiting for automatic pickup
     runs                Recent runs
     show AS-123         Details of one run
     logs AS-123         Controller and worker logs
@@ -26,7 +27,164 @@ defmodule FactoryCLI do
     pause | resume      Stop or start automatic pickup
     models              Models, cloud usage, and the local fallback
     models trial [NAME] Qualify a reviewer
+    help [command]      Show this help, or help for one command
+
+  Examples:
+    factory status        Check whether the factory is polling, what it last
+                          did, and whether a worker is active.
+    factory run AS-123    Request an immediate run for one issue. This is
+                          distinct from automatic pickup, which polls about
+                          once a minute while the service is resumed.
+
+  Help: run "factory --help", "factory help", or "factory <command> --help".
+  Help works when the service is stopped or credentials are absent, exits
+  successfully, and performs no factory actions.
   """
+
+  @commands ~w(status doctor queue check run runs show logs publish retry release pause resume models help)
+
+  @command_help %{
+    "status" => """
+    Usage: factory status [--help]
+
+    Purpose: Show whether the factory is polling, what it last did, and
+      whether a worker is active.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+
+    When idle, status shows the service phase, the time of the last poll,
+      the latest run, and whether pickup is paused or the service is not
+      installed. When a worker is active, status shows the running issue
+      instead of an idle phase. A held queue is reported as HELD with the
+      next step (factory show, then factory release).
+    """,
+    "doctor" => """
+    Usage: factory doctor [--help]
+
+    Purpose: Check setup and credentials, including the service, Linear
+      key, Codex login, Symphony checkout, LaunchAgent, GitHub access, and
+      installed tools.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "queue" => """
+    Usage: factory queue [--help]
+
+    Purpose: Show which eligible issues are waiting to run, what would run
+      next, and why other issues are skipped.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: This only previews the queue. It does not start a run; automatic
+      pickup polls about once a minute, or use factory run AS-123 for one
+      issue immediately.
+    """,
+    "check" => """
+    Usage: factory check AS-123 [--help]
+
+    Purpose: Explain why one issue will or will not run.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "run" => """
+    Usage: factory run AS-123 [--help]
+
+    Purpose: Run one issue now. This is an immediate request for a specific
+      issue and does not wait for the next automatic poll.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: Automatic pickup polls about once a minute while the service is
+      resumed; factory run bypasses that wait for the named issue only.
+    """,
+    "runs" => """
+    Usage: factory runs [--help]
+
+    Purpose: List recent runs and their outcomes.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "show" => """
+    Usage: factory show AS-123 [--help]
+
+    Purpose: Show details and the next step for one run.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "logs" => """
+    Usage: factory logs AS-123 [--help]
+
+    Purpose: Show controller and worker logs for one run.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "publish" => """
+    Usage: factory publish AS-123 [--message TEXT] [--evidence TEXT] [--help]
+
+    Purpose: Review, commit, and open a draft PR for one finished run, or
+      continue delivery where it stopped.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --message TEXT (commit message), --evidence TEXT (evidence for
+      the PR), --help, -h (show this help; no factory action is taken).
+    """,
+    "retry" => """
+    Usage: factory retry AS-123 [--help]
+
+    Purpose: Allow one more attempt for an unpublished issue by returning
+      it to Todo.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: A retried issue starts on a later automatic poll, not immediately.
+      Use factory run AS-123 to start it now.
+    """,
+    "release" => """
+    Usage: factory release [--stale-claim] [--help]
+
+    Purpose: Clear a held queue so automatic pickup can resume.
+    Arguments: none.
+    Flags: --stale-claim (clear only a leftover claim from a stopped run),
+      --help, -h (show this help; no factory action is taken).
+    """,
+    "pause" => """
+    Usage: factory pause [--help]
+
+    Purpose: Stop automatic pickup. A run in progress finishes.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "resume" => """
+    Usage: factory resume [--help]
+
+    Purpose: Start automatic pickup again; the next poll runs within a
+      minute.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "models" => """
+    Usage: factory models [--help]
+           factory models trial [NAME] [--help]
+
+    Purpose: List models, cloud usage, and the local fallback.
+    Arguments: none for factory models; NAME (optional reviewer name) for
+      factory models trial.
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "models trial" => """
+    Usage: factory models trial [NAME] [--help]
+
+    Purpose: Qualify a reviewer by running the reviewer trial.
+    Arguments: NAME (optional reviewer name).
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "help" => """
+    Usage: factory help [command] [--help]
+
+    Purpose: Show built-in help. With a command name, show that command's
+      purpose, arguments, and flags.
+    Arguments: command (optional, like status or run).
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: Help works when the service is stopped or credentials are absent,
+      exits successfully, and performs no factory actions.
+    """
+  }
 
   def context do
     state = FactoryOps.state_root()
@@ -41,9 +199,66 @@ defmodule FactoryCLI do
   end
 
   def main([], _ctx), do: IO.write(@help)
-  def main([help], _ctx) when help in ["help", "-h", "--help"], do: IO.write(@help)
 
-  def main(["status"], ctx) do
+  def main([flag | rest], _ctx) when flag in ["help", "-h", "--help"] do
+    case Enum.reject(rest, &(&1 in ["-h", "--help"])) do
+      [] when flag == "help" and rest != [] -> IO.write(help_text(["help"]))
+      [] -> IO.write(@help)
+      topic -> IO.write(help_text(topic))
+    end
+  end
+
+  def main(args, ctx) do
+    case help_topic(args) do
+      {:ok, topic} -> IO.write(help_text(topic))
+      {:unknown, topic} -> raise("Unknown command #{topic}.\n\n" <> @help)
+      :none -> dispatch(args, ctx)
+    end
+  end
+
+  defp help_topic([command, flag]) when flag in ["-h", "--help"] or flag == "help" do
+    if command in @commands, do: {:ok, [command]}, else: {:unknown, command}
+  end
+
+  defp help_topic(["models", "trial", flag]) when flag in ["-h", "--help"] or flag == "help",
+    do: {:ok, ["models", "trial"]}
+
+  defp help_topic(["models", "trial", _name, flag])
+       when flag in ["-h", "--help"] or flag == "help",
+       do: {:ok, ["models", "trial"]}
+
+  defp help_topic([command, _argument, flag])
+       when flag in ["-h", "--help"] and command in ~w(check run show logs publish retry) do
+    {:ok, [command]}
+  end
+
+  defp help_topic(_args), do: :none
+
+  defp help_text(topic)
+       when topic in [
+              ["status"],
+              ["doctor"],
+              ["queue"],
+              ["check"],
+              ["run"],
+              ["runs"],
+              ["show"],
+              ["logs"],
+              ["publish"],
+              ["retry"],
+              ["release"],
+              ["pause"],
+              ["resume"],
+              ["models"],
+              ["models", "trial"],
+              ["help"]
+            ] do
+    @command_help[Enum.join(topic, " ")]
+  end
+
+  defp help_text([topic | _]), do: raise("Unknown command #{topic}.\n\n" <> @help)
+
+  def dispatch(["status"], ctx) do
     status = FactoryOps.read(Path.join(ctx.service, "status.json")) || %{}
     current = FactoryOps.read(Path.join(ctx.service, "current.json")) || %{}
     held = held(ctx)
@@ -92,7 +307,7 @@ defmodule FactoryCLI do
     extra_status(ctx, titles)
   end
 
-  def main(["doctor"], ctx) do
+  def dispatch(["doctor"], ctx) do
     config = ctx.config
     codex = config["codex_home"] || Path.join(System.user_home!(), ".software-factory/codex")
 
@@ -136,7 +351,7 @@ defmodule FactoryCLI do
     report(checks)
   end
 
-  def main(["queue"], ctx) do
+  def dispatch(["queue"], ctx) do
     creds!(ctx)
     rows = FactoryQueue.discover!()
     preview = FactoryQueue.preview(ctx.queue, rows)
@@ -163,7 +378,7 @@ defmodule FactoryCLI do
     :ok
   end
 
-  def main(["check", issue], ctx) do
+  def dispatch(["check", issue], ctx) do
     [found] = FactoryModels.annotate([lookup!(ctx, issue)], model_opts(ctx))
     IO.puts("#{found["issue"]}  #{found["title"]}  [#{found["state"]}]")
 
@@ -175,9 +390,9 @@ defmodule FactoryCLI do
     :ok
   end
 
-  def main(["run", issue], ctx), do: run(ctx, issue, true)
+  def dispatch(["run", issue], ctx), do: run(ctx, issue, true)
 
-  def main(["runs"], ctx) do
+  def dispatch(["runs"], ctx) do
     case FactoryQueue.dispatches(ctx.queue) do
       [] ->
         IO.puts("No runs yet.")
@@ -203,7 +418,7 @@ defmodule FactoryCLI do
     :ok
   end
 
-  def main(["show", issue], ctx) do
+  def dispatch(["show", issue], ctx) do
     run = find!(ctx, issue)
     dir = run["run"]
     state = FactoryOps.read(Path.join(dir, "run.json")) || %{}
@@ -262,7 +477,7 @@ defmodule FactoryCLI do
     extra_show(dir)
   end
 
-  def main(["logs", issue], ctx) do
+  def dispatch(["logs", issue], ctx) do
     dir = find!(ctx, issue)["run"]
     state = FactoryOps.read(Path.join(dir, "run.json")) || %{}
     outcome = FactoryOps.read(Path.join([dir, "work", ".factory-outcome.json"])) || %{}
@@ -317,7 +532,7 @@ defmodule FactoryCLI do
     :ok
   end
 
-  def main([mode], ctx) when mode in ["pause", "resume"] do
+  def dispatch([mode], ctx) when mode in ["pause", "resume"] do
     unless File.dir?(ctx.service), do: raise("The service is not installed.")
     flag = Path.join(ctx.service, "paused")
 
@@ -330,14 +545,14 @@ defmodule FactoryCLI do
     end
   end
 
-  def main(["release" | flags], ctx) when flags in [[], ["--stale-claim"]] do
+  def dispatch(["release" | flags], ctx) when flags in [[], ["--stale-claim"]] do
     name = FactoryOps.named((held(ctx) || %{})["issue"], (held(ctx) || %{})["title"])
     {issue, archive} = FactoryQueue.release!(ctx.queue, stale_claim: flags != [])
     IO.puts("Released the hold on #{name || issue}. Archived at #{archive}")
     IO.puts("To try again: factory retry #{issue}")
   end
 
-  def main(["retry", issue], ctx) do
+  def dispatch(["retry", issue], ctx) do
     creds!(ctx)
     runs = Enum.filter(FactoryQueue.dispatches(ctx.queue), &(&1["issue"] == issue))
     FactoryQueue.retry!(ctx.queue, valid!(issue))
@@ -345,7 +560,7 @@ defmodule FactoryCLI do
     IO.puts("#{name} is back in Todo and will run on a later poll.")
   end
 
-  def main(["publish", issue | rest], ctx) do
+  def dispatch(["publish", issue | rest], ctx) do
     opts =
       case OptionParser.parse(rest, strict: [message: :string, evidence: :string]) do
         {opts, [], []} -> opts
@@ -357,7 +572,7 @@ defmodule FactoryCLI do
     publish(ctx, run, opts)
   end
 
-  def main(["models"], ctx) do
+  def dispatch(["models"], ctx) do
     opts = model_opts(ctx)
     %{models: models} = config = FactoryModels.load!(opts[:path])
     available = if models != %{}, do: FactoryModels.installed(opts[:get]) || %{}
@@ -378,14 +593,14 @@ defmodule FactoryCLI do
     IO.puts("Reviewer: #{reviewer_text(FactoryDeliver.choose(ctx.queue, nil, opts).reviewer)}")
   end
 
-  def main(["models", "trial" | name], ctx) when length(name) <= 1 do
+  def dispatch(["models", "trial" | name], ctx) when length(name) <= 1 do
     IO.puts("Running the reviewer trial. This can take several minutes.")
     opts = Keyword.put(model_opts(ctx), :name, List.first(name))
     %{"model" => model} = FactoryModels.trial!(opts)
     IO.puts("#{model} passed and can review delivered runs.")
   end
 
-  def main(_, _ctx), do: raise("Unknown command.\n\n" <> @help)
+  def dispatch(_, _ctx), do: raise("Unknown command.\n\n" <> @help)
 
   # A check passes with true or warns with :warn. Only failures fail the command.
   def report(checks) do
@@ -500,9 +715,10 @@ defmodule FactoryCLI do
 
     unless File.exists?(Path.join(dir, "commit.json")) do
       {diff, digest} = FactoryRun.snapshot!(dir)
+      IO.puts(changed_files(diff))
       IO.puts(diff)
       line("Summary", report["summary"])
-      line("Tests", report["tests"])
+      line("Tests", "worker reported: " <> report["tests"])
       message = opts[:message] || default_message(diff, issue, title(state))
       confirm!(ctx, "Run checks and commit as \"#{message}\"?")
       FactoryRun.commit!(dir, digest, message)
@@ -1050,6 +1266,11 @@ defmodule FactoryCLI do
   defp when_text(_), do: "unknown"
 
   defp line(name, value), do: IO.puts("#{String.pad_trailing(name, 10)} #{value}")
+
+  def changed_files(diff) do
+    count = diff |> String.split("\n") |> Enum.count(&String.starts_with?(&1, "diff --git "))
+    if count == 1, do: "1 file changed", else: "#{count} files changed"
+  end
 end
 
 if System.get_env("FACTORY_CLI_TEST") != "1" do

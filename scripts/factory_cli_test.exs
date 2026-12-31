@@ -32,6 +32,48 @@ defmodule FactoryCLITest do
     assert_raise RuntimeError, ~r/AS-123/, fn -> FactoryCLI.main(["show", "../x"], ctx) end
   end
 
+  test "top-level help lists commands and examples without touching the service", %{ctx: ctx} do
+    for args <- [[], ["help"], ["--help"], ["-h"]] do
+      help = cli(ctx, args)
+      assert help =~ "factory status" and help =~ "factory run AS-123"
+      assert help =~ "automatic pickup" and help =~ "once a minute"
+      assert help =~ "performs no factory actions"
+    end
+
+    refute File.exists?(Path.join(ctx.service, "paused"))
+  end
+
+  test "every subcommand supports --help with purpose, arguments, and flags", %{ctx: ctx} do
+    for command <-
+          ~w(status doctor queue check run runs show logs publish retry release pause resume models help) do
+      help = cli(ctx, [command, "--help"])
+      assert help =~ "Usage: factory #{command}", command
+      assert help =~ "Purpose:", command
+      assert help =~ "Arguments:", command
+      assert help =~ "Flags:", command
+    end
+
+    assert cli(ctx, ["help", "status"]) =~ "When idle"
+    assert cli(ctx, ["help", "status"]) =~ "worker is active"
+    assert cli(ctx, ["run", "--help"]) =~ "immediate"
+    assert cli(ctx, ["run", "--help"]) =~ "Automatic pickup"
+    assert cli(ctx, ["models", "trial", "--help"]) =~ "Usage: factory models trial"
+    assert cli(ctx, ["models", "--help"]) =~ "Usage: factory models"
+    assert cli(ctx, ["release", "--help"]) =~ "--stale-claim"
+    assert cli(ctx, ["publish", "--help"]) =~ "--message"
+    refute File.exists?(Path.join(ctx.service, "paused"))
+  end
+
+  test "unknown commands and help topics are rejected", %{ctx: ctx} do
+    assert_raise RuntimeError, ~r/Unknown command/, fn ->
+      FactoryCLI.main(["bogus", "--help"], ctx)
+    end
+
+    assert_raise RuntimeError, ~r/Unknown command/, fn ->
+      FactoryCLI.main(["help", "bogus"], ctx)
+    end
+  end
+
   test "pause and resume toggle the service flag", %{ctx: ctx} do
     assert cli(ctx, ["pause"]) =~ "Paused"
     assert cli(ctx, ["status"]) =~ "paused"
@@ -99,5 +141,12 @@ defmodule FactoryCLITest do
              "fix: fix crash"
 
     assert FactoryCLI.default_message("", "AS-1", "") == "feat: apply as-1"
+  end
+
+  test "publish preview counts the changed files" do
+    assert FactoryCLI.changed_files("diff --git a/docs/A.md b/docs/A.md\n") == "1 file changed"
+
+    assert FactoryCLI.changed_files("diff --git a/a.md b/a.md\ndiff --git a/b.md b/b.md\n") ==
+             "2 files changed"
   end
 end
