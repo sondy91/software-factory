@@ -8,7 +8,7 @@ import { prepareInput } from "./delivery-screen.mjs";
 import { drive } from "./repair-worker.mjs";
 import { createFollowup, followupText, repairBrief } from "./review-followup.mjs";
 import { main, nextStep, requirePass, reviewableCriteria } from "./review-loop.mjs";
-import { repairPrompt } from "./review-session.mjs";
+import { providerConfig, repairPrompt } from "./review-session.mjs";
 
 const keys = [
   "PATH",
@@ -409,4 +409,18 @@ test("the repair driver runs one turn and reports how it ended", async () => {
     (await run(`send({ id: 8, method: "item/tool/requestUserInput" });`)).message,
     /asked for input/,
   );
+});
+
+test("the reviewer keeps low effort for hosted and local providers", (t) => {
+  const previous = process.env.FACTORY_REVIEW_BASE_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FACTORY_REVIEW_BASE_URL;
+    else process.env.FACTORY_REVIEW_BASE_URL = previous;
+  });
+  delete process.env.FACTORY_REVIEW_BASE_URL;
+  assert.deepEqual(providerConfig(), ["-c", 'model_reasoning_effort="low"']);
+  process.env.FACTORY_REVIEW_BASE_URL = "http://127.0.0.1:11434/v1/";
+  const local = providerConfig();
+  assert.ok(local.includes('model_reasoning_effort="low"'));
+  assert.ok(local.includes('model_provider="local"'));
 });

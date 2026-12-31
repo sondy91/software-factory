@@ -49,11 +49,11 @@ To choose the Codex models, add a `"codex"` block at the top level of `~/.softwa
 
 ```json
 {
-  "codex": { "model": "gpt-6.1-terra", "reviewer": "gpt-6.2-sol" }
+  "codex": { "model": "gpt-6.1-terra", "reviewer": "gpt-6.2-sol", "effort": "high" }
 }
 ```
 
-`"model"` implements issues and `"reviewer"` reviews them. Both are optional. Without `"model"`, Codex picks its own default. Without `"reviewer"`, `gpt-6.3-astra` reviews. Check the names with `CODEX_HOME=~/.software-factory/codex codex`, because a misspelled model fails only once work starts. These settings apply to issues the queue runs and reviews. Manual continuations use the Codex default, and a first manual review round needs `FACTORY_REVIEWER_MODEL=gpt-6.2-sol`.
+`"model"` implements issues, `"reviewer"` reviews them, and `"effort"` sets the worker's reasoning effort. All are optional. Without `"model"`, Codex picks its own default. Without `"reviewer"`, `gpt-6.3-astra` reviews. Effort is one of `none`, `minimal`, `low`, `medium`, `high`, or `xhigh`. Without an explicit `"effort"`, cloud effort follows the issue's Linear priority: Urgent and High use `high`, Medium uses `medium`, and Low and no priority use `low`. An explicit `"effort"` always wins over the priority mapping. The independent reviewer always uses `low` effort, regardless of priority or `"effort"`. Check the names with `CODEX_HOME=~/.software-factory/codex codex`, because a misspelled model fails only once work starts. These settings apply to issues the queue runs and reviews. Manual continuations use the Codex default, and a first manual review round needs `FACTORY_REVIEWER_MODEL=gpt-6.2-sol`.
 
 ## 4. Install the service
 
@@ -144,7 +144,7 @@ Install Ollama, pull the models, and create matching labels in Linear. Labels mu
 }
 ```
 
-An entry can be a model name or an object with `model` and optional `effort` and `context`. Without `context`, the factory reads `num_ctx` from the Ollama model. Ollama cloud models are refused. Check the result with `factory models`.
+An entry can be a model name or an object with `model` and optional `effort` and `context`. Local models default to `xhigh` effort when no explicit `effort` is set, because local models cost wall-clock time rather than credits; an explicit `effort` wins. Without `context`, the factory reads `num_ctx` from the Ollama model. Ollama cloud models are refused. Check the result with `factory models`.
 
 Hosted Codex reviews by default. To review locally, add `"reviewer": "<model>"` at the top level and run `factory models trial`. Reviews wait until that exact model passes. The trial checks that the model accepts one correct change and rejects one wrong change.
 
@@ -170,7 +170,7 @@ Add this key at the top level of `~/.software-factory/models.json`:
 - Codex stays the default. Create the `model-grok` label in Linear and add it to an issue to run that issue on Grok.
 - To make Grok the default, add `"default": "grok"`. A `model-codex` label then sends one issue to Codex.
 - To review with Grok, add `"reviewer": "grok"` and run `factory models trial grok` once.
-- `"grok"` also takes `effort`, `max_turns` (default 100), and `timeout` in seconds (default 1200).
+- `"grok"` also takes `effort`, `max_turns` (default 100), and `timeout` in seconds (default 1200). Without an explicit `effort`, Grok follows the same priority mapping as hosted Codex: Urgent and High use `high`, Medium uses `medium`, and Low and no priority use `low`. An explicit `effort` wins.
 
 Run `factory doctor`. Grok work moves to the fallback, or waits, at 80% used. Change that with `"cutoffs": { "grok": 70 }`. The factory rewrites the profile's configuration before every session, so do not edit it. To remove Grok, delete those keys and any `grok` cutoff.
 

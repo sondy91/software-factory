@@ -138,6 +138,20 @@ export function hostedModel(env) {
   return model;
 }
 
+export const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
+
+export function codexEffort(env) {
+  const effort = env.FACTORY_EVAL_CODEX_EFFORT;
+  if (!effort) return undefined;
+  if (env.FACTORY_EVAL_LOCAL_MODEL) throw Error("A local run cannot pin a hosted effort");
+  if (!EFFORTS.has(effort)) throw Error("Invalid Codex effort");
+  return effort;
+}
+
+export function effortArgs(effort) {
+  return effort ? ["-c", `model_reasoning_effort="${effort}"`] : [];
+}
+
 // Symphony approves escalation requests when the policy is "never". Refuse them here.
 export function refusal(message) {
   if (message.id === undefined || !/approv/i.test(message.method ?? "")) return null;
@@ -239,7 +253,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(real(process.argv[1])).
       });
       process.exitCode = result.status ?? 1;
     } else {
-      const args = profileArgs(deniedPaths(settings(process.env, mode, workspace)));
+      const args = [
+        ...profileArgs(deniedPaths(settings(process.env, mode, workspace))),
+        ...effortArgs(codexEffort(process.env)),
+      ];
       const expected = process.env.FACTORY_EVAL_LOCAL_MODEL;
       if (expected && existsSync(join(process.env.CODEX_HOME, "auth.json")))
         throw Error("A local model run cannot use hosted credentials");

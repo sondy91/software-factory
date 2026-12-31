@@ -957,21 +957,30 @@ defmodule FactoryCLI do
     opts = model_opts(ctx)
     %{models: models} = config = FactoryModels.load!(opts[:path])
     available = if models != %{}, do: FactoryModels.installed(opts[:get]) || %{}
-    IO.puts("No model label: #{FactoryModels.harness_text(config, config.default)}")
+
+    IO.puts(
+      "No model label: #{FactoryModels.harness_text(config, config.default)}#{effort_note(config, config.default)}"
+    )
 
     if config.grok do
       for h <- FactoryModels.harnesses(config),
-          do: IO.puts("model-#{h}: #{FactoryModels.harness_text(config, h)}")
+          do:
+            IO.puts(
+              "model-#{h}: #{FactoryModels.harness_text(config, h)}#{effort_note(config, h)}"
+            )
     end
 
-    for {label, %{"model" => model}} <- Enum.sort(models) do
+    for {label, %{"model" => model} = entry} <- Enum.sort(models) do
       note = if Map.has_key?(available, model), do: "available", else: "UNAVAILABLE"
-      IO.puts("#{label}: #{model} (#{note})")
+      IO.puts("#{label}: #{model} (#{note}, effort #{FactoryModels.local_effort(entry)})")
     end
 
     if models == %{}, do: IO.puts("No local models in #{opts[:path]}")
     for {name, value} <- usage_lines(ctx), do: IO.puts("#{name}: #{value}")
-    IO.puts("Reviewer: #{reviewer_text(FactoryDeliver.choose(ctx.queue, nil, opts).reviewer)}")
+
+    IO.puts(
+      "Reviewer: #{reviewer_text(FactoryDeliver.choose(ctx.queue, nil, opts).reviewer)} (effort low)"
+    )
   end
 
   def dispatch(["models", "trial" | name], ctx) when length(name) <= 1 do
@@ -1524,18 +1533,47 @@ defmodule FactoryCLI do
     :ok
   end
 
+  defp model_note(%{"local" => %{"model" => model, "effort" => effort}, "fallback" => move}),
+    do: " on #{model} (effort #{effort}, fallback). #{move["reason"]}"
+
   defp model_note(%{"local" => %{"model" => model}, "fallback" => move}),
     do: " on #{model} (fallback). #{move["reason"]}"
 
+  defp model_note(%{"local" => %{"model" => model, "effort" => effort}}),
+    do: " on #{model} (effort #{effort})"
+
   defp model_note(%{"local" => %{"model" => model}}), do: " on #{model}"
+
+  defp model_note(%{"cloud" => %{"harness" => "grok", "model" => model, "effort" => effort}}),
+    do: " on Grok (#{model}, effort #{effort})"
 
   defp model_note(%{"cloud" => %{"harness" => "grok", "model" => model}}),
     do: " on Grok (#{model})"
 
+  defp model_note(%{"cloud" => %{"harness" => "codex", "model" => model, "effort" => effort}}),
+    do: " on hosted Codex (#{model}, effort #{effort})"
+
   defp model_note(%{"cloud" => %{"harness" => "codex", "model" => model}}),
     do: " on hosted Codex (#{model})"
 
+  defp model_note(%{"cloud" => %{"harness" => "codex", "effort" => effort}}),
+    do: " on hosted Codex (effort #{effort})"
+
+  defp model_note(%{"cloud" => %{"harness" => "grok", "effort" => effort}}),
+    do: " on Grok (effort #{effort})"
+
+  defp model_note(%{"priority" => priority}),
+    do: " on hosted Codex (effort #{FactoryModels.effort_for_priority(priority)})"
+
   defp model_note(_row), do: " on hosted Codex"
+
+  defp effort_note(%{codex: %{"effort" => effort}}, "codex") when is_binary(effort),
+    do: " (effort #{effort})"
+
+  defp effort_note(%{grok: %{"effort" => effort}}, "grok") when is_binary(effort),
+    do: " (effort #{effort})"
+
+  defp effort_note(_config, _harness), do: " (effort by priority)"
 
   # --- Helpers ---
 

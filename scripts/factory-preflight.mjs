@@ -16,6 +16,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const DETAILS = `
   id identifier title description
+  priority
   state { name }
   assignee { id }
   labels(first: 50) { nodes { name } pageInfo { hasNextPage } }
@@ -738,6 +739,7 @@ export async function lookup(identifier, token, request = fetch) {
     title: issue.title,
     url: issue.url,
     state: issue.state?.name,
+    ...(Number.isInteger(issue.priority) ? { priority: issue.priority } : {}),
     labels: (completeNodes(issue.labels) ?? []).map((label) => label.name),
     reasons: eligibility(issue, "queue"),
   };
@@ -836,10 +838,11 @@ export async function queueCandidates(token, request = fetch) {
             a.created - b.created ||
             a.id.localeCompare(b.id),
         )
-        .map(({ id, issue, title, reasons, labels, state }) => ({
+        .map(({ id, issue, title, reasons, labels, state, priority }) => ({
           id,
           issue,
           reasons,
+          ...(Number.isInteger(priority) ? { priority } : {}),
           ...(typeof state === "string" && state ? { state } : {}),
           ...(labels.length ? { labels } : {}),
           ...(typeof title === "string" && title.trim() ? { title } : {}),

@@ -15,6 +15,7 @@ defmodule FactoryModels do
   @model ~r|\A[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._:-]*){0,2}\z|
   @codex_model ~r/\A(?:gpt|codex|o[0-9])[a-z0-9.-]{0,60}\z/
   @efforts ~w(none minimal low medium high xhigh)
+  @local_effort "xhigh"
   @timeout 3600
   @reserved %{"model-grok" => "grok", "model-codex" => "codex"}
   @grok %{
@@ -32,6 +33,24 @@ defmodule FactoryModels do
   def base_url, do: @ollama <> "/v1/"
   def timeout, do: @timeout
   def configured?(path \\ path()), do: File.lstat(path) != {:error, :enoent}
+
+  # Cloud effort by Linear priority: 1 Urgent and 2 High use high, 3 Medium
+  # uses medium, and 4 Low, 0 (no priority), or missing/invalid uses low.
+  def effort_for_priority(1), do: "high"
+  def effort_for_priority(2), do: "high"
+  def effort_for_priority(3), do: "medium"
+  def effort_for_priority(_priority), do: "low"
+
+  # An explicit per-model effort wins; otherwise effort follows priority.
+  def effective_effort(explicit, _priority)
+      when is_binary(explicit) and explicit in @efforts,
+      do: explicit
+
+  def effective_effort(_explicit, priority), do: effort_for_priority(priority)
+
+  # Local models are free except wall-clock time, so they default to xhigh.
+  def local_effort(%{"effort" => effort}) when effort in @efforts, do: effort
+  def local_effort(_entry), do: @local_effort
 
   def model_labels(labels) do
     for label <- labels || [],
@@ -131,11 +150,13 @@ defmodule FactoryModels do
   def harness_text(_config, _harness), do: "hosted Codex"
 
   defp codex!(entry) do
-    unless is_map(entry) and Map.keys(entry) -- ~w(model reviewer) == [] and
-             Enum.all?(Map.values(entry), &(is_binary(&1) and Regex.match?(@codex_model, &1))),
+    unless is_map(entry) and Map.keys(entry) -- ~w(model reviewer effort) == [] and
+             Enum.all?(Map.take(entry, ~w(model reviewer)), fn {_key, value} ->
+               is_binary(value) and Regex.match?(@codex_model, value)
+             end) and entry["effort"] in [nil | @efforts],
            do:
              raise(
-               ~s(models.json "codex" takes a "model" and a "reviewer", each a Codex model such as gpt-6.1-terra.)
+               ~s(models.json "codex" takes a "model", a "reviewer", and an "effort", each model a Codex model such as gpt-6.1-terra and effort one of #{Enum.join(@efforts, ", ")}.)
              )
 
     entry
@@ -256,7 +277,7 @@ defmodule FactoryModels do
           {[], []} ->
             case config do
               {:ok, %{default: "grok"} = config} -> cloud(row, "grok", "hosted", config)
-              {:ok, %{codex: %{"model" => _}} = config} -> cloud(row, "codex", "hosted", config)
+              {:ok, %{default: "codex"} = config} -> cloud(row, "codex", "hosted", config)
               # Routing reports an invalid configuration.
               _ -> row
             end
@@ -305,8 +326,12 @@ defmodule FactoryModels do
         do:
           choice
           |> Map.merge(config.grok)
+          |> Map.put("effort", effective_effort(config.grok["effort"], row["priority"]))
           |> Map.put("cutoff", FactoryUsage.cutoff("grok", config.cutoffs)),
-        else: Map.merge(choice, Map.take(config.codex, ["model"]))
+        else:
+          choice
+          |> Map.merge(Map.take(config.codex, ["model"]))
+          |> Map.put("effort", effective_effort(config.codex["effort"], row["priority"]))
 
     Map.merge(row, %{"harness" => harness, "cloud" => choice})
   end
@@ -339,7 +364,7 @@ defmodule FactoryModels do
             {:skip, "Ollama does not have #{model} installed."}
 
           true ->
-            {:ok, Map.put(entry, "label", label)}
+            {:ok, entry |> Map.put("label", label) |> Map.put("effort", local_effort(entry))}
         end
     end
   end
@@ -358,15 +383,24 @@ defmodule FactoryModels do
       "codex" ->
         # Name each variable once. A port keeps the last of two entries.
         env = [{~c"FACTORY_EVAL_GROK", false} | env]
+        validated = codex!(Map.take(choice, ["model", "effort"]))
+        effort = validated["effort"] || "low"
 
-        case codex!(Map.take(choice, ["model"])) do
-          %{"model" => model} ->
-            {%{"harness" => "codex", "model" => model},
-             [{~c"FACTORY_EVAL_CODEX_MODEL", String.to_charlist(model)} | env]}
+        state =
+          %{"harness" => "codex", "effort" => effort}
+          |> then(fn state ->
+            if model = validated["model"], do: Map.put(state, "model", model), else: state
+          end)
 
-          _ ->
-            {%{"harness" => "codex"}, [{~c"FACTORY_EVAL_CODEX_MODEL", false} | env]}
-        end
+        model_env =
+          if model = validated["model"],
+            do: [{~c"FACTORY_EVAL_CODEX_MODEL", String.to_charlist(model)}],
+            else: [{~c"FACTORY_EVAL_CODEX_MODEL", false}]
+
+        {state,
+         [
+           {~c"FACTORY_EVAL_CODEX_EFFORT", String.to_charlist(effort)}
+         ] ++ model_env ++ env}
 
       "grok" ->
         grok = grok!(Map.take(choice, Map.keys(@grok)))
@@ -384,8 +418,18 @@ defmodule FactoryModels do
           "deadline" => System.os_time(:second) + timeout - min(60, div(timeout, 2))
         })
 
-        {%{"harness" => "grok", "model" => grok["model"]},
-         [{~c"FACTORY_EVAL_GROK", ~c"1"}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]}
+        state =
+          %{"harness" => "grok", "model" => grok["model"]}
+          |> then(fn state ->
+            if grok["effort"], do: Map.put(state, "effort", grok["effort"]), else: state
+          end)
+
+        {state,
+         [
+           {~c"FACTORY_EVAL_GROK", ~c"1"},
+           {~c"FACTORY_EVAL_CODEX_MODEL", false},
+           {~c"FACTORY_EVAL_CODEX_EFFORT", false}
+         ] ++ env}
     end
   end
 
@@ -414,6 +458,7 @@ defmodule FactoryModels do
   def prepare!(root, %{"label" => label} = local, bound \\ nil) do
     bound = bound || label
     entry = entry!(Map.reject(Map.delete(local, "label"), fn {_, v} -> is_nil(v) end))
+    entry = Map.put(entry, "effort", local_effort(entry))
 
     unless Regex.match?(@label, label) and (bound == "hosted" or Regex.match?(@label, bound)),
       do: raise("Invalid model label")
@@ -427,6 +472,7 @@ defmodule FactoryModels do
 
     state = %{
       "model" => entry["model"],
+      "effort" => entry["effort"],
       "model_label" => label,
       "provider" => "ollama",
       "codex_home" => home
@@ -440,20 +486,26 @@ defmodule FactoryModels do
           ],
           do: {String.to_charlist(name), String.to_charlist(value)}
 
-    env = [{~c"FACTORY_EVAL_GROK", false}, {~c"FACTORY_EVAL_CODEX_MODEL", false} | env]
+    env =
+      [
+        {~c"FACTORY_EVAL_GROK", false},
+        {~c"FACTORY_EVAL_CODEX_MODEL", false},
+        {~c"FACTORY_EVAL_CODEX_EFFORT", false}
+      ] ++ env
 
     {state, env}
   end
 
   def codex_config(%{"model" => model} = entry) do
     context = entry["context"]
+    effort = local_effort(entry)
 
     [
       ~s(model = "#{model}"),
       ~s(model_provider = "local"),
       ~s(cli_auth_credentials_store = "file"),
       ~s(web_search = "disabled"),
-      entry["effort"] && ~s(model_reasoning_effort = "#{entry["effort"]}"),
+      ~s(model_reasoning_effort = "#{effort}"),
       context && "model_context_window = #{context}",
       context && "model_auto_compact_token_limit = #{div(context * 3, 4)}",
       "",

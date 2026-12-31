@@ -72,9 +72,10 @@ export const repairPrompt = controllerPrompt
     " Verdict pass when only optional findings remain. resolved lists only fixed prior IDs. ",
   );
 
-function providerConfig() {
+export function providerConfig() {
   const base = process.env.FACTORY_REVIEW_BASE_URL;
-  if (!base) return [];
+  const low = ["-c", 'model_reasoning_effort="low"'];
+  if (!base) return low;
   // The base is interpolated into a codex -c config string; reject anything
   // that could break out of the quoted value or is not an http(s) origin.
   let url;
@@ -94,8 +95,7 @@ function providerConfig() {
     'model_providers.local.wire_api="responses"',
     "-c",
     `model_providers.local.base_url="${base}"`,
-    "-c",
-    'model_reasoning_effort="low"',
+    ...low,
   ];
 }
 
@@ -149,6 +149,7 @@ export async function grokReview({ prompt, rule, timeout, model, record, grok = 
     ...grok,
     kind: "review",
     model,
+    effort: "low",
     timeout,
     maxTurns: 3,
     prompt:

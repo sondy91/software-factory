@@ -8,6 +8,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   deniedPaths,
+  codexEffort,
+  effortArgs,
   guardRequest,
   hostedModel,
   profileArgs,
@@ -168,4 +170,17 @@ test("a hosted run starts on the configured model or stops", async (t) => {
   assert.throws(() => hostedModel({ FACTORY_EVAL_CODEX_MODEL: 'x"y' }), /Invalid/);
   assert.throws(() => hostedModel({ ...env, FACTORY_EVAL_LOCAL_MODEL: "qwen" }), /local run/);
   assert.ok(wrongHostedModel({ model: "gpt-1", modelProvider: "local" }, "gpt-1"));
+});
+
+test("hosted effort is validated and becomes a Codex config override", () => {
+  assert.equal(codexEffort({}), undefined);
+  assert.equal(codexEffort({ FACTORY_EVAL_CODEX_EFFORT: "high" }), "high");
+  assert.equal(codexEffort({ FACTORY_EVAL_CODEX_EFFORT: "xhigh" }), "xhigh");
+  assert.throws(() => codexEffort({ FACTORY_EVAL_CODEX_EFFORT: "max" }), /Invalid/);
+  assert.throws(
+    () => codexEffort({ FACTORY_EVAL_CODEX_EFFORT: 'high"y', FACTORY_EVAL_LOCAL_MODEL: "qwen" }),
+    /local run/,
+  );
+  assert.deepEqual(effortArgs("high"), ["-c", 'model_reasoning_effort="high"']);
+  assert.deepEqual(effortArgs(undefined), []);
 });
