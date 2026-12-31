@@ -38,3 +38,6 @@ __pycache__/
 # Local Phoenix console build outputs
 /console/_build/
 /console/deps/
+
+# Capture media stays out of Git
+/capture/
