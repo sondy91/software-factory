@@ -2,6 +2,9 @@ unless Code.ensure_loaded?(WorkerAccess), do: Code.require_file("worker_access.e
 unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
 unless Code.ensure_loaded?(FactoryModels), do: Code.require_file("factory_models.exs", __DIR__)
 
+unless Code.ensure_loaded?(FactoryRunState),
+  do: Code.require_file("factory_run_state.exs", __DIR__)
+
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
       {"FACTORY_HANDOFF_TEST", "commit_factory_result.exs", FactoryCommit},
@@ -140,6 +143,7 @@ defmodule FactoryRun do
     {model_state, model_env} = model_setup!(root, opts)
     state = Map.merge(state, model_state)
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
+    FactoryRunState.create!(root, state)
 
     deps = FactoryOps.deps_cache(scratch)
     deps_env = if deps, do: [{~c"FACTORY_EVAL_NODE_MODULES", String.to_charlist(deps)}], else: []
@@ -292,6 +296,7 @@ defmodule FactoryRun do
     }
 
     write_new!(Path.join(root, "run.json"), JSON.encode!(state))
+    FactoryRunState.create!(root, state)
 
     script = Path.join(@factory_root, "scripts/container_dispatch.sh")
 
