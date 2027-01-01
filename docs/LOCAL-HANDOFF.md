@@ -45,6 +45,39 @@ For factory work, only the isolated operator may record the explicit workspace-w
 
 Even after a successful exit, and after any failed or timed-out launch, stop all descendants, reconcile the issue claim and inspect the controller and writer locks. If consumption succeeded but intent creation failed, the decision is spent even when no intent exists. Record which files exist and archive only the present local decision, consumption record, intent and checkpoint together in a new private attempt directory after review. Preserve the original dispatch, report and all scoped access records. A retry requires a new checkpoint and decision. Keep the permanent `spent-<digest>` receipt in the run root. After confirming every descendant stopped, archive the claim via the claim reconciliation procedure and remove only the verified empty controller and Git `local-writer.lock` directories. Manual sessions retain the Git writer lock too. Each save generates a random attempt identifier bound to the decision digest, even if the summaries are identical. Older checkpoints without an attempt identifier must be reconciled and replaced. Never clear a denial to retry without a new operator decision.
 
+## Return a local task to hosted Codex
+
+This is the reverse direction (AS-122), on the same Mac and the same factory
+run root. The local checkpoint and local intent stay in place as evidence.
+A new checkpoint records the previous local attempt and the actual local
+model, plus a distinct hosted return attempt. Run it only after the local
+writer, its descendants, the controller lock and the issue claim have been
+reconciled. `plan` rechecks hosted Codex usage with `FactoryUsage`; a limited,
+unknown or stale reading keeps the checkpoint and writes no decision. The
+operator decision is also the data-sharing approval for sending the sanitized
+checkpoint and existing worktree to hosted Codex. Start rechecks usage, the
+decision, the checkpoint bytes and the local checkpoint hash under no live
+local writer, consumes the decision once, writes a hosted return intent
+first, and then uses the existing hosted launcher fences. Nothing commits or
+opens a pull request, so snapshot, resolution, review and publication gates
+are unchanged. On failure the intent, consumed decision, locks and claim are
+retained for reconciliation; archive them together and save a fresh
+checkpoint for any retry.
+
+```sh
+elixir "$handoff" save "$RUN_ROOT"
+elixir "$handoff" plan "$RUN_ROOT"
+elixir "$handoff" decide "$RUN_ROOT" approve REVIEWED_DIGEST
+elixir "$handoff" start "$RUN_ROOT" --confirmed-stopped-and-reviewed REVIEWED_DIGEST
+```
+
+Use `scripts/hosted_return.exs` in place of `local_handoff.exs` for these
+four commands. The digest binds the hosted model, checkpoint, run binding,
+previous local attempt and previous local model. Entering five reviewed
+lines follows the same credential and transcript exclusions as the local
+checkpoint. After a successful return, reconcile the hosted launcher locks
+and claim before any further writer, and verify checks on the host.
+
 ## macOS sandbox verification
 
 From a disposable Git checkout, run this probe under the trusted local profile. It should create `allowed` and deny both the protected Git write and loopback bind. Check tool integrations separately. This probes the Codex command sandbox, while provider requests run in the client.

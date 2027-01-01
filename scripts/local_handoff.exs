@@ -81,7 +81,7 @@ defmodule LocalHandoff do
   @http_client ~r/\b(?:curl|wget)(?:\.exe)?\b/i
   @auth_option ~r/(?:^|[\s"'=])(?:--(?:user|proxy-user|http-user|oauth2-bearer|cookie|header|netrc-file)(?:[\s="']|$)|-[a-zA-Z]*[uUbH])/
 
-  defp checked!(value) do
+  def checked!(value) do
     unless is_binary(value) and byte_size(value) in 1..500 and String.trim(value) != "" and
              not (Regex.match?(@http_client, value) and Regex.match?(@auth_option, value)) and
              not Regex.match?(
