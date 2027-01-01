@@ -19,6 +19,7 @@ Phases 0 and 1 are complete. The current scope is reliable daily operation on on
 - A `model-` label selects a local Ollama model behind Codex ([ADR 0005](decisions/0005-harness-adapters.md)).
 - An opt-in [Grok adapter](decisions/0009-grok-adapter.md) runs workers and reviews on Grok. Its sandbox on macOS is weaker than the Codex one.
 - Container dispatch is disabled ([evidence](evidence/AS-136-container-containment.md)).
+- One brokered read of an assigned issue is proved offline ([ADR 0014](decisions/0014-brokered-issue-read.md)); live wiring and automatic merge remain out of scope.
 
 ## Phase overview
 
