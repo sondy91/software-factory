@@ -166,6 +166,9 @@ defmodule FactoryRunState do
       not is_map(attempt) or attempt["base_sha"] != state["base_sha"] ->
         {:error, :base_mismatch}
 
+      Map.has_key?(attempt, "worker") and not worker_attribution_valid?(attempt["worker"]) ->
+        {:error, :invalid_worker}
+
       true ->
         attempt =
           attempt
@@ -380,7 +383,45 @@ defmodule FactoryRunState do
   defp attempts_valid?(attempts),
     do:
       Enum.with_index(attempts, 1)
-      |> Enum.all?(fn {a, i} -> is_map(a) and a["attempt"] == i and is_binary(a["base_sha"]) end)
+      |> Enum.all?(fn {a, i} ->
+        is_map(a) and a["attempt"] == i and is_binary(a["base_sha"]) and
+          (not Map.has_key?(a, "worker") or worker_attribution_valid?(a["worker"]))
+      end)
+
+  # Optional AS-110 attribution on an attempt: descriptive logical-worker
+  # identity plus one runtime assignment. It carries no credentials, tool
+  # access, or approval state, so a profile edit cannot grant anything.
+  defp worker_attribution_valid?(
+         %{
+           "worker_id" => worker_id,
+           "name" => name,
+           "role" => role
+         } = attribution
+       ) do
+    Map.keys(attribution) -- ["worker_id", "name", "role", "assignment"] == [] and
+      Regex.match?(~r/\Aworker-[0-9a-f]{16}\z/, worker_id || "") and
+      is_binary(name) and name != "" and is_binary(role) and role != "" and
+      (not Map.has_key?(attribution, "assignment") or
+         worker_assignment_valid?(attribution["assignment"]))
+  end
+
+  defp worker_attribution_valid?(_), do: false
+
+  defp worker_assignment_valid?(
+         %{"assignment_id" => id, "source" => source, "assigned_at" => at} = assignment
+       ) do
+    Map.keys(assignment) --
+      ~w(provider harness model host session_id label effort assignment_id source assigned_at started_at ended_at) ==
+      [] and
+      Regex.match?(~r/\Aassignment-[0-9a-f]{16}\z/, id || "") and
+      source in ~w(dispatch fallback retry review continuation) and is_binary(at) and at != "" and
+      Enum.any?(~w(provider harness model host session_id), fn key ->
+        is_binary(assignment[key]) and assignment[key] != ""
+      end) and
+      Enum.all?(assignment, fn {_key, value} -> is_binary(value) end)
+  end
+
+  defp worker_assignment_valid?(_), do: false
 
   defp stale_claim?(%{"claim_id" => stored}, opts) when is_binary(stored) do
     case fetch_claim(opts) do
