@@ -121,7 +121,8 @@ defmodule FactoryDeliverTest do
 
       ticks(c.queue, ops(override), 10)
       assert %{"step" => "parked"} = FactoryDeliver.read(c.run)
-      assert_received {:note, "AS-1 is parked", _}
+      assert_received {:note, "AS-1 is parked", body}
+      assert body =~ "Next: factory show AS-1"
     end
 
     refute_received {:step, :promote}

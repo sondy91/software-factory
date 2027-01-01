@@ -25,7 +25,7 @@ defmodule FactoryCLITest do
     help = cli(ctx, [])
 
     for command <-
-          ~w(status doctor queue check run runs show logs pause resume release retry publish),
+          ~w(status decisions doctor queue check run runs show logs pause resume release retry publish),
         do: assert(help =~ command)
 
     assert help =~ "--version"
@@ -126,13 +126,16 @@ defmodule FactoryCLITest do
 
   test "every subcommand supports --help with purpose, arguments, and flags", %{ctx: ctx} do
     for command <-
-          ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models help) do
+          ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume models help) do
       help = cli(ctx, [command, "--help"])
       assert help =~ "Usage: factory #{command}", command
       assert help =~ "Purpose:", command
       assert help =~ "Arguments:", command
       assert help =~ "Flags:", command
     end
+
+    assert cli(ctx, ["help", "decisions"]) =~ "oldest first"
+    assert cli(ctx, ["help", "status"]) =~ "Decisions"
 
     assert cli(ctx, ["help", "status"]) =~ "When idle"
     assert cli(ctx, ["help", "status"]) =~ "worker is active"
@@ -209,6 +212,129 @@ defmodule FactoryCLITest do
     assert cli(lookup, ["runs"]) =~ "Older work"
     again = Map.put(ctx, :titles, fn _ -> flunk("looked up again") end)
     assert cli(again, ["show", "AS-991"]) =~ "Older work"
+  end
+
+  test "decisions is empty when no run awaits input", %{ctx: ctx} do
+    assert cli(ctx, ["decisions"]) =~ "No runs are waiting for your decision."
+    assert cli(ctx, ["status"]) =~ "No runs are waiting for your decision."
+  end
+
+  defp blocked_launch(question, remedy) do
+    fn opts ->
+      File.mkdir!(opts.root)
+
+      FactoryOps.write!(Path.join(opts.root, "report.json"), %{
+        "status" => "blocked",
+        "summary" => question,
+        "tests" => "not run",
+        "improvement" => remedy
+      })
+
+      :blocked
+    end
+  end
+
+  defp set_started_at(ctx, id, started_at) do
+    intent = Path.join([ctx.queue, "dispatches", id, "intent.json"])
+    FactoryOps.write!(intent, Map.put(FactoryOps.read(intent), "started_at", started_at))
+  end
+
+  test "blocked runs surface question, remedy, and options in status, show, and decisions", %{
+    ctx: ctx
+  } do
+    assert {:blocked, "AS-991", _} =
+             FactoryQueue.run_once!(
+               ctx.queue,
+               "/u",
+               fn -> [@row] end,
+               blocked_launch(
+                 "Which database should the migration target?",
+                 "Confirm the target database, then retry."
+               )
+             )
+
+    for output <- [cli(ctx, ["status"]), cli(ctx, ["decisions"]), cli(ctx, ["show", "AS-991"])] do
+      assert output =~ "Which database should the migration target?"
+      assert output =~ "Confirm the target database, then retry."
+      assert output =~ "Next: factory show AS-991"
+    end
+
+    show = cli(ctx, ["show", "AS-991"])
+    assert show =~ "Decision needed"
+    assert show =~ "Question: Which database should the migration target?"
+    assert show =~ "factory adopt AS-991"
+    assert show =~ "factory retry AS-991"
+    assert show =~ "factory publish AS-991"
+    assert show =~ "adopt the preserved workspace"
+    assert show =~ "return the issue to Todo"
+    assert show =~ "only works once the blocker is resolved"
+
+    decisions = cli(ctx, ["decisions"])
+    assert decisions =~ "factory adopt AS-991"
+    assert decisions =~ "factory retry AS-991"
+    assert decisions =~ "factory publish AS-991"
+  end
+
+  test "decisions lists blocked runs oldest first", %{ctx: ctx} do
+    second = %{
+      "id" => "55555555-5555-5555-5555-555555555555",
+      "issue" => "AS-992",
+      "reasons" => []
+    }
+
+    assert {:blocked, _, _} =
+             FactoryQueue.run_once!(
+               ctx.queue,
+               "/u",
+               fn -> [@row] end,
+               blocked_launch("Older question?", "Older remedy.")
+             )
+
+    assert {:blocked, _, _} =
+             FactoryQueue.run_once!(
+               ctx.queue,
+               "/u",
+               fn -> [second] end,
+               blocked_launch("Newer question?", "Newer remedy.")
+             )
+
+    set_started_at(ctx, @row["id"], "2026-01-01T00:00:00Z")
+    set_started_at(ctx, second["id"], "2026-01-02T00:00:00Z")
+
+    decisions = cli(ctx, ["decisions"])
+
+    assert elem(:binary.match(decisions, "Older question?"), 0) <
+             elem(:binary.match(decisions, "Newer question?"), 0)
+
+    assert decisions =~ "AS-991"
+    assert decisions =~ "AS-992"
+  end
+
+  test "parked delivery surfaces problem, remedy, and next command everywhere", %{ctx: ctx} do
+    {:ready_for_review, _, run} =
+      FactoryQueue.run_once!(ctx.queue, "/u", fn -> [@row] end, &File.mkdir!(&1.root))
+
+    FactoryOps.write!(Path.join(run, "delivery.json"), %{
+      "issue" => "AS-991",
+      "step" => "parked",
+      "reason" => "CI failed"
+    })
+
+    for output <- [cli(ctx, ["status"]), cli(ctx, ["decisions"]), cli(ctx, ["show", "AS-991"])] do
+      assert output =~ "CI failed"
+      assert output =~ "Next: factory publish AS-991"
+    end
+
+    decisions = cli(ctx, ["decisions"])
+    assert decisions =~ "Problem: CI failed"
+    assert decisions =~ "Remedy: Continue delivery with factory publish"
+    assert decisions =~ "factory retry AS-991"
+
+    show = cli(ctx, ["show", "AS-991"])
+    assert show =~ "Decision needed"
+    assert show =~ "Problem: CI failed"
+    assert show =~ "Remedy"
+    assert show =~ "factory publish AS-991"
   end
 
   test "colour is off when piped, dumb, or NO_COLOR is set", %{ctx: ctx} do
