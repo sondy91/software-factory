@@ -65,6 +65,7 @@ defmodule FactoryRunState do
       "attempts" => [],
       "external" => %{},
       "pending_external_writes" => [],
+      "quest" => nil,
       "migration" => nil,
       "created_at" => iso(Keyword.get(opts, :now)),
       "updated_at" => iso(Keyword.get(opts, :now))
@@ -125,7 +126,8 @@ defmodule FactoryRunState do
       is_binary(state["issue_id"]) and is_binary(state["issue_key"]) and
       is_binary(state["base_sha"]) and state["status"] in @statuses and
       is_list(state["attempts"]) and is_list(state["pending_external_writes"]) and
-      is_map(state["external"]) and attempts_valid?(state["attempts"])
+      is_map(state["external"]) and attempts_valid?(state["attempts"]) and
+      quest_valid?(state["quest"])
   end
 
   def valid?(_), do: false
@@ -359,6 +361,19 @@ defmodule FactoryRunState do
         |> then(&save!(run_dir, &1))
     end
   end
+
+  defp quest_valid?(nil), do: true
+
+  defp quest_valid?(%{
+         "schema_version" => 1,
+         "outcome" => outcome,
+         "observations" => observations,
+         "status" => status
+       })
+       when is_map(outcome) and is_list(observations) and status in ["unverified", "verified"],
+       do: true
+
+  defp quest_valid?(_), do: false
 
   defp attempts_valid?([]), do: true
 
