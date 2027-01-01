@@ -229,4 +229,7 @@ then Austin may delete it under the local evidence-retention policy. There is no
 automatic expiry or centralized archive. Preserve a separately sanitized summary
 in `docs/evidence/` only when needed for a reviewed decision. No proposal constitutes
 approval: any permission, retry, policy change, or external action requires its
-own operator decision under the existing gates.
+own operator decision under the existing gates. Grouped, unmeasured friction
+signals from committed sources are reviewed in
+[WORKER-FRICTION-REVIEW.md](WORKER-FRICTION-REVIEW.md); that review approves
+nothing.
