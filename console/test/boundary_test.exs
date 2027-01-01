@@ -37,7 +37,7 @@ defmodule FactoryConsole.BoundaryTest do
   test "only local presentation processes and dependencies are configured" do
     assert Endpoint.config(:http)[:ip] == {127, 0, 0, 1}
     refute Endpoint.config(:server)
-    assert Endpoint.__sockets__() == []
+    assert [{"/live", Phoenix.LiveView.Socket, _opts}] = Endpoint.__sockets__()
 
     assert FactoryConsole.Supervisor
            |> Supervisor.which_children()

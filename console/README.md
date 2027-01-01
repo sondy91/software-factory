@@ -22,7 +22,7 @@ FACTORY_CONSOLE_RUN_ROOTS="$HOME/Library/Application Support/SoftwareFactory/que
 
 A root is one run directory containing `run.json` and `report.json`, or a parent such as `queue/runs` whose subdirectories are run directories. The adapter reads only `run.json`, `report.json`, `commit.json`, `operator-review.json`, and (when present) the controller-owned `run-state.json` (ADR 0012), each size-bounded (256 KiB) and re-checked after reading. A valid `run-state.json` supplies the attempt number; legacy runs without one keep `attempt: nil`. Symlinked roots, directories, or files, missing or malformed records, issue mismatches, and oversized files are reported as unreadable instead of guessed at. Navigation and refresh only re-read local files; nothing is written.
 
-Local records carry no structured test, CI, or pull-request result, so they always show `tests: :missing`, `ci: :missing`, and no PR. A `ready` report therefore classifies as `:uncertain` (or `:stale` when old), never `:review_ready`. Free-text test output is never rendered. This is a plain read-only layout, not the wireframe-gated AS-79 design, and it is not a complete sanitizer.
+Local records carry no structured test, CI, or pull-request result, so they always show `tests: :missing`, `ci: :missing`, and no PR. A `ready` report therefore classifies as `:uncertain` (or `:stale` when old), never `:review_ready`. Free-text test output is never rendered. The layout follows the AS-78 wireframe: a needs-attention list with human status labels, reason lines, and ages; a selected-run detail beside the list on desktop and replacing it under 900px with a sticky Back control; disabled, non-operational decision placeholders; and separate stage and freshness labels. Arrow Up/Down move between rows and Tab reaches filters, rows, links, and Back. It is not a complete sanitizer.
 
 This development endpoint uses a public signing key, plain HTTP, and no authentication. Privileged UI actions are not enabled: [ADR 0012](../docs/decisions/0012-operator-approval-isolation.md) requires a separate controller-held HMAC approval bound to one run and action, proven by `scripts/operator_approval_test.exs`, before any mutation route may be added. Other software on the host can reach it. Keep it on loopback. Loopback limits inbound reachability. It does not enforce process isolation, outbound restrictions, or access control. Hex and Rebar setup and dependency download need network access on a fresh machine. The application itself has no database, dispatch process, outbound service clients, mutation routes, browser socket, or decision events.
 
@@ -54,3 +54,15 @@ mix test
 ```
 
 The `Repository quality` workflow runs these commands. ExUnit exercises the Phoenix endpoint in process with serving disabled, so routine tests require no listener or service credentials.
+
+## Security limits (AS-79)
+
+- Binds to IPv4 loopback only (`127.0.0.1:4000`) and serves over plain HTTP with a public fixture signing key and no authentication. Any same-user process or a browser already on the host can reach it; loopback does not isolate processes, restrict outbound network, or authenticate the operator.
+- The console renders synthetic fixtures by default, or only explicitly configured local run roots. Navigation and refresh re-read local sources only; there are no mutation routes, forms, dispatch, approval, tracker, or GitHub clients, and no raw logs, secrets, or transcripts are displayed (free-text test output is never rendered from local records).
+- Future decision controls are disabled placeholders only. Approval requires the separate controller-held HMAC boundary in ADR 0012 before any mutation route may be added.
+
+## Verification notes (AS-79)
+
+- Desktop and narrow layouts, keyboard flow, and loading/error states are covered by ExUnit rendering tests plus stylesheet assertions: the split layout appears at 900px and above, the list is hidden and Back is sticky below it, focus uses a 3px outline, and unreadable/empty/unavailable states render distinct copy. No pixel screenshots were captured in this offline evaluation; the operator should capture desktop and narrow screenshots when attaching evidence to the PR.
+- Contrast was computed from the palette in `priv/static/css/console.css`: body text 17.4:1, muted text 9.7:1, status badges 14.1-15.9:1, links 8.6:1, disabled controls 5.6:1, and the focus outline 6.0:1 against white. All exceed 4.5:1 for text and 3:1 for large or outline use.
+- Read-only navigation is exercised by tests that dispatch GET requests for inbox, detail, filter, and selected states and assert no mutation affordances; the endpoint has no write routes and no sockets other than the LiveView socket.

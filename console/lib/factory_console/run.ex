@@ -16,7 +16,8 @@ defmodule FactoryConsole.Run do
                 summary: nil,
                 proposal: nil,
                 commit: nil,
-                issue_url: nil
+                issue_url: nil,
+                pr_url: nil
               ]
 
   @doc """

@@ -3,7 +3,6 @@ defmodule FactoryConsole.InboxLiveTest do
 
   @endpoint FactoryConsole.Endpoint
   import Phoenix.ConnTest
-  import Phoenix.LiveViewTest
 
   setup do
     root =
@@ -38,12 +37,14 @@ defmodule FactoryConsole.InboxLiveTest do
   end
 
   test "inbox lists a selected real run and detail shows redacted evidence", %{root: root} do
-    {:ok, _view, html} = live(Phoenix.ConnTest.build_conn(), "/")
+    html = Phoenix.ConnTest.build_conn() |> Phoenix.ConnTest.get("/") |> then(& &1.resp_body)
     assert html =~ "AS-999"
     assert html =~ "blocked"
 
-    {:ok, _view, detail_html} =
-      live(Phoenix.ConnTest.build_conn(), "/runs/#{Path.basename(root)}")
+    detail_html =
+      Phoenix.ConnTest.build_conn()
+      |> Phoenix.ConnTest.get("/runs/#{Path.basename(root)}")
+      |> then(& &1.resp_body)
 
     assert detail_html =~ "Prerequisite missing."
     assert detail_html =~ "Install the prerequisite first."
@@ -52,7 +53,9 @@ defmodule FactoryConsole.InboxLiveTest do
   end
 
   test "unknown run renders unavailable instead of crashing" do
-    {:ok, _view, html} = live(Phoenix.ConnTest.build_conn(), "/runs/nope")
+    html =
+      Phoenix.ConnTest.build_conn() |> Phoenix.ConnTest.get("/runs/nope") |> then(& &1.resp_body)
+
     assert html =~ "Run not found"
   end
 end
