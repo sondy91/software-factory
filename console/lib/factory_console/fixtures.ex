@@ -10,10 +10,15 @@ defmodule FactoryConsole.Fixtures do
         remedy: "Review the prerequisite before dispatch."
       ),
       run(3, now, :awaiting_decision),
-      run(4, now, :review_ready, tests: :passed, ci: :passed, pr: 42),
+      run(4, now, :review_ready,
+        tests: :passed,
+        ci: :passed,
+        pr: 42,
+        pr_url: "https://example.invalid/pull/42"
+      ),
       run(5, now, :failed, tests: :failed),
       run(6, now, :uncertain),
-      run(7, DateTime.add(now, -3600), :running),
+      run(7, DateTime.add(now, -3601), :running),
       run(8, nil, :unavailable)
     ]
   end

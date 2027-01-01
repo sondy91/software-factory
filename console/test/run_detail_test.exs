@@ -15,12 +15,15 @@ defmodule FactoryConsole.RunDetailTest do
              attempt: run.attempt,
              source: :synthetic,
              status: :review_ready,
+             stage: :review_ready,
+             freshness: :current,
              observed_at: @now,
              evidence: %{tests: :passed, ci: :passed, pull_request: 42},
              summary: nil,
              proposal: nil,
              commit: nil,
              issue_url: nil,
+             pr_url: "https://example.invalid/pull/42",
              blocker: nil
            }
   end

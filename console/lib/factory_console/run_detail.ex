@@ -19,15 +19,21 @@ defmodule FactoryConsole.RunDetail do
       attempt: run.attempt,
       source: run.source,
       status: status,
+      stage: run.stage,
+      freshness: freshness(status),
       observed_at: run.observed_at,
       evidence: %{tests: run.tests, ci: run.ci, pull_request: run.pr},
       summary: run.summary,
       proposal: run.proposal,
       commit: run.commit,
       issue_url: run.issue_url,
+      pr_url: run.pr_url,
       blocker: blocker(status, run)
     }
   end
+
+  defp freshness(status) when status in [:stale, :unavailable], do: status
+  defp freshness(_status), do: :current
 
   defp blocker(:blocked, run), do: %{problem: run.problem, remedy: run.remedy}
   defp blocker(_status, _run), do: nil

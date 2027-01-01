@@ -9,7 +9,7 @@ defmodule FactoryConsole.DetailLive do
 
   use Phoenix.LiveView, layout: false
 
-  alias FactoryConsole.{Fixtures, RunDetail, RunRoots}
+  alias FactoryConsole.{Components, Fixtures, RunDetail, RunRoots}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -24,15 +24,17 @@ defmodule FactoryConsole.DetailLive do
       end
 
     detail =
-      case Enum.find(runs, &(&1.id == id)) do
+      Enum.find(runs, &(&1.id == id))
+      |> then(fn
         nil -> nil
         run -> RunDetail.project(run, now, max_age)
-      end
+      end)
 
     {:ok,
      socket
      |> assign(:detail, detail)
      |> assign(:errors, errors)
+     |> assign(:now, now)
      |> assign(:source, if(roots == [], do: "synthetic fixtures", else: "local run roots"))}
   end
 
@@ -42,35 +44,19 @@ defmodule FactoryConsole.DetailLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <main>
-      <p><a href="/">All runs</a></p>
-      <p :if={@detail == nil}>Run not found or unavailable. It may be unreadable, unsafe, or outside the configured run roots.</p>
-      <section :if={@detail != nil}>
-        <h1><%= @detail.issue %></h1>
-        <p>Status: <%= @detail.status %></p>
-        <p>Run: <%= @detail.id %></p>
-        <p>Attempt: <%= if @detail.attempt, do: @detail.attempt, else: "unknown" %></p>
-        <p>Source: <%= @detail.source %> (<%= @source %>)</p>
-        <p>Observed at: <%= format_time(@detail.observed_at) %></p>
-        <p :if={@detail.issue_url}><a href={@detail.issue_url} rel="noopener" target="_blank">Linear issue</a></p>
-        <p :if={@detail.summary}>Summary: <%= @detail.summary %></p>
-        <p :if={@detail.proposal}>Proposal: <%= @detail.proposal %></p>
-        <p :if={@detail.commit}>Commit: <%= @detail.commit %></p>
-        <p>Tests: <%= @detail.evidence.tests %> · CI: <%= @detail.evidence.ci %> · PR: <%= if @detail.evidence.pull_request, do: @detail.evidence.pull_request, else: "unknown" %></p>
-        <p :if={@detail.blocker}>Problem: <%= @detail.blocker.problem %></p>
-        <p :if={@detail.blocker && @detail.blocker.remedy}>Remedy: <%= @detail.blocker.remedy %></p>
-        <p>Local file observation only. Not a fresh Linear or GitHub check.</p>
-      </section>
-      <section :if={@errors != []} aria-label="Unreadable records">
-        <h2>Unreadable records</h2>
-        <ul>
-          <li :for={error <- @errors}><%= error.path %>: <%= error.reason %></li>
-        </ul>
-      </section>
+    <main class="layout">
+      <div>
+        <a class="back" href="/">Back to inbox</a>
+        <div :if={@detail == nil} class="alert" role="alert">
+          <h1>Run not found or unavailable</h1>
+          <p>It may be unreadable, unsafe, or outside the configured run roots.</p>
+        </div>
+        <Components.detail_panel :if={@detail != nil} detail={@detail} now={@now} source={@source} />
+        <Components.error_banner errors={@errors} />
+      </div>
     </main>
+    <link rel="stylesheet" href="/css/console.css" />
+    <script src="/js/console.js" defer></script>
     """
   end
-
-  defp format_time(nil), do: "unknown"
-  defp format_time(%DateTime{} = time), do: DateTime.to_iso8601(time)
 end
