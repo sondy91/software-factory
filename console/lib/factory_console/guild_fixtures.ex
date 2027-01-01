@@ -62,6 +62,7 @@ defmodule FactoryConsole.GuildFixtures do
         ]
       ),
       event(
+        @verified_outcome,
         "check.completed",
         "github",
         "repo:123456:check:300:revision:1",
@@ -83,6 +84,7 @@ defmodule FactoryConsole.GuildFixtures do
         ]
       ),
       event(
+        @verified_outcome,
         "review.accepted",
         "factory_host",
         "candidate-review:decision-2:revision:1",
@@ -103,6 +105,7 @@ defmodule FactoryConsole.GuildFixtures do
         ]
       ),
       event(
+        @verified_outcome,
         "merge.observed",
         "github",
         "repo:123456:pr:42:merge:#{String.duplicate("b", 40)}",

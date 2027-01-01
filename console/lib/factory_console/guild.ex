@@ -67,6 +67,15 @@ defmodule FactoryConsole.Guild do
 
   defp sort(observations), do: Enum.sort_by(observations, &{&1.occurred_at, &1.occurrence_key})
 
+  # Canonical form for duplicate comparison: map key order must not
+  # make the same fact look like a different one.
+  defp normalized(%{} = map) do
+    Map.new(Enum.sort_by(Map.to_list(map), &elem(&1, 0)), fn {k, v} -> {k, normalized(v)} end)
+  end
+
+  defp normalized(list) when is_list(list), do: Enum.map(list, &normalized/1)
+  defp normalized(other), do: other
+
   defp classify(outcome, observations) do
     Enum.reduce(observations, {[], 0, 0, [], []}, fn observation,
                                                      {accepted, dups, rejected, conflicts, seen} ->
