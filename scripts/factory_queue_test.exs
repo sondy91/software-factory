@@ -93,6 +93,47 @@ defmodule FactoryQueueTest do
              FactoryQueue.run_once!(root, "/upstream", discover, fn _ -> :ok end)
   end
 
+  test "a blocked notification leads with the worker question and remedy", %{root: root} do
+    owner = self()
+
+    launch = fn opts ->
+      File.mkdir!(opts.root)
+
+      FactoryOps.write!(Path.join(opts.root, "report.json"), %{
+        "status" => "blocked",
+        "summary" => "Which database should the migration target?",
+        "tests" => "not run",
+        "improvement" => "Confirm the target database, then retry."
+      })
+
+      :blocked
+    end
+
+    hooks = %{notify: fn title, body -> send(owner, {:note, title, body}) end}
+
+    assert {:blocked, "AS-999", _} =
+             FactoryQueue.run_once!(root, "/upstream", fn -> [@row] end, launch, hooks)
+
+    assert_received {:note, "AS-999 is parked",
+                     "Which database should the migration target? Remedy: Confirm the target database, then retry. Next: factory show AS-999"}
+  end
+
+  test "a blocked notification without a report falls back to the generic prompt", %{root: root} do
+    owner = self()
+    hooks = %{notify: fn title, body -> send(owner, {:note, title, body}) end}
+
+    assert {:blocked, "AS-999", _} =
+             FactoryQueue.run_once!(
+               root,
+               "/upstream",
+               fn -> [@row] end,
+               fn _ -> :blocked end,
+               hooks
+             )
+
+    assert_received {:note, "AS-999 is parked", "The worker needs input: factory show AS-999"}
+  end
+
   test "a failed launch preserves evidence and fences later dispatch after restart", %{root: root} do
     assert {:needs_attention, "AS-999", _} =
              FactoryQueue.run_once!(root, "/upstream", fn -> [@row] end, fn _ ->

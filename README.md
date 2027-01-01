@@ -23,6 +23,7 @@ Hosted Codex runs by default, on the [models you choose](docs/SETUP.md#3-add-cre
 
 ```sh
 factory status        # what the service is doing
+factory decisions     # blocked, parked, or failed runs waiting on you
 factory queue         # what runs next, and why other issues wait
 factory runs          # recent runs
 factory show AS-123   # details and the next step for one run
@@ -30,7 +31,7 @@ factory logs AS-123   # what the worker did
 factory --version     # executing revision vs. active service release
 ```
 
-You get a macOS notification when a run finishes, parks, or holds the queue.
+You get a macOS notification when a run finishes, parks, or holds the queue. A parked notification includes the worker's question or problem and the next command; `factory status` and `factory decisions` list every run waiting on you, oldest first.
 
 `factory status` and `factory queue` also report In Progress issues and
 unreconciled runs (closed-unmerged PRs with surviving branches, parked or

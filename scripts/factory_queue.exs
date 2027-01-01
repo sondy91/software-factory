@@ -428,7 +428,7 @@ defmodule FactoryQueue do
         notify.("#{issue} finished", "Review it with: factory publish #{issue}")
 
       :blocked ->
-        notify.("#{issue} is parked", "The worker needs input: factory show #{issue}")
+        notify.("#{issue} is parked", blocked_notification(run, issue))
 
       :deferred ->
         next = if failure["handoff"], do: "on the local fallback", else: "later"
@@ -443,6 +443,28 @@ defmodule FactoryQueue do
     end
 
     {outcome, issue, run}
+  end
+
+  # Lead with the worker's one-line question so the notification alone
+  # says what is needed, then the proposed remedy and the next command.
+  # Falls back to the generic prompt when no report was preserved.
+  defp blocked_notification(run, issue) do
+    report = FactoryOps.read(Path.join(run, "report.json"))
+
+    case report do
+      %{"summary" => summary} when is_binary(summary) and summary != "" ->
+        question = FactoryOps.title(summary, 160) || "The worker needs input."
+
+        remedy =
+          if is_binary(report["improvement"]) and report["improvement"] not in ["", "none"],
+            do: " Remedy: #{FactoryOps.title(report["improvement"], 80)}",
+            else: ""
+
+        "#{question}#{remedy} Next: factory show #{issue}"
+
+      _ ->
+        "The worker needs input: factory show #{issue}"
+    end
   end
 
   defp deferrable?(root, id, run, failure) do

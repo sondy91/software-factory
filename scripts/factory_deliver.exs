@@ -300,7 +300,11 @@ defmodule FactoryDeliver do
         })
       )
 
-    ops.notify.("#{saved["issue"]} is parked", saved["reason"])
+    ops.notify.(
+      "#{saved["issue"]} is parked",
+      "#{saved["reason"]} Next: factory show #{saved["issue"]}"
+    )
+
     saved
   end
 

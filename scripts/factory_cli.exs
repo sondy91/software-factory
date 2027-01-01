@@ -14,6 +14,7 @@ defmodule FactoryCLI do
 
   Commands:
     status              Service state, last poll, and latest run
+    decisions           Runs waiting for your decision, oldest first
     doctor              Check setup and credentials
     queue               Issues waiting to run
     check AS-123        Why an issue will or will not run
@@ -46,7 +47,7 @@ defmodule FactoryCLI do
   successfully, and performs no factory actions.
   """
 
-  @commands ~w(status doctor queue check run runs show logs publish retry adopt release pause resume models version help)
+  @commands ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume models version help)
 
   @command_help %{
     "status" => """
@@ -62,6 +63,23 @@ defmodule FactoryCLI do
       installed. When a worker is active, status shows the running issue
       instead of an idle phase. A held queue is reported as HELD with the
       next step (factory show, then factory release).
+    The Decisions section lists every blocked, parked, or failed run
+      awaiting operator input with its question or problem, proposed
+      remedy, and exact next command; factory decisions lists the same
+      runs oldest first.
+    """,
+    "decisions" => """
+    Usage: factory decisions [--help]
+
+    Purpose: List every run awaiting operator input across blocked,
+      parked, and needs-attention states, oldest first, with each
+      run's question or problem, proposed remedy, and exact next
+      command.
+    Arguments: none.
+    Flags: --help, -h (show this help; no factory action is taken).
+    Note: This only lists decisions. Respond through the existing
+      commands shown for each run, such as factory show, factory adopt,
+      factory retry, or factory publish.
     """,
     "doctor" => """
     Usage: factory doctor [--help]
@@ -479,6 +497,7 @@ defmodule FactoryCLI do
   defp help_text(topic)
        when topic in [
               ["status"],
+              ["decisions"],
               ["doctor"],
               ["queue"],
               ["check"],
@@ -612,6 +631,7 @@ defmodule FactoryCLI do
     end
 
     extra_status(ctx, titles)
+    print_decisions(ctx, runs)
     reconcile_lines(ctx)
   end
 
@@ -748,6 +768,11 @@ defmodule FactoryCLI do
     :ok
   end
 
+  def dispatch(["decisions"], ctx) do
+    print_decisions(ctx, FactoryQueue.dispatches(ctx.queue), true)
+    :ok
+  end
+
   def dispatch(["show", issue], ctx) do
     run = find!(ctx, issue)
     dir = run["run"]
@@ -760,6 +785,9 @@ defmodule FactoryCLI do
     if state["workspace"], do: line("Workspace", state["workspace"])
     if state["harness"], do: line("Harness", FactoryUsage.name(state["harness"]))
     if state["model"], do: line("Model", state["model"])
+
+    decision = decision_request(run)
+    if decision, do: print_decision_section(ctx, decision)
 
     if move = state["fallback"] do
       line("Fallback", move["reason"])
@@ -774,9 +802,13 @@ defmodule FactoryCLI do
     end
 
     if report do
-      line("Summary", report["summary"])
+      # A blocked decision section above already shows the question and remedy.
+      if !decision || decision.kind != "blocked", do: line("Summary", report["summary"])
       line("Tests", report["tests"])
-      if report["improvement"] != "none", do: line("Improve", report["improvement"])
+
+      if !decision || decision.kind != "blocked" do
+        if report["improvement"] != "none", do: line("Improve", report["improvement"])
+      end
     end
 
     review = FactoryOps.read(Path.join(dir, "operator-review.json")) || %{}
@@ -1075,8 +1107,20 @@ defmodule FactoryCLI do
           do: drive(ctx, run, issue),
           else: IO.puts("#{name} finished. Next: factory publish #{issue}")
 
-      {:blocked, _, _} ->
-        IO.puts("#{name} is parked. See: factory show #{issue}")
+      {:blocked, _, run} ->
+        report = FactoryOps.read(Path.join(run, "report.json")) || %{}
+
+        if is_binary(report["summary"]) and report["summary"] != "" do
+          IO.puts("#{name} is parked. #{report["summary"]}")
+
+          if is_binary(report["improvement"]) and report["improvement"] not in ["", "none"] do
+            IO.puts("Remedy: #{report["improvement"]}")
+          end
+        else
+          IO.puts("#{name} is parked.")
+        end
+
+        IO.puts("See: factory show #{issue}")
 
       {:deferred, _, dir} ->
         if again? and FactoryQueue.handoff(ctx.queue, found["id"]) do
@@ -1411,13 +1455,288 @@ defmodule FactoryCLI do
       if reviewer != :hosted, do: line("Reviewer", reviewer_text(reviewer))
     end
 
-    for {_, d} <- Enum.take(FactoryDeliver.all(ctx.queue), 5), d["step"] != "done" do
+    for {_, d} <- Enum.take(FactoryDeliver.all(ctx.queue), 5),
+        d["step"] not in ["done", "parked"] do
       state = String.trim("#{delivery_label(d)} #{d["reason"]}")
       title = titles[d["issue"]]
       line(d["issue"], if(title, do: "#{title}: #{state}", else: state))
     end
 
     :ok
+  end
+
+  # --- Operator decisions ---
+
+  # Every dispatch still awaiting operator input, oldest first. A run is
+  # awaiting input when its worker blocked, unattended delivery parked
+  # it, or the launch failed and needs attention. Pure file reads: no
+  # sweep, network, or mutation, so status and decisions stay read-only.
+  def decision_requests(runs) when is_list(runs) do
+    runs
+    |> Enum.map(&decision_request/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.sort_by(& &1.started_at, :asc)
+  end
+
+  def decision_requests(_), do: []
+
+  def decision_request(%{"run" => dir, "issue" => issue} = run) do
+    if File.exists?(Path.join(dir, "cleanup.done")) do
+      nil
+    else
+      case FactoryDeliver.read(dir) do
+        %{"step" => "parked"} = delivery ->
+          {problem, remedy, next} = parked_decision(delivery, dir, issue)
+
+          %{
+            issue: issue,
+            run: dir,
+            started_at: run["started_at"] || "",
+            kind: "parked",
+            problem: problem,
+            remedy: remedy,
+            next: next
+          }
+
+        _ ->
+          cond do
+            run["status"] == "blocked" ->
+              {question, remedy} = blocked_decision(dir)
+
+              %{
+                issue: issue,
+                run: dir,
+                started_at: run["started_at"] || "",
+                kind: "blocked",
+                problem: question,
+                remedy: remedy,
+                next: "factory show #{issue}"
+              }
+
+            run["status"] == "needs_attention" ->
+              failure =
+                run["failure"] || FactoryOps.read(Path.join(dir, "failure.json")) || %{}
+
+              problem =
+                one_line(failure["message"] || failure["reason"], "No reason was recorded.")
+
+              remedy =
+                if is_binary(failure["reason"]) and failure["reason"] != failure["message"],
+                  do: one_line(failure["reason"], "No remedy recorded."),
+                  else: "No remedy recorded."
+
+              %{
+                issue: issue,
+                run: dir,
+                started_at: run["started_at"] || "",
+                kind: "needs_attention",
+                problem: problem,
+                remedy: remedy,
+                next: "factory show #{issue}"
+              }
+
+            true ->
+              nil
+          end
+      end
+    end
+  end
+
+  def decision_request(_), do: nil
+
+  defp blocked_decision(dir) do
+    report = blocked_report(dir)
+    question = one_line(report["summary"], "Worker needs input.")
+
+    remedy =
+      cond do
+        is_binary(report["improvement"]) and report["improvement"] not in ["", "none"] ->
+          one_line(report["improvement"], "No remedy recorded.")
+
+        true ->
+          case proposal_remedy(dir) do
+            nil -> "No remedy recorded."
+            remedy -> remedy
+          end
+      end
+
+    {question, remedy}
+  end
+
+  defp blocked_report(dir) do
+    case FactoryOps.read(Path.join(dir, "report.json")) do
+      %{} = report -> report
+      _ -> workspace_report(dir)
+    end
+  end
+
+  defp workspace_report(dir) do
+    state = FactoryOps.read(Path.join(dir, "run.json")) || %{}
+
+    case state["workspace"] do
+      workspace when is_binary(workspace) ->
+        FactoryOps.read(Path.join(workspace, ".factory-worker-report.json")) || %{}
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp proposal_remedy(dir) do
+    review = FactoryOps.read(Path.join(dir, "operator-review.json")) || %{}
+
+    Enum.find_value(review["proposals"] || [], fn proposal ->
+      case one_line(proposal["remedy"]) do
+        nil -> nil
+        remedy -> remedy
+      end
+    end)
+  end
+
+  defp parked_decision(delivery, dir, issue) do
+    problem = one_line(delivery["reason"], "Delivery parked.")
+
+    cond do
+      Path.wildcard(Path.join(dir, "repairs/*/work/.controller-lock")) != [] ->
+        {problem,
+         "Confirm the repair worker stopped, then clear its claim following docs/FACTORY-SERVICE.md.",
+         "factory show #{issue}"}
+
+      delivery["pr"] && File.exists?(Path.join(dir, "independent-review.json")) ->
+        {problem, "Fix or close the PR on GitHub.", "factory show #{issue}"}
+
+      delivery["pr"] ->
+        {problem, "Try review again with factory publish, or close the PR on GitHub.",
+         "factory publish #{issue}"}
+
+      true ->
+        {problem, "Continue delivery with factory publish, or start fresh with factory retry.",
+         "factory publish #{issue}"}
+    end
+  end
+
+  defp one_line(text, fallback \\ nil)
+
+  defp one_line(text, fallback) when is_binary(text) do
+    FactoryOps.title(text, 200) || fallback
+  end
+
+  defp one_line(_, fallback), do: fallback
+
+  defp print_decisions(ctx, runs, detailed \\ false) do
+    enabled = color_enabled?(ctx)
+    decisions = decision_requests(runs)
+
+    IO.puts(section_header("Decisions", enabled))
+
+    case decisions do
+      [] ->
+        IO.puts("No runs are waiting for your decision.")
+
+      _ ->
+        for decision <- decisions do
+          print_decision_block(decision, ctx, detailed)
+        end
+    end
+
+    :ok
+  end
+
+  defp print_decision_block(decision, ctx, detailed) do
+    label =
+      case decision.kind do
+        "blocked" -> "blocked (worker needs input)"
+        "parked" -> "parked"
+        _ -> "needs attention"
+      end
+
+    heading =
+      if decision.started_at in [nil, ""],
+        do: "#{decision.issue} (#{label})",
+        else: "#{decision.issue} (#{label}) - started #{when_text(decision.started_at)}"
+
+    IO.puts("  #{heading}")
+
+    IO.puts(
+      "    #{if decision.kind == "blocked", do: "Question", else: "Problem"}: #{decision.problem}"
+    )
+
+    IO.puts("    Remedy: #{decision.remedy}")
+    IO.puts("    Next: #{decision.next}")
+
+    if detailed, do: print_decision_options(decision, ctx)
+  end
+
+  defp print_decision_section(ctx, decision) do
+    IO.puts(section_header("Decision needed", color_enabled?(ctx)))
+
+    IO.puts(
+      "  #{if decision.kind == "blocked", do: "Question", else: "Problem"}: #{decision.problem}"
+    )
+
+    IO.puts("  Remedy: #{decision.remedy}")
+    IO.puts("  Next: #{decision.next}")
+    print_decision_options(decision, ctx)
+  end
+
+  defp print_decision_options(decision, ctx) do
+    issue = decision.issue
+
+    options =
+      case decision.kind do
+        "blocked" ->
+          [
+            {"factory adopt #{issue}",
+             "adopt the preserved workspace and hand a checkpoint to a new worker (stays In Progress; only when the sweep classifies the run adoptable)"},
+            {"factory retry #{issue}",
+             "return the issue to Todo for a fresh attempt on a later poll; the current attempt is retired"},
+            {"factory publish #{issue}",
+             "review, commit, and open a draft PR; only works once the blocker is resolved and the preserved work is reviewable"}
+          ]
+
+        "parked" ->
+          if decision.next == "factory publish #{issue}" do
+            [
+              {"factory publish #{issue}", "continue delivery where it stopped"},
+              {"factory retry #{issue}",
+               "return the issue to Todo for a fresh attempt (unpublished runs only)"},
+              {"factory show #{issue}", "re-check the parked reason and delivery state"}
+            ]
+          else
+            [
+              {"factory show #{issue}", "re-check the parked reason and delivery state"},
+              {"factory publish #{issue}",
+               "continue delivery where it stopped (unpublished runs only)"},
+              {"factory retry #{issue}",
+               "return the issue to Todo for a fresh attempt (unpublished runs only)"}
+            ]
+          end
+
+        _ ->
+          base = [
+            {"factory adopt #{issue}",
+             "adopt the preserved workspace and hand a checkpoint to a new worker (stays In Progress; only when the sweep classifies the run adoptable)"},
+            {"factory retry #{issue}",
+             "return the issue to Todo for a fresh attempt on a later poll; the current attempt is retired"}
+          ]
+
+          held_issue = if ctx, do: held(ctx)["issue"], else: nil
+
+          if held_issue == issue do
+            base ++
+              [
+                {"factory release", "clear the held queue so automatic pickup can resume"}
+              ]
+          else
+            base
+          end
+      end
+
+    IO.puts("  Options:")
+
+    for {command, what} <- options do
+      IO.puts("    #{command} - #{what}")
+    end
   end
 
   defp extra_checks(ctx) do
@@ -1509,24 +1828,11 @@ defmodule FactoryCLI do
       if d["followup_url"], do: line("Follow-up", d["followup_url"])
 
       if d["step"] == "parked" do
+        {_problem, remedy, next} = parked_decision(d, dir, d["issue"])
         line("Reason", d["reason"])
-
-        line(
-          "Next",
-          cond do
-            Path.wildcard(Path.join(dir, "repairs/*/work/.controller-lock")) != [] ->
-              "Confirm the repair worker stopped, then see docs/FACTORY-SERVICE.md to clear its claim."
-
-            d["pr"] && File.exists?(Path.join(dir, "independent-review.json")) ->
-              "Fix or close the PR on GitHub."
-
-            d["pr"] ->
-              "factory publish #{d["issue"]} to try review again, or close the PR."
-
-            true ->
-              "factory publish #{d["issue"]} or factory retry #{d["issue"]}"
-          end
-        )
+        line("Problem", one_line(d["reason"], "Delivery parked."))
+        line("Remedy", remedy)
+        line("Next", next)
       end
     end
 
