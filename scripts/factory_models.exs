@@ -1,6 +1,9 @@
 unless Code.ensure_loaded?(FactoryOps), do: Code.require_file("factory_ops.exs", __DIR__)
 unless Code.ensure_loaded?(FactoryUsage), do: Code.require_file("factory_usage.exs", __DIR__)
 
+unless Code.ensure_loaded?(FactoryInference),
+  do: Code.require_file("factory_inference.exs", __DIR__)
+
 defmodule FactoryModels do
   @moduledoc """
   Label-selected local Ollama models. A local model label either resolves to
@@ -8,6 +11,8 @@ defmodule FactoryModels do
   stand in for cloud harnesses that are out of usage (ADR 0008). Unlabeled
   issues run on hosted Codex unless "default" selects Grok (ADR 0009).
   An optional "codex" block pins the hosted Codex worker and reviewer models.
+  Inference endpoints for Ollama and MTPLX come from an optional
+  "inference" block (ADR 0014); the harness stays Codex either way.
   """
 
   @ollama "http://127.0.0.1:11434"
@@ -68,11 +73,12 @@ defmodule FactoryModels do
       config = FactoryOps.read(path)
 
       unless is_map(config) and
-               Map.keys(config) -- ~w(models reviewer fallback cutoffs default codex grok) == [] and
+               Map.keys(config) --
+                 ~w(models reviewer fallback cutoffs default codex grok inference) == [] and
                is_map(Map.get(config, "models", %{})),
              do:
                raise(
-                 ~s(models.json must be an object with "models" and optional "default", "codex", "grok", "reviewer", "fallback", and "cutoffs".)
+                 ~s(models.json must be an object with "models" and optional "default", "codex", "grok", "reviewer", "fallback", "cutoffs", and "inference".)
                )
 
       models =
@@ -103,6 +109,7 @@ defmodule FactoryModels do
           do: grok!(Map.get(config, "grok", %{}))
 
       codex = codex!(Map.get(config, "codex", %{}))
+      inference = inference!(Map.get(config, "inference", %{}))
       fallback = config["fallback"]
 
       unless is_nil(fallback) or (is_binary(fallback) and Map.has_key?(models, fallback)),
@@ -125,7 +132,8 @@ defmodule FactoryModels do
         default: default,
         review_harness: review_harness,
         codex: codex,
-        grok: grok
+        grok: grok,
+        inference: inference
       }
     else
       %{
@@ -136,10 +144,47 @@ defmodule FactoryModels do
         default: "codex",
         review_harness: "codex",
         codex: %{},
-        grok: nil
+        grok: nil,
+        inference: %{}
       }
     end
   end
+
+  # Endpoints are loopback HTTP only and are prepared by the controller
+  # (FactoryInference), never by a sandboxed worker.
+  defp inference!(inference) when is_map(inference) do
+    unless Map.keys(inference) -- ~w(ollama mtplx) == [] and
+             Enum.all?(inference, fn {provider, entry} ->
+               case entry do
+                 url when is_binary(url) ->
+                   match?({:ok, _}, FactoryInference.validate_endpoint(url, provider))
+
+                 %{"base_url" => url, "load_timeout_ms" => timeout} when is_binary(url) ->
+                   match?({:ok, _}, FactoryInference.validate_endpoint(url, provider)) and
+                     is_integer(timeout) and timeout in 1_000..600_000
+
+                 %{"base_url" => url} when is_binary(url) ->
+                   match?({:ok, _}, FactoryInference.validate_endpoint(url, provider))
+
+                 %{"load_timeout_ms" => timeout} ->
+                   is_integer(timeout) and timeout in 1_000..600_000
+
+                 %{} ->
+                   true
+
+                 _ ->
+                   false
+               end
+             end),
+           do:
+             raise(
+               ~s(models.json "inference" maps "ollama" and "mtplx" to a loopback "base_url" and optional "load_timeout_ms" 1000-600000.)
+             )
+
+    inference
+  end
+
+  defp inference!(_), do: raise(~s(models.json "inference" must be an object.))
 
   # Cloud harnesses this install uses.
   def harnesses(%{grok: nil}), do: ["codex"]
@@ -457,6 +502,12 @@ defmodule FactoryModels do
   # `bound` is the label the issue carried when the controller chose this model.
   def prepare!(root, %{"label" => label} = local, bound \\ nil) do
     bound = bound || label
+    {provider, local} = Map.pop(local, "provider", "ollama")
+    {inference, local} = Map.pop(local, "inference", %{})
+
+    unless provider in FactoryInference.providers() and is_map(inference),
+      do: raise("Invalid inference provider")
+
     entry = entry!(Map.reject(Map.delete(local, "label"), fn {_, v} -> is_nil(v) end))
     entry = Map.put(entry, "effort", local_effort(entry))
 
@@ -467,14 +518,19 @@ defmodule FactoryModels do
     File.mkdir!(home)
     File.chmod!(home, 0o700)
     config = Path.join(home, "config.toml")
-    File.write!(config, codex_config(entry), [:write, :exclusive])
+
+    File.write!(config, codex_config(entry, provider: provider, inference: inference), [
+      :write,
+      :exclusive
+    ])
+
     File.chmod!(config, 0o600)
 
     state = %{
       "model" => entry["model"],
       "effort" => entry["effort"],
       "model_label" => label,
-      "provider" => "ollama",
+      "provider" => provider,
       "codex_home" => home
     }
 
@@ -496,9 +552,13 @@ defmodule FactoryModels do
     {state, env}
   end
 
-  def codex_config(%{"model" => model} = entry) do
+  def codex_config(%{"model" => model} = entry, opts \\ []) do
     context = entry["context"]
     effort = local_effort(entry)
+    provider = opts[:provider] || "ollama"
+
+    {:ok, endpoint} =
+      FactoryInference.endpoint(provider, inference: opts[:inference] || %{})
 
     [
       ~s(model = "#{model}"),
@@ -510,8 +570,8 @@ defmodule FactoryModels do
       context && "model_auto_compact_token_limit = #{div(context * 3, 4)}",
       "",
       "[model_providers.local]",
-      ~s(name = "Ollama"),
-      ~s(base_url = "#{base_url()}"),
+      ~s(name = "#{if provider == "mtplx", do: "MTPLX", else: "Ollama"}"),
+      ~s(base_url = "#{endpoint}/v1/"),
       ~s(wire_api = "responses"),
       "requires_openai_auth = false",
       "request_max_retries = 2",
