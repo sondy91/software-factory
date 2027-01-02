@@ -102,6 +102,25 @@ defmodule FactoryWorkerIdentityTest do
              FactoryWorkerIdentity.attribution(profile, "assignment-2222222222222222")
   end
 
+  test "replaying an assignment ID is idempotent and conflicting reuse is rejected" do
+    runtime = %{"harness" => "codex", "model" => "gpt-5.1-codex"}
+    opts = [source: "dispatch", assignment_id: "assignment-1111111111111111", now: @t1]
+    assert {:ok, first} = FactoryWorkerIdentity.assign(profile(), runtime, opts)
+
+    assert {:ok, ^first} =
+             FactoryWorkerIdentity.assign(first, runtime, Keyword.put(opts, :now, @t2))
+
+    assert {:error, :assignment_conflict} =
+             FactoryWorkerIdentity.assign(first, %{runtime | "model" => "other"}, opts)
+
+    assert {:error, :assignment_conflict} =
+             FactoryWorkerIdentity.assign(
+               first,
+               runtime,
+               Keyword.put(opts, :source, "continuation")
+             )
+  end
+
   test "assign rejects access-bearing, unknown, or empty runtimes" do
     profile = profile()
 

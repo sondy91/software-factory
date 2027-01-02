@@ -97,7 +97,9 @@ defmodule FactoryWorkerIdentity do
   map carrying at least one of `provider`, `harness`, `model`, `host`,
   or `session_id`. Unknown or access-bearing keys are rejected. `opts`
   may carry `:source` (default `"dispatch"`), `:assignment_id`, `:now`,
-  and `:started_at`. The profile's identity, name, and role are unchanged.
+  and `:started_at`. Replaying an existing assignment ID with the same
+  runtime, source, and optional start time is idempotent; conflicting
+  reuse is rejected. The profile's identity, name, and role are unchanged.
   """
   def assign(profile, runtime, opts \\ []) do
     cond do
@@ -128,6 +130,27 @@ defmodule FactoryWorkerIdentity do
       not is_nil(Keyword.get(opts, :assignment_id)) and
           not Regex.match?(@assignment_id, Keyword.get(opts, :assignment_id)) ->
         {:error, :invalid_assignment_id}
+
+      Enum.any?(
+        profile["assignments"],
+        &(&1["assignment_id"] == Keyword.get(opts, :assignment_id))
+      ) ->
+        previous =
+          Enum.find(
+            profile["assignments"],
+            &(&1["assignment_id"] == Keyword.get(opts, :assignment_id))
+          )
+
+        same_start =
+          case Keyword.get(opts, :started_at) do
+            nil -> true
+            started_at -> previous["started_at"] == iso(started_at)
+          end
+
+        if Map.take(previous, @runtime_keys) == runtime and
+             previous["source"] == Keyword.get(opts, :source, "dispatch") and same_start,
+           do: {:ok, profile},
+           else: {:error, :assignment_conflict}
 
       true ->
         assignment = %{
