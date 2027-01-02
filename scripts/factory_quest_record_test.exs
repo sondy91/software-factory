@@ -93,6 +93,7 @@ defmodule FactoryQuestRecordTest do
     FactoryQuestRecord.attach!(c.root, c.spec_path)
 
     assert {:ok, state, :accepted} = FactoryQuestRecord.review!(c.root, "operator:austin")
+
     assert state["quest"]["missing"] == [
              "criterion:first",
              "criterion:second",
