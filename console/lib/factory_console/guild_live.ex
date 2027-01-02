@@ -4,7 +4,7 @@ defmodule FactoryConsole.GuildLive do
   persistent logical worker. Renders projections only; it writes nothing and
   never grants, approves, or merges anything.
 
-  When run roots are configured, the first quest-bearing run found (by
+  When run roots are configured, the last quest-bearing run found (by
   sorted run directory) is shown from `QuestRead` — real controller state
   re-projected through `Guild`. With no roots configured, deterministic
   fixtures are used instead, labelled as such.
