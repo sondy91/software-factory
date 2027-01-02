@@ -110,7 +110,10 @@ defmodule FactoryPrepare do
   end
 
   defp run!(cmd, args) do
-    case System.cmd(cmd, args, stderr_to_stdout: true, env: git_env()) do
+    # Run from a neutral directory: a worktree's .git file may point outside
+    # the caller's allowed paths, and repository discovery from the cwd would
+    # then fail before any explicit -C path is used.
+    case System.cmd(cmd, args, stderr_to_stdout: true, env: git_env(), cd: System.tmp_dir!()) do
       {out, 0} ->
         out
 
