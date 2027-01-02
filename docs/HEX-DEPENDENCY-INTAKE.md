@@ -65,6 +65,14 @@ an automated intake or service-dispatch feature. The binary was not mirrored by
 Nexus; production use still needs a reviewed artifact intake, integrity and
 platform checks, and sandbox handoff.
 
+Re-proved on 2027-01-02 against a freshly staged bundle
+(`as-111-lock-20270102`) for the current `console/mix.lock`: `mix deps.get`
+offline from the bundle, then `mix test` in a network-disabled Codex sandbox
+with `MIX_OS_CONCURRENCY_LOCK=0` and the checksum-verified NIF in
+`ELIXIR_MAKE_CACHE_DIR` — 45 tests passed. The sandboxed invocation still
+needs `MIX_OS_CONCURRENCY_LOCK=0`; Mix reports its optional event
+subscription denied, which is harmless.
+
 ## Verification
 
 In enforcement mode, the live Nexus check rejected the saved AS-85 lock at Phoenix 1.8.17. In audit mode, Nexus supplied the same 15 locked packages after the advisory and checksum checks. The receipt recorded three releases younger than seven days. A clean workspace installed the exact lock offline, compiled the console, and passed all five console tests. A separate sandboxed check reached the console over IPv4 loopback.
