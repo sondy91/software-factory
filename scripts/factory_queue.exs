@@ -991,7 +991,24 @@ defmodule FactoryQueue do
 
     launch = Keyword.get(opts, :launch, &adopt_launch!/1)
     launch.(launch_opts)
+    record_adopted_launch!(run)
     {:adopted, issue, run, checkpoint_path}
+  end
+
+  # Adopted runs go through the relay, so a launch confirmation is the
+  # same observed evidence as a fresh dispatch. Record only when both
+  # the confirmation and a worker report exist; otherwise leave the
+  # run unrecorded for reconciliation instead of guessing an outcome.
+  defp record_adopted_launch!(run) do
+    if File.exists?(Path.join(run, "launch-confirmation.json")) do
+      case FactoryOps.read(Path.join(run, "report.json")) do
+        %{"status" => status} when is_binary(status) ->
+          FactoryLaunch.record!(run, if(status == "blocked", do: "blocked", else: "finished"))
+
+        _ ->
+          :ok
+      end
+    end
   end
 
   defp acceptance_criteria(nil), do: ""

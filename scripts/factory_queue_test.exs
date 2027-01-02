@@ -229,6 +229,27 @@ defmodule FactoryQueueTest do
       assert checkpoint["acceptance_criteria"] =~ "It works."
       assert checkpoint["local_commits"] == ["head-sha"]
       assert checkpoint["last_outcome"] == "needs_attention"
+
+      FactoryRunState.create!(run, %{
+        "issue_id" => @id,
+        "issue_key" => "AS-999",
+        "repo" => "sondy91/software-factory",
+        "base" => "main",
+        "base_sha" => String.duplicate("a", 40)
+      })
+
+      File.write!(
+        Path.join(run, "launch-confirmation.json"),
+        JSON.encode!(%{
+          "harness" => "codex",
+          "model" => "gpt-6.1-terra",
+          "provider" => "openai",
+          "permission_profile" => "factory",
+          "observed_at" => "2027-01-01T00:00:00Z"
+        })
+      )
+
+      File.write!(Path.join(run, "report.json"), JSON.encode!(%{"status" => "finished"}))
       :ok
     end
 
@@ -240,6 +261,10 @@ defmodule FactoryQueueTest do
              )
 
     assert_received {:acquired, @id, _}
+
+    {:ok, state} = FactoryRunState.load(run)
+    assert length(state["attempts"]) == 1
+    assert hd(state["attempts"])["worker"]["assignment"]["model"] == "gpt-6.1-terra"
   end
 
   test "sweep refuses a live-claim run", %{root: root} do
