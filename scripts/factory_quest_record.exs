@@ -69,6 +69,59 @@ defmodule FactoryQuestRecord do
   end
 
   @doc """
+  Record a human operator's acceptance of the candidate for `run_dir`.
+  Like criterion acceptance, this is `factory_host` / `human_operator`
+  evidence only; workers cannot accept reviews. Re-issuing the same
+  decision is a duplicate, not a second acceptance.
+  """
+  def review!(run_dir, operator, opts \\ []) do
+    unless is_binary(operator) and operator != "" and
+             not String.starts_with?(operator, ["worker:", "worker-"]),
+           do: raise("Review acceptance requires an explicit operator identity")
+
+    case FactoryQuest.quest(run_dir) do
+      :error ->
+        {:error, :no_quest}
+
+      {:ok, quest} ->
+        outcome = quest["outcome"]
+        occurrence = "review:#{outcome["id"]}:#{outcome["criteria_revision"]}"
+
+        if Enum.any?(quest["observations"] || [], &(&1["occurrence_key"] == occurrence)) do
+          {:ok, load_state!(run_dir), :duplicate}
+        else
+          now = DateTime.utc_now() |> DateTime.to_iso8601()
+
+          observation = %{
+            "schema_version" => 1,
+            "outcome_id" => outcome["id"],
+            "run_id" => "run:#{Path.basename(run_dir)}",
+            "attempt_id" => last_attempt(run_dir),
+            "candidate_sha" => outcome["candidate_sha"],
+            "policy_version" => outcome["policy_version"],
+            "event_id" => occurrence,
+            "kind" => "review.accepted",
+            "source" => "factory_host",
+            "occurrence_key" => occurrence,
+            "occurred_at" => now,
+            "recorded_at" => now,
+            "verifier" => %{"kind" => "human_operator", "id" => operator},
+            "evidence" => [
+              %{
+                "kind" => "candidate_review",
+                "id" => occurrence,
+                "criteria_revision" => outcome["criteria_revision"],
+                "decision" => "accepted"
+              }
+            ]
+          }
+
+          FactoryQuest.record!(run_dir, observation, opts)
+        end
+    end
+  end
+
+  @doc """
   Record one operator criterion decision for `run_dir`. `operator` is the
   explicit operator identity (for example `operator:austin`); it must not
   be a worker identity. Returns `{:ok, state, effect}`.
@@ -137,6 +190,20 @@ defmodule FactoryQuestRecord do
             FactoryQuest.record!(run_dir, observation, opts)
           end
         end
+    end
+  end
+
+  defp load_state!(run_dir) do
+    case FactoryRunState.load(run_dir) do
+      {:ok, state} -> state
+      :error -> raise("run-state.json missing or invalid; preserve the run and reconcile")
+    end
+  end
+
+  defp last_attempt(run_dir) do
+    case List.last(load_state!(run_dir)["attempts"] || []) do
+      %{"attempt" => number} -> "attempt:#{number}"
+      _ -> "attempt:unrecorded"
     end
   end
 end

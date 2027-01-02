@@ -161,11 +161,13 @@ defmodule FactoryCLI do
     "quest" => """
     Usage: factory quest AS-123 --spec PATH [--help]
            factory quest AS-123 accept CRITERION --operator ID [--help]
+           factory quest AS-123 review --operator ID [--help]
            factory quest AS-123 sync [--help]
 
     Purpose: Attach an operator-authored quest spec to one selected run,
       record a human operator's acceptance of one required criterion, or
-      sync check/review/merge evidence from GitHub via the authenticated
+      record a human operator's acceptance of the candidate, or sync
+      check/review/merge evidence from GitHub via the authenticated
       adapter. Workers cannot accept criteria; acceptance is recorded
       only as factory_host / human_operator evidence.
     Arguments: AS-123 (required issue identifier, like AS-123).
@@ -1040,6 +1042,21 @@ defmodule FactoryCLI do
           "Quest for #{issue} is #{quest["status"]} (missing: #{Enum.join(quest["missing"], ", ")})"
         )
 
+      ["review" | flags] ->
+        case OptionParser.parse(flags, strict: [operator: :string]) do
+          {[operator: operator], [], []} ->
+            case FactoryQuestRecord.review!(run["run"], operator) do
+              {:ok, state, effect} ->
+                IO.puts("Review for #{issue}: #{effect}; quest is #{state["quest"]["status"]}")
+
+              {:error, reason} ->
+                raise "Cannot record review for #{issue}: #{reason}"
+            end
+
+          _ ->
+            raise "Usage: factory quest AS-123 review --operator ID"
+        end
+
       ["accept", criterion | flags] ->
         case OptionParser.parse(flags, strict: [operator: :string]) do
           {[operator: operator], [], []} ->
@@ -1058,7 +1075,7 @@ defmodule FactoryCLI do
         end
 
       _ ->
-        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID | factory quest AS-123 sync"
+        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID | factory quest AS-123 review --operator ID | factory quest AS-123 sync"
     end
   end
 
