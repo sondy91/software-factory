@@ -29,6 +29,9 @@ defmodule FactoryCLI do
     pause | resume      Stop or start automatic pickup
     models              Models, cloud usage, and the local fallback
     models trial [NAME] Qualify a reviewer
+    inference status [PROVIDER]  Ollama/MTPLX discovery and health (read-only)
+    inference check PROVIDER MODEL  Is a model installed and loaded?
+    inference verify PROVIDER MODEL  Cold start, reuse, tool probe, release
     help [command]      Show this help, or help for one command
     --version | -v      Print the executing revision and service release
     version             Print the executing revision and service release
@@ -47,7 +50,7 @@ defmodule FactoryCLI do
   successfully, and performs no factory actions.
   """
 
-  @commands ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume models version help)
+  @commands ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume models inference version help)
 
   @command_help %{
     "status" => """
@@ -210,6 +213,19 @@ defmodule FactoryCLI do
 
     Purpose: Qualify a reviewer by running the reviewer trial.
     Arguments: NAME (optional reviewer name).
+    Flags: --help, -h (show this help; no factory action is taken).
+    """,
+    "inference" => """
+    Usage: factory inference status [PROVIDER] [--help]
+           factory inference check PROVIDER MODEL [--help]
+           factory inference verify PROVIDER MODEL [--help]
+
+    Purpose: Prepare and prove local inference from the trusted controller.
+      status is read-only; check reports whether a model is loaded; verify
+      cold-starts or reuses the model, probes a tool call, and releases
+      the lease. Workers never prepare inference and keep shell networking
+      disabled. PROVIDER is ollama or mtplx.
+    Arguments: PROVIDER (ollama or mtplx), MODEL (installed model name).
     Flags: --help, -h (show this help; no factory action is taken).
     """,
     "help" => """
@@ -483,6 +499,12 @@ defmodule FactoryCLI do
   defp help_topic(["models", "trial", flag]) when flag in ["-h", "--help"] or flag == "help",
     do: {:ok, ["models", "trial"]}
 
+  defp help_topic(["inference", flag]) when flag in ["-h", "--help"] or flag == "help",
+    do: {:ok, ["inference"]}
+
+  defp help_topic(["inference", _sub, flag]) when flag in ["-h", "--help"] or flag == "help",
+    do: {:ok, ["inference"]}
+
   defp help_topic(["models", "trial", _name, flag])
        when flag in ["-h", "--help"] or flag == "help",
        do: {:ok, ["models", "trial"]}
@@ -513,6 +535,7 @@ defmodule FactoryCLI do
               ["resume"],
               ["models"],
               ["models", "trial"],
+              ["inference"],
               ["version"],
               ["help"]
             ] do
@@ -1022,6 +1045,43 @@ defmodule FactoryCLI do
     IO.puts("#{model} passed and can review delivered runs.")
   end
 
+  def dispatch(["inference", "status" | providers], ctx) when length(providers) <= 1 do
+    opts = inference_opts(ctx)
+    names = providers |> List.first() |> then(&((&1 && [&1]) || FactoryInference.providers()))
+
+    for provider <- names do
+      case FactoryInference.discover(provider, opts) do
+        {:ok, %{endpoint: endpoint, models: models}} ->
+          IO.puts("#{provider} #{endpoint}: ok")
+          for model <- models, do: IO.puts("  #{model["id"]} loaded=#{inspect(model["loaded"])}")
+
+        {:error, error} ->
+          IO.puts("#{provider}: unavailable (#{inspect(error)})")
+      end
+    end
+  end
+
+  def dispatch(["inference", "check", provider, model], ctx) do
+    case FactoryInference.ready(provider, model, inference_opts(ctx)) do
+      {:ok, _} -> IO.puts("#{provider} #{model}: loaded")
+      {:error, error} -> raise "#{provider} #{model}: #{inspect(error)}"
+    end
+  end
+
+  def dispatch(["inference", "verify", provider, model], ctx) do
+    report = FactoryInference.verify(provider, model, inference_opts(ctx))
+
+    for step <- report["steps"],
+        do: IO.puts("#{if step["ok"], do: "ok  ", else: "FAIL"}  #{step["name"]}")
+
+    IO.puts("observed: #{inspect(report["observed_model"])}")
+    unless report["passed"], do: raise("Inference verify failed for #{provider} #{model}")
+    IO.puts("#{provider} #{model}: passed")
+  end
+
+  def dispatch(["inference" | _], _ctx),
+    do: raise("Usage: factory inference status|check|verify ...\n\n" <> @help)
+
   def dispatch(_, _ctx), do: raise("Unknown command.\n\n" <> @help)
 
   # A check passes with true or warns with :warn. Only failures fail the command.
@@ -1366,6 +1426,16 @@ defmodule FactoryCLI do
         ],
         Map.get(ctx, :models, [])
       )
+
+  defp inference_opts(ctx) do
+    opts = model_opts(ctx)
+    config = try_load(opts[:path]) || %{inference: %{}}
+
+    Keyword.merge(opts,
+      inference: Map.get(config, :inference, %{}),
+      transport: opts[:transport] || (&FactoryInference.http/4)
+    )
+  end
 
   # One command reads each harness's usage once.
   defp cached_usage(harness) do

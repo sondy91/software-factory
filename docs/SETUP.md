@@ -150,6 +150,19 @@ Hosted Codex reviews by default. To review locally, add `"reviewer": "<model>"` 
 
 `"fallback"` is optional. It names the local model that takes over runs and reviews while cloud usage is exhausted ([ADR 0008](decisions/0008-local-fallback.md)). Run `factory models trial model-muse` once so it can review too. Codex switches at 90% used and Grok at 80%. To change that, add `"cutoffs": { "codex": 95 }`. To test the switch, run `FACTORY_SIMULATE_EXHAUSTED=codex factory check AS-123`.
 
+Inference endpoints are loopback-only and prepared by the controller, never by a sandboxed worker ([ADR 0014](decisions/0014-inference-management.md)). Defaults are Ollama on port 11434 and MTPLX on port 8000. Override them with an `"inference"` block:
+
+```json
+{
+  "inference": {
+    "ollama": { "base_url": "http://127.0.0.1:11434", "load_timeout_ms": 120000 },
+    "mtplx": { "base_url": "http://127.0.0.1:8000" }
+  }
+}
+```
+
+Check either backend read-only with `factory inference status`, confirm a loaded model with `factory inference check ollama <model>`, and prove a tool-capable session (cold start, reuse, release) with `factory inference verify mtplx <model>`. Verify reports the observed provider and model; a failed verify keeps checkpoints and any other owner's lease.
+
 ## 8. Use Grok (optional)
 
 Read the [measured exposure](decisions/0009-grok-adapter.md#measured-exposure) first. Keep the Codex setup from step 3, because local models and the fallback run through Codex. Turn off auto top-up on your Grok account. Then install the Grok CLI in `~/.local/bin` and sign in to a dedicated profile:

@@ -37,6 +37,35 @@ defmodule FactoryCLITest do
     assert_raise RuntimeError, ~r/AS-123/, fn -> FactoryCLI.main(["show", "../x"], ctx) end
   end
 
+  test "inference status and check use configured endpoints read-only", %{ctx: ctx} do
+    path = Path.join(ctx.service, "models.json")
+
+    FactoryOps.write!(path, %{
+      models: %{},
+      inference: %{"ollama" => %{"base_url" => "http://127.0.0.1:11434"}}
+    })
+
+    transport = fn
+      _, url, _, _ when url == "http://127.0.0.1:11434/api/tags" ->
+        {:ok, 200, %{"models" => [%{"name" => "qwen:35b", "digest" => "d1"}]}}
+
+      _, url, _, _ when url == "http://127.0.0.1:11434/api/ps" ->
+        {:ok, 200, %{"models" => [%{"name" => "qwen:35b"}]}}
+
+      _, _, _, _ ->
+        {:error, :unavailable}
+    end
+
+    ctx = Map.put(ctx, :models, path: path, transport: transport)
+    assert cli(ctx, ["inference", "status", "ollama"]) =~ "qwen:35b loaded=true"
+    assert cli(ctx, ["inference", "check", "ollama", "qwen:35b"]) =~ "loaded"
+    assert cli(ctx, ["inference", "--help"]) =~ "factory inference verify"
+
+    assert_raise RuntimeError, fn ->
+      FactoryCLI.main(["inference", "check", "ollama", "gone:1b"], ctx)
+    end
+  end
+
   test "version reports full and short executing SHA and a matching service release", %{ctx: ctx} do
     executing = String.duplicate("a", 40)
     previous = String.duplicate("b", 40)
