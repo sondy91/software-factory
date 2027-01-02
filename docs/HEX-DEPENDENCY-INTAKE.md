@@ -47,6 +47,32 @@ Finish [onboarding](https://help.sonatype.com/en/ce-onboarding.html), rotate the
 
 Schedule `Repository - Delete unused components` daily for the `factory-hex` repository with 30 days since last use, then `Admin - Compact blob store` for the matching blob store. The quota gives an alert. The Docker engine's disk budget governs available space. Intake bounds the number of lock entries and limits staged archives to 128 MiB per bundle. Retain approved bundles only for the runs that need them.
 
+## Native build artifacts
+
+The Hex bundle contains package archives, not additional native build artifacts
+that packages download during compilation. For example, `lazy_html` uses an
+`elixir_make` precompiled NIF or fetches Lexbor sources. An offline worker needs
+those inputs staged separately; a successful offline `mix deps.get` alone does
+not prove an offline build. Do not expose the worker to the network to fill
+this gap.
+
+In the AS-111 operator proof, the Apple Silicon `lazy_html` 0.1.17 NIF was
+downloaded directly from its release URL and checked against `checksum.exs` in
+the signed, lock-verified Hex package. With that artifact supplied through
+`ELIXIR_MAKE_CACHE_DIR`, a clean checkout built and passed 40 tests in a Codex
+macOS sandbox whose outbound network probe failed. This was a manual proof, not
+an automated intake or service-dispatch feature. The binary was not mirrored by
+Nexus; production use still needs a reviewed artifact intake, integrity and
+platform checks, and sandbox handoff.
+
+Re-proved on 2027-01-02 against a freshly staged bundle
+(`as-111-lock-20270102`) for the current `console/mix.lock`: `mix deps.get`
+offline from the bundle, then `mix test` in a network-disabled Codex sandbox
+with `MIX_OS_CONCURRENCY_LOCK=0` and the checksum-verified NIF in
+`ELIXIR_MAKE_CACHE_DIR` — 45 tests passed. The sandboxed invocation still
+needs `MIX_OS_CONCURRENCY_LOCK=0`; Mix reports its optional event
+subscription denied, which is harmless.
+
 ## Verification
 
 In enforcement mode, the live Nexus check rejected the saved AS-85 lock at Phoenix 1.8.17. In audit mode, Nexus supplied the same 15 locked packages after the advisory and checksum checks. The receipt recorded three releases younger than seven days. A clean workspace installed the exact lock offline, compiled the console, and passed all five console tests. A separate sandboxed check reached the console over IPv4 loopback.

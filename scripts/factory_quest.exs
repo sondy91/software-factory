@@ -14,7 +14,8 @@ defmodule FactoryQuest do
   a restart reloads the same journal and replays to the same state.
   """
 
-  @kinds ~w(criterion.accepted check.completed review.accepted merge.observed)
+  @kinds ~w(criterion.accepted check.completed review.accepted merge.observed outcome.reopened outcome.reverted)
+  @corrections ~w(outcome.reopened outcome.reverted)
   @sha ~r/^[0-9a-f]{40}$/
 
   @doc "Build an empty quest for `outcome`, or `{:error, reason}`."
@@ -98,7 +99,7 @@ defmodule FactoryQuest do
         "rejected" => rejected
       })
       when is_map(outcome) and is_list(observations) and is_list(conflicts) and
-             status in ["unverified", "verified"] and
+             status in ["unverified", "verified", "withdrawn"] and
              is_integer(accepted) and is_integer(duplicates) and is_integer(rejected) do
     validate_outcome(outcome) == :ok
   end
@@ -226,19 +227,46 @@ defmodule FactoryQuest do
 
   defp fact_key(%{"kind" => "review.accepted"}), do: {"review"}
   defp fact_key(%{"kind" => "merge.observed"}), do: {"merge"}
+
+  defp fact_key(%{"kind" => kind}) when kind in @corrections,
+    do: {"correction", kind}
+
   defp fact_key(_), do: {:unknown}
 
   defp project(quest) do
     outcome = quest["outcome"]
-    latest = latest_by_fact(quest["observations"])
-    missing = missing_requirements(outcome, latest)
-    verified = missing == [] and quest["conflicts"] == []
 
-    Map.merge(quest, %{
-      "status" => if(verified, do: "verified", else: "unverified"),
-      "missing" => missing,
-      "verified_outcome_count" => if(verified, do: 1, else: 0)
-    })
+    # Corrections supersede everything recorded before them: a reopened
+    # quest must re-earn every requirement, and a reverted quest is
+    # withdrawn. Only observations after the last correction count.
+    {since_correction, last_correction} =
+      quest["observations"]
+      |> Enum.sort_by(&{&1["occurred_at"], &1["occurrence_key"]})
+      |> Enum.reduce({[], nil}, fn observation, {since, last} ->
+        if observation["kind"] in @corrections,
+          do: {[], observation["kind"]},
+          else: {since ++ [observation], last}
+      end)
+
+    cond do
+      last_correction == "outcome.reverted" ->
+        Map.merge(quest, %{
+          "status" => "withdrawn",
+          "missing" => [],
+          "verified_outcome_count" => 0
+        })
+
+      true ->
+        latest = latest_by_fact(since_correction)
+        missing = missing_requirements(outcome, latest)
+        verified = missing == [] and quest["conflicts"] == []
+
+        Map.merge(quest, %{
+          "status" => if(verified, do: "verified", else: "unverified"),
+          "missing" => missing,
+          "verified_outcome_count" => if(verified, do: 1, else: 0)
+        })
+    end
   end
 
   defp latest_by_fact(observations) do
@@ -458,6 +486,20 @@ defmodule FactoryQuest do
       :ok
     else
       :invalid_merge_evidence
+    end
+  end
+
+  defp validate_kind(outcome, %{"kind" => kind} = observation) when kind in @corrections do
+    evidence = first_evidence(observation)
+    decision = if kind == "outcome.reopened", do: "reopened", else: "reverted"
+
+    if observation["source"] == "factory_host" and
+         observation["verifier"]["kind"] == "human_operator" and
+         evidence["kind"] == "outcome_correction" and evidence["decision"] == decision and
+         evidence["criteria_revision"] == outcome["criteria_revision"] do
+      :ok
+    else
+      :invalid_correction_evidence
     end
   end
 

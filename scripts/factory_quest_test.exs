@@ -74,6 +74,77 @@ defmodule FactoryQuestTest do
     assert quest["status"] == "verified" and quest["verified_outcome_count"] == 1
   end
 
+  defp correction(fixture, decision, occurred_at) do
+    %{
+      "schema_version" => 1,
+      "outcome_id" => fixture["outcome"]["id"],
+      "run_id" => "run:00000000-0000-4000-8000-000000000001",
+      "attempt_id" => "attempt:00000000-0000-4000-8000-000000000002",
+      "candidate_sha" => fixture["outcome"]["candidate_sha"],
+      "policy_version" => "factory-outcome@1",
+      "event_id" => "correction-#{decision}",
+      "kind" => "outcome.#{decision}",
+      "source" => "factory_host",
+      "occurrence_key" => "correction:#{decision}:1",
+      "occurred_at" => occurred_at,
+      "recorded_at" => occurred_at,
+      "verifier" => %{"kind" => "human_operator", "id" => "operator:fixture-reviewer"},
+      "evidence" => [
+        %{
+          "kind" => "outcome_correction",
+          "id" => "correction-#{decision}",
+          "criteria_revision" => fixture["outcome"]["criteria_revision"],
+          "decision" => decision
+        }
+      ]
+    }
+  end
+
+  test "reopening a verified quest requires every requirement again", %{
+    fixture: fixture,
+    outcome: outcome
+  } do
+    {:ok, quest} = FactoryQuest.replay(outcome, verified_inputs(fixture))
+    assert quest["status"] == "verified"
+
+    {:ok, quest, :accepted} =
+      FactoryQuest.apply_observation(
+        quest,
+        correction(fixture, "reopened", "2026-01-01T13:00:00Z")
+      )
+
+    assert quest["status"] == "unverified"
+    assert quest["verified_outcome_count"] == 0
+
+    assert quest["missing"] == [
+             "criterion:release_status_documented",
+             "check:Quality:Repository quality",
+             "review.accepted",
+             "merge.observed"
+           ]
+  end
+
+  test "reverting a quest withdraws it and worker corrections are rejected", %{
+    fixture: fixture,
+    outcome: outcome
+  } do
+    {:ok, quest} = FactoryQuest.replay(outcome, verified_inputs(fixture))
+
+    {:ok, quest, :accepted} =
+      FactoryQuest.apply_observation(
+        quest,
+        correction(fixture, "reverted", "2026-01-01T13:00:00Z")
+      )
+
+    assert quest["status"] == "withdrawn" and quest["missing"] == []
+
+    worker_correction =
+      correction(fixture, "reopened", "2026-01-01T14:00:00Z")
+      |> Map.put("source", "worker")
+
+    {:ok, _quest, :rejected} = FactoryQuest.apply_observation(quest, worker_correction)
+  end
+
   test "duplicate deliveries have one effect and a conflicting redelivery is held", %{
     fixture: fixture,
     outcome: outcome
