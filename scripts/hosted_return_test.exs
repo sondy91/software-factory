@@ -104,7 +104,8 @@ defmodule HostedReturnTest do
       work: work,
       bin: bin,
       dispatch: dispatch,
-      path: env["PATH"]
+      path: env["PATH"],
+      real_home: env["HOME"]
     }
   end
 
@@ -302,7 +303,7 @@ defmodule HostedReturnTest do
 
     unless is_binary(live_home) and String.starts_with?(live_home, "/") and
              File.dir?(live_home) and
-             live_home != Path.join(System.user_home!(), ".codex"),
+             Path.expand(live_home) != Path.join(c.real_home, ".codex"),
            do:
              raise("HOSTED_RETURN_LIVE_CODEX_HOME must name an existing dedicated Codex profile")
 
