@@ -5,6 +5,9 @@ unless Code.ensure_loaded?(FactoryModels), do: Code.require_file("factory_models
 unless Code.ensure_loaded?(FactoryRunState),
   do: Code.require_file("factory_run_state.exs", __DIR__)
 
+unless Code.ensure_loaded?(FactoryLaunch),
+  do: Code.require_file("factory_launch.exs", __DIR__)
+
 for {flag, file, module} <- [
       {"FACTORY_PREPARE_TEST", "prepare_factory_run.exs", FactoryPrepare},
       {"FACTORY_HANDOFF_TEST", "commit_factory_result.exs", FactoryCommit},
@@ -179,6 +182,15 @@ defmodule FactoryRun do
 
     if local, do: FactoryModels.tidy_report(root, state["workspace"])
     {_, report} = validate_run!(root, opts[:queue] == true)
+
+    # Record the attempt only from relay-observed launch evidence.
+    # Grok uses a separate launcher with no thread/start confirmation.
+    if state["harness"] != "grok" do
+      FactoryLaunch.record!(
+        root,
+        if(report["status"] == "blocked", do: "blocked", else: "finished")
+      )
+    end
 
     if opts[:queue] == true and report["status"] == "blocked" do
       claim =

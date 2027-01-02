@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -122,6 +130,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     exit: new Promise((resolve) => child.on("exit", resolve)),
   };
 }
+
+test("a confirmed start records observed launch evidence for the controller", async (t) => {
+  const f = fixture(t);
+  const confirmation = join(f.home, "launch-confirmation.json");
+  const r = relay(f, "factory", {
+    FACTORY_EVAL_CODEX_MODEL: "gpt-6.1-terra",
+    FACTORY_EVAL_LAUNCH_CONFIRMATION: confirmation,
+  });
+  r.send({ id: 1, method: "thread/start", params: { cwd: f.workspace } });
+  await r.next();
+  const evidence = JSON.parse(readFileSync(confirmation, "utf8"));
+  assert.equal(evidence.harness, "codex");
+  assert.equal(evidence.model, "gpt-6.1-terra");
+  assert.equal(evidence.provider, "openai");
+  assert.equal(evidence.permission_profile, "factory");
+  r.child.stdin.end();
+  assert.equal(await r.exit, 0);
+});
 
 test("the relay rewrites requests, answers approvals and exits with its input", async (t) => {
   const f = fixture(t);

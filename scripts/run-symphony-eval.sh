@@ -53,6 +53,9 @@ export FACTORY_EVAL_ISSUE_ID="$4"
 export FACTORY_EVAL_SOURCE="$scratch"
 export FACTORY_EVAL_WORK_ROOT="$work_root"
 export FACTORY_EVAL_RUN_BINDING="$(printf '%s' "$(dirname -- "$work_root")" | shasum -a 256 | cut -d ' ' -f 1)"
+# The relay records observed thread/start evidence here; the controller
+# records the attempt only from this confirmation, never from intent.
+export FACTORY_EVAL_LAUNCH_CONFIRMATION="$(dirname -- "$work_root")/launch-confirmation.json"
 if [[ $# -eq 6 ]]; then
   export FACTORY_EVAL_MODE=queue
   issue_json="$(node "$factory_root/scripts/factory-preflight.mjs" "$FACTORY_EVAL_ISSUE_ID" --queue-mode)"
