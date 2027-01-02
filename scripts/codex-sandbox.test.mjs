@@ -24,6 +24,7 @@ import {
   refusal,
   wrongHostedModel,
   wrongModel,
+  writeConfirmation,
 } from "./codex-sandbox.mjs";
 
 function fixture(t) {
@@ -147,6 +148,25 @@ test("a confirmed start records observed launch evidence for the controller", as
   assert.equal(evidence.permission_profile, "factory");
   r.child.stdin.end();
   assert.equal(await r.exit, 0);
+});
+
+test("a later confirmed start replaces earlier launch evidence", (t) => {
+  const f = fixture(t);
+  const confirmation = join(f.home, "launch-confirmation.json");
+  const first = {
+    model: "gpt-6.1-terra",
+    modelProvider: "openai",
+    activePermissionProfile: { id: "factory" },
+  };
+  const second = {
+    model: "glimmer1.5:30b-128k",
+    modelProvider: "local",
+    activePermissionProfile: { id: "factory" },
+  };
+  assert.equal(writeConfirmation(confirmation, first), true);
+  assert.equal(JSON.parse(readFileSync(confirmation, "utf8")).model, "gpt-6.1-terra");
+  assert.equal(writeConfirmation(confirmation, second), true);
+  assert.equal(JSON.parse(readFileSync(confirmation, "utf8")).model, "glimmer1.5:30b-128k");
 });
 
 test("the relay rewrites requests, answers approvals and exits with its input", async (t) => {
