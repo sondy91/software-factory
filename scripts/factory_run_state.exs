@@ -196,6 +196,14 @@ defmodule FactoryRunState do
   """
   def finish_attempt(state, outcome, opts \\ [])
       when outcome in ["finished", "blocked", "failed", "interrupted"] do
+    if stale_claim?(state, opts) do
+      {:error, :stale_claim}
+    else
+      finish_open_attempt(state, outcome, opts)
+    end
+  end
+
+  defp finish_open_attempt(state, outcome, opts) do
     case List.last(state["attempts"] || []) do
       %{"status" => "running"} = attempt ->
         ended =

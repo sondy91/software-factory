@@ -83,6 +83,21 @@ defmodule FactoryRunStateTest do
              state["attempts"] |> List.last() |> Map.fetch!("attempt") == 2
   end
 
+  test "finishing an attempt rejects a stale claim without modifying state", %{dir: dir} do
+    state = fresh(dir, claim_id: "claim-1")
+
+    {:ok, running} =
+      FactoryRunState.record_attempt(state, %{"base_sha" => @base}, claim_id: "claim-1")
+
+    assert {:error, :stale_claim} =
+             FactoryRunState.finish_attempt(running, "finished", claim_id: "claim-2")
+
+    assert {:ok, finished} =
+             FactoryRunState.finish_attempt(running, "finished", claim_id: "claim-1")
+
+    assert finished["status"] == "delivering"
+  end
+
   test "invalid transitions are rejected and finished attempts deliver", %{dir: dir} do
     state = fresh(dir)
     assert {:error, :invalid_transition} = FactoryRunState.transition(state, "review_ready")
