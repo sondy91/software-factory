@@ -193,6 +193,61 @@ defmodule FactoryQuestRecord do
     end
   end
 
+  @doc """
+  Record a human operator's reopen or revert decision for `run_dir`.
+  Corrections are `factory_host` / `human_operator` evidence only and
+  supersede earlier facts in the reducer. Re-issuing the same decision
+  for the same criteria revision is a duplicate.
+  """
+  def correction!(run_dir, decision, operator, opts \\ [])
+      when decision in ["reopened", "reverted"] do
+    unless is_binary(operator) and operator != "" and
+             not String.starts_with?(operator, ["worker:", "worker-"]),
+           do: raise("Quest corrections require an explicit operator identity")
+
+    case FactoryQuest.quest(run_dir) do
+      :error ->
+        {:error, :no_quest}
+
+      {:ok, quest} ->
+        outcome = quest["outcome"]
+        kind = "outcome." <> decision
+        occurrence = "correction:#{outcome["id"]}:#{decision}:#{outcome["criteria_revision"]}"
+
+        if Enum.any?(quest["observations"] || [], &(&1["occurrence_key"] == occurrence)) do
+          {:ok, load_state!(run_dir), :duplicate}
+        else
+          now = DateTime.utc_now() |> DateTime.to_iso8601()
+
+          observation = %{
+            "schema_version" => 1,
+            "outcome_id" => outcome["id"],
+            "run_id" => "run:#{Path.basename(run_dir)}",
+            "attempt_id" => last_attempt(run_dir),
+            "candidate_sha" => outcome["candidate_sha"],
+            "policy_version" => outcome["policy_version"],
+            "event_id" => occurrence,
+            "kind" => kind,
+            "source" => "factory_host",
+            "occurrence_key" => occurrence,
+            "occurred_at" => now,
+            "recorded_at" => now,
+            "verifier" => %{"kind" => "human_operator", "id" => operator},
+            "evidence" => [
+              %{
+                "kind" => "outcome_correction",
+                "id" => occurrence,
+                "criteria_revision" => outcome["criteria_revision"],
+                "decision" => decision
+              }
+            ]
+          }
+
+          FactoryQuest.record!(run_dir, observation, opts)
+        end
+    end
+  end
+
   defp load_state!(run_dir) do
     case FactoryRunState.load(run_dir) do
       {:ok, state} -> state

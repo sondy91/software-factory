@@ -162,6 +162,8 @@ defmodule FactoryCLI do
     Usage: factory quest AS-123 --spec PATH [--help]
            factory quest AS-123 accept CRITERION --operator ID [--help]
            factory quest AS-123 review --operator ID [--help]
+           factory quest AS-123 reopen --operator ID [--help]
+           factory quest AS-123 revert --operator ID [--help]
            factory quest AS-123 sync [--help]
 
     Purpose: Attach an operator-authored quest spec to one selected run,
@@ -1042,6 +1044,23 @@ defmodule FactoryCLI do
           "Quest for #{issue} is #{quest["status"]} (missing: #{Enum.join(quest["missing"], ", ")})"
         )
 
+      [decision | flags] when decision in ["reopen", "revert"] ->
+        case OptionParser.parse(flags, strict: [operator: :string]) do
+          {[operator: operator], [], []} ->
+            case FactoryQuestRecord.correction!(run["run"], decision <> "d", operator) do
+              {:ok, state, effect} ->
+                IO.puts(
+                  "Quest for #{issue}: #{decision}d (#{effect}); quest is #{state["quest"]["status"]}"
+                )
+
+              {:error, reason} ->
+                raise "Cannot record quest correction for #{issue}: #{reason}"
+            end
+
+          _ ->
+            raise "Usage: factory quest AS-123 #{decision} --operator ID"
+        end
+
       ["review" | flags] ->
         case OptionParser.parse(flags, strict: [operator: :string]) do
           {[operator: operator], [], []} ->
@@ -1075,7 +1094,7 @@ defmodule FactoryCLI do
         end
 
       _ ->
-        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID | factory quest AS-123 review --operator ID | factory quest AS-123 sync"
+        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID | factory quest AS-123 review --operator ID | factory quest AS-123 reopen|revert --operator ID | factory quest AS-123 sync"
     end
   end
 
