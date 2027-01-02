@@ -2,7 +2,14 @@
 // legacy sandbox fields, which allow reads anywhere. This relay swaps them for
 // a named permission profile that hides the home directory from the worker.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -102,6 +109,30 @@ export function profileArgs(paths) {
     "-c",
     `permissions.${PROFILE}={extends=":workspace",filesystem={${filesystem}},network={enabled=false}}`,
   ];
+}
+
+// Observed launch evidence: only a confirmed thread/start result counts.
+// The controller records an attempt solely from this file; configured
+// model intent is never treated as execution evidence.
+export function confirmationPayload(result) {
+  if (!result || typeof result.model !== "string" || !result.model) return null;
+  if (!["openai", "local"].includes(result.modelProvider)) return null;
+  return {
+    harness: "codex",
+    model: result.model,
+    provider: result.modelProvider,
+    permission_profile: result.activePermissionProfile?.id ?? null,
+    observed_at: new Date().toISOString(),
+  };
+}
+
+export function writeConfirmation(path, result) {
+  const payload = confirmationPayload(result);
+  if (!payload || !path || existsSync(path)) return false;
+  const temporary = path + ".tmp." + process.pid;
+  writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 });
+  renameSync(temporary, path);
+  return true;
 }
 
 // Only the four requests Symphony sends may pass.
@@ -226,6 +257,12 @@ function relay(command, workspace, expected, hosted) {
       if (wrongHostedModel(message.result, hosted))
         return stop(1, "Codex did not start the selected model " + hosted);
       confirmed = true;
+      try {
+        writeConfirmation(process.env.FACTORY_EVAL_LAUNCH_CONFIRMATION, message.result);
+      } catch {
+        // Confirmation is evidence, not a turn gate; the controller raises
+        // if the file is missing when it records the attempt.
+      }
     }
     const answer = refusal(message);
     if (answer) send(answer);

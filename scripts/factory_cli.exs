@@ -8,6 +8,9 @@ unless Code.ensure_loaded?(FactoryDeliver) do
   Code.require_file("factory_deliver.exs", __DIR__)
 end
 
+unless Code.ensure_loaded?(FactoryQuestRecord),
+  do: Code.require_file("factory_quest_record.exs", __DIR__)
+
 defmodule FactoryCLI do
   @help """
   Usage: factory <command> [arguments] [flags]
@@ -23,6 +26,7 @@ defmodule FactoryCLI do
     show AS-123         Details of one run
     logs AS-123         Controller and worker logs
     publish AS-123      Review, commit, and open a draft PR
+    quest AS-123        Attach a quest or record an operator criterion decision
     retry AS-123        Allow one more attempt
     adopt AS-123        Adopt an interrupted In Progress run in its preserved workspace
     release             Clear a held queue
@@ -50,7 +54,7 @@ defmodule FactoryCLI do
   successfully, and performs no factory actions.
   """
 
-  @commands ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume models inference version help)
+  @commands ~w(status decisions doctor queue check run runs show logs publish retry adopt release pause resume quest models inference version help)
 
   @command_help %{
     "status" => """
@@ -150,6 +154,21 @@ defmodule FactoryCLI do
     Arguments: AS-123 (required issue identifier, like AS-123).
     Flags: --message TEXT (commit message), --evidence TEXT (evidence for
       the PR), --help, -h (show this help; no factory action is taken).
+    """,
+    "quest" => """
+    Usage: factory quest AS-123 --spec PATH [--help]
+           factory quest AS-123 accept CRITERION --operator ID [--help]
+
+    Purpose: Attach an operator-authored quest spec to one selected run,
+      or record a human operator's acceptance of one required criterion.
+      Workers cannot accept criteria; acceptance is recorded only as
+      factory_host / human_operator evidence.
+    Arguments: AS-123 (required issue identifier, like AS-123).
+    Flags: --spec PATH (quest spec JSON), --operator ID (explicit operator
+      identity, for example operator:austin), --help, -h (show this help;
+      no factory action is taken).
+    Note: Re-running the same acceptance is reported as a duplicate, not
+      a second acceptance.
     """,
     "retry" => """
     Usage: factory retry AS-123 [--help]
@@ -993,6 +1012,39 @@ defmodule FactoryCLI do
 
       {out, _} ->
         raise String.trim(out)
+    end
+  end
+
+  def dispatch(["quest", issue | rest], ctx) do
+    run = find!(ctx, issue)
+
+    case rest do
+      ["--spec", path] ->
+        state = FactoryQuestRecord.attach!(run["run"], path)
+
+        IO.puts(
+          "Quest attached for #{issue}: #{state["quest"]["outcome"]["id"]} (#{state["quest"]["status"]})"
+        )
+
+      ["accept", criterion | flags] ->
+        case OptionParser.parse(flags, strict: [operator: :string]) do
+          {[operator: operator], [], []} ->
+            case FactoryQuestRecord.accept_criterion!(run["run"], criterion, operator) do
+              {:ok, state, effect} ->
+                IO.puts(
+                  "Criterion #{criterion} for #{issue}: #{effect}; quest is #{state["quest"]["status"]}"
+                )
+
+              {:error, reason} ->
+                raise "Cannot record criterion for #{issue}: #{reason}"
+            end
+
+          _ ->
+            raise "Usage: factory quest AS-123 accept CRITERION --operator ID"
+        end
+
+      _ ->
+        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID"
     end
   end
 

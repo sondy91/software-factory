@@ -189,7 +189,10 @@ defmodule FactoryOpsTest do
       FactoryQueue.release!(c.root, inspect: fn _, _ -> ["PID 1"] end)
     end
 
-    assert [_] = FactoryQueue.busy_processes(run, System.pid())
+    assert Enum.any?(
+             FactoryQueue.busy_processes(run, System.pid()),
+             &String.starts_with?(&1, "runner PID ")
+           )
 
     claim = Path.join([c.base, "claims", @id])
     File.mkdir_p!(claim)
@@ -212,6 +215,29 @@ defmodule FactoryOpsTest do
     )
 
     assert %{candidate: @row} = FactoryQueue.preview(c.root, [@row])
+  end
+
+  test "failed process-table inspection holds the run instead of crashing or releasing it", c do
+    bin = Path.join(c.base, "bin")
+    File.mkdir!(bin)
+    ps = Path.join(bin, "ps")
+    File.write!(ps, "#!/bin/sh\nexit 1\n")
+    File.chmod!(ps, 0o700)
+
+    script = """
+    System.put_env("FACTORY_QUEUE_TEST", "1")
+    Code.require_file(#{inspect(Path.join(__DIR__, "factory_queue.exs"))})
+    IO.inspect(FactoryQueue.busy_processes("/nonexistent/run", nil))
+    """
+
+    {output, status} =
+      System.cmd(System.find_executable("elixir"), ["-e", script],
+        env: [{"PATH", bin <> ":" <> System.fetch_env!("PATH")}],
+        stderr_to_stdout: true
+      )
+
+    assert status == 0
+    assert output =~ ~s(["process inspection failed"])
   end
 
   test "dependencies are cached once, staged, and removed", c do

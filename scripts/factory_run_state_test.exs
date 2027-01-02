@@ -50,6 +50,27 @@ defmodule FactoryRunStateTest do
              FactoryRunState.record_attempt(state, %{"base_sha" => String.duplicate("b", 40)})
   end
 
+  test "an open attempt must be reconciled before another is recorded", %{dir: dir} do
+    {:ok, state} = fresh(dir) |> then(&FactoryRunState.record_attempt(&1, %{"base_sha" => @base}))
+    assert {:error, :attempt_open} = FactoryRunState.record_attempt(state, %{"base_sha" => @base})
+
+    {:ok, reconciled} =
+      FactoryRunState.reconcile(state, %{
+        "pr_state" => "none",
+        "linear_status" => "In Progress",
+        "base_sha" => @base,
+        "worker_outcome" => nil
+      })
+
+    assert reconciled["status"] == "interrupted"
+
+    assert {:error, :attempt_open} =
+             FactoryRunState.record_attempt(reconciled, %{"base_sha" => @base})
+
+    assert {:ok, closed} = FactoryRunState.finish_attempt(reconciled, "interrupted")
+    assert {:ok, _next} = FactoryRunState.record_attempt(closed, %{"base_sha" => @base})
+  end
+
   test "interrupted worker: finish_attempt preserves the attempt and allows a new one", %{
     dir: dir
   } do
@@ -60,6 +81,21 @@ defmodule FactoryRunStateTest do
 
     assert length(state["attempts"]) == 2 and
              state["attempts"] |> List.last() |> Map.fetch!("attempt") == 2
+  end
+
+  test "finishing an attempt rejects a stale claim without modifying state", %{dir: dir} do
+    state = fresh(dir, claim_id: "claim-1")
+
+    {:ok, running} =
+      FactoryRunState.record_attempt(state, %{"base_sha" => @base}, claim_id: "claim-1")
+
+    assert {:error, :stale_claim} =
+             FactoryRunState.finish_attempt(running, "finished", claim_id: "claim-2")
+
+    assert {:ok, finished} =
+             FactoryRunState.finish_attempt(running, "finished", claim_id: "claim-1")
+
+    assert finished["status"] == "delivering"
   end
 
   test "invalid transitions are rejected and finished attempts deliver", %{dir: dir} do

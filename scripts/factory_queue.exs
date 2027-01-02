@@ -991,7 +991,24 @@ defmodule FactoryQueue do
 
     launch = Keyword.get(opts, :launch, &adopt_launch!/1)
     launch.(launch_opts)
+    record_adopted_launch!(run)
     {:adopted, issue, run, checkpoint_path}
+  end
+
+  # Adopted runs go through the relay, so a launch confirmation is the
+  # same observed evidence as a fresh dispatch. Record only when both
+  # the confirmation and a worker report exist; otherwise leave the
+  # run unrecorded for reconciliation instead of guessing an outcome.
+  defp record_adopted_launch!(run) do
+    if File.exists?(Path.join(run, "launch-confirmation.json")) do
+      case FactoryOps.read(Path.join(run, "report.json")) do
+        %{"status" => status} when is_binary(status) ->
+          FactoryLaunch.record!(run, if(status == "blocked", do: "blocked", else: "finished"))
+
+        _ ->
+          :ok
+      end
+    end
   end
 
   defp acceptance_criteria(nil), do: ""
@@ -1129,27 +1146,38 @@ defmodule FactoryQueue do
          do: ["runner PID #{pid}"],
          else: []
 
-    {table, 0} = System.cmd("ps", ["-axo", "pid=,command="], stderr_to_stdout: true)
-
-    matching =
-      for line <- String.split(table, "\n"),
-          String.contains?(line, run),
-          [found, command] <- [String.split(String.trim(line), " ", parts: 2)],
-          found != System.pid(),
-          do: "PID #{found}: #{String.slice(command, 0, 80)}"
-
-    open =
-      if File.dir?(run) and matching == [] do
-        case System.cmd("lsof", ["-t", "+D", run], stderr_to_stdout: true) do
-          {"", 1} -> []
-          {pids, 0} -> ["open files held by PID #{pids |> String.split() |> Enum.join(", ")}"]
-          _ -> ["process inspection failed"]
-        end
-      else
-        []
+    result =
+      try do
+        System.cmd("ps", ["-axo", "pid=,command="], stderr_to_stdout: true)
+      rescue
+        ErlangError -> :unavailable
       end
 
-    alive ++ matching ++ open
+    case result do
+      {table, 0} ->
+        matching =
+          for line <- String.split(table, "\n"),
+              String.contains?(line, run),
+              [found, command] <- [String.split(String.trim(line), " ", parts: 2)],
+              found != System.pid(),
+              do: "PID #{found}: #{String.slice(command, 0, 80)}"
+
+        open =
+          if File.dir?(run) and matching == [] do
+            case System.cmd("lsof", ["-t", "+D", run], stderr_to_stdout: true) do
+              {"", 1} -> []
+              {pids, 0} -> ["open files held by PID #{pids |> String.split() |> Enum.join(", ")}"]
+              _ -> ["process inspection failed"]
+            end
+          else
+            []
+          end
+
+        alive ++ matching ++ open
+
+      _ ->
+        alive ++ ["process inspection failed"]
+    end
   end
 
   defp ensure_stopped!(run, pid, inspect) do

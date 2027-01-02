@@ -25,7 +25,7 @@ defmodule FactoryCLITest do
     help = cli(ctx, [])
 
     for command <-
-          ~w(status decisions doctor queue check run runs show logs pause resume release retry publish),
+          ~w(status decisions doctor queue check run runs show logs pause resume release retry publish quest),
         do: assert(help =~ command)
 
     assert help =~ "--version"
@@ -35,6 +35,55 @@ defmodule FactoryCLITest do
 
     assert_raise RuntimeError, ~r/Unknown command/, fn -> FactoryCLI.main(["merge"], ctx) end
     assert_raise RuntimeError, ~r/AS-123/, fn -> FactoryCLI.main(["show", "../x"], ctx) end
+  end
+
+  test "quest attaches a spec and records operator criterion acceptance", %{ctx: ctx} do
+    id = @row["id"]
+    run = Path.join([ctx.queue, "runs", "AS-991-0123456789abcdef"])
+    File.mkdir_p!(run)
+
+    FactoryRunState.create!(run, %{
+      "issue_id" => id,
+      "issue_key" => "AS-991",
+      "repo" => "sondy91/software-factory",
+      "base" => "main",
+      "base_sha" => String.duplicate("a", 40)
+    })
+
+    intent = Path.join([ctx.queue, "dispatches", id])
+    File.mkdir_p!(intent)
+
+    FactoryOps.write!(Path.join(intent, "intent.json"), %{
+      "issue_id" => id,
+      "issue" => "AS-991",
+      "run" => run
+    })
+
+    spec = Path.join(ctx.queue, "quest-spec.json")
+
+    File.write!(
+      spec,
+      JSON.encode!(%{
+        "issue_id" => id,
+        "criteria_revision" => "crit-v1",
+        "required_criteria" => ["first"],
+        "policy_version" => "factory-outcome@1",
+        "repository_id" => "123456",
+        "pr_number" => 42,
+        "base_ref" => "main",
+        "candidate_sha" => String.duplicate("a", 40),
+        "required_checks" => [%{"workflow" => "Quality", "job" => "Repository quality"}]
+      })
+    )
+
+    assert cli(ctx, ["quest", "AS-991", "--spec", spec]) =~ "Quest attached"
+
+    assert cli(ctx, ["quest", "AS-991", "accept", "first", "--operator", "operator:austin"]) =~
+             "Criterion first for AS-991: accepted"
+
+    assert_raise RuntimeError, ~r/operator/, fn ->
+      cli(ctx, ["quest", "AS-991", "accept", "first"])
+    end
   end
 
   test "inference status and check use configured endpoints read-only", %{ctx: ctx} do
@@ -212,7 +261,13 @@ defmodule FactoryCLITest do
 
     intent = Path.join([ctx.queue, "active", "intent.json"])
     FactoryOps.write!(intent, Map.put(FactoryOps.read(intent), "runner_pid", "999999"))
-    assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
+
+    if "process inspection failed" in FactoryQueue.busy_processes(run, nil) do
+      assert_raise RuntimeError, ~r/process inspection failed/, fn -> cli(ctx, ["release"]) end
+      assert File.exists?(intent)
+    else
+      assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
+    end
   end
 
   test "issue titles appear beside identifiers", %{ctx: ctx} do

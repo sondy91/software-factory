@@ -169,6 +169,9 @@ defmodule FactoryRunState do
       Map.has_key?(attempt, "worker") and not worker_attribution_valid?(attempt["worker"]) ->
         {:error, :invalid_worker}
 
+      Enum.any?(state["attempts"], &(&1["status"] == "running")) ->
+        {:error, :attempt_open}
+
       true ->
         attempt =
           attempt
@@ -193,6 +196,14 @@ defmodule FactoryRunState do
   """
   def finish_attempt(state, outcome, opts \\ [])
       when outcome in ["finished", "blocked", "failed", "interrupted"] do
+    if stale_claim?(state, opts) do
+      {:error, :stale_claim}
+    else
+      finish_open_attempt(state, outcome, opts)
+    end
+  end
+
+  defp finish_open_attempt(state, outcome, opts) do
     case List.last(state["attempts"] || []) do
       %{"status" => "running"} = attempt ->
         ended =
