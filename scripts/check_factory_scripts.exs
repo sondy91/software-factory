@@ -1,12 +1,8 @@
 # Standalone scripts need no Mix project, Hex packages, or compilation artifacts.
-# Refuse network Git transports even if a test accidentally uses a real remote.
-System.put_env("GIT_ALLOW_PROTOCOL", "file")
-System.put_env("GIT_CONFIG_GLOBAL", "/dev/null")
-System.put_env("GIT_CONFIG_NOSYSTEM", "1")
-System.put_env("npm_config_offline", "true")
-# Keep the operator's model settings out of the tests.
-System.put_env("FACTORY_MODELS_FILE", "/nonexistent/factory-models.json")
-System.delete_env("FACTORY_SIMULATE_EXHAUSTED")
+# Isolate the tests from the launching worker's model and Codex settings and
+# apply the offline safeguards before any test file loads.
+Code.require_file("standalone_test_env.exs", __DIR__)
+StandaloneTestEnv.isolate!()
 
 {_, diagnostics} =
   Code.with_diagnostics([log: true], fn ->
