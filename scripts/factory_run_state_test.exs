@@ -50,6 +50,27 @@ defmodule FactoryRunStateTest do
              FactoryRunState.record_attempt(state, %{"base_sha" => String.duplicate("b", 40)})
   end
 
+  test "an open attempt must be reconciled before another is recorded", %{dir: dir} do
+    {:ok, state} = fresh(dir) |> then(&FactoryRunState.record_attempt(&1, %{"base_sha" => @base}))
+    assert {:error, :attempt_open} = FactoryRunState.record_attempt(state, %{"base_sha" => @base})
+
+    {:ok, reconciled} =
+      FactoryRunState.reconcile(state, %{
+        "pr_state" => "none",
+        "linear_status" => "In Progress",
+        "base_sha" => @base,
+        "worker_outcome" => nil
+      })
+
+    assert reconciled["status"] == "interrupted"
+
+    assert {:error, :attempt_open} =
+             FactoryRunState.record_attempt(reconciled, %{"base_sha" => @base})
+
+    assert {:ok, closed} = FactoryRunState.finish_attempt(reconciled, "interrupted")
+    assert {:ok, _next} = FactoryRunState.record_attempt(closed, %{"base_sha" => @base})
+  end
+
   test "interrupted worker: finish_attempt preserves the attempt and allows a new one", %{
     dir: dir
   } do

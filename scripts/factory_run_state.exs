@@ -169,6 +169,9 @@ defmodule FactoryRunState do
       Map.has_key?(attempt, "worker") and not worker_attribution_valid?(attempt["worker"]) ->
         {:error, :invalid_worker}
 
+      Enum.any?(state["attempts"], &(&1["status"] == "running")) ->
+        {:error, :attempt_open}
+
       true ->
         attempt =
           attempt
