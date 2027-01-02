@@ -128,7 +128,10 @@ export function confirmationPayload(result) {
 
 export function writeConfirmation(path, result) {
   const payload = confirmationPayload(result);
-  if (!payload || !path || existsSync(path)) return false;
+  // Each confirmed thread/start is a distinct launch; a re-launch into
+  // the same run directory (adopt) must replace the earlier evidence,
+  // not be silently dropped in favour of the first launch.
+  if (!payload || !path) return false;
   const temporary = path + ".tmp." + process.pid;
   writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 });
   renameSync(temporary, path);
