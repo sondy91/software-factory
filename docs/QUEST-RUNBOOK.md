@@ -62,6 +62,31 @@ when every required criterion, successful check, accepted review, and merge
 observation is present, with no unresolved conflicts. For example, an open PR
 cannot supply the merge observation. Sync again when new evidence is available.
 
+## Verify evidence in the console
+
+After recording decisions and syncing, start the Phoenix console with the
+selected run directory as an absolute path:
+
+```sh
+cd console
+FACTORY_CONSOLE_RUN_ROOTS="/absolute/path/to/run" mix phx.server
+```
+
+Open <http://127.0.0.1:4000/guild>. `FACTORY_CONSOLE_RUN_ROOTS` accepts
+comma-separated run directories or parent directories containing runs. The
+Guild page shows the last quest-bearing run found in the configured roots, so
+configure just the selected run to inspect it reliably. Without a readable
+quest, the page shows a historical trace instead; the verified example is a
+synthetic fixture. Check the real run ID and issue before relying on the view.
+
+The console projects the quest stored in `run-state.json`: its state, missing
+trusted evidence, and evidence provenance (kind, source, verifier, time, and
+occurrence key). It also shows the run status, worker, and recorded attempt
+assignments. The console is read-only and never records evidence itself. Use
+the `factory quest` commands above to record decisions and sync new evidence,
+then reload the page to inspect the updated state. See the
+[console setup](../console/README.md) for prerequisites and local access limits.
+
 ## Correct an outcome
 
 ```sh
