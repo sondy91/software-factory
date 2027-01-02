@@ -45,6 +45,53 @@ test("clean diffs pass and risky diffs are held for manual review", () => {
   );
 });
 
+test("negative-test fixtures do not trip the sensitive screen", () => {
+  // AS-83: broker leak test with a sentinel Linear token.
+  assert.equal(
+    check(
+      patch("scripts/issue_read_broker_test.exs", '+      "api_key" => "lin_api_must_not_leak"\n'),
+    ),
+    null,
+  );
+  // AS-120: loopback endpoint with an embedded-credential fixture.
+  assert.equal(
+    check(
+      patch(
+        "scripts/factory_inference_test.exs",
+        '+             FactoryInference.endpoint("ollama", endpoint: "http://user@127.0.0.1:11434")\n',
+      ),
+    ),
+    null,
+  );
+  // AS-110: controller-policy constants and access-rejection fixtures.
+  assert.equal(
+    check(
+      patch("scripts/factory_worker_identity.exs", '+      "credentials" => "controller_only",\n'),
+    ),
+    null,
+  );
+  assert.equal(
+    check(
+      patch(
+        "scripts/factory_worker_identity_test.exs",
+        '+          %{"credentials" => "hosted"},\n',
+      ),
+    ),
+    null,
+  );
+  assert.equal(
+    check(patch("scripts/factory_worker_identity_test.exs", '+               "api_key" => "no"\n')),
+    null,
+  );
+  // Real-looking secrets still hold.
+  assert.match(
+    check(patch("a.md", '+      "api_key" => "real-looking-key-9f8e7d6c"\n')),
+    /sensitive/,
+  );
+  assert.match(check(patch("a.md", '+      "secret" => "s3cr3t-value-12345"\n')), /sensitive/);
+  assert.match(check(patch("a.md", '+fetch("https://user:pass@example.com/api")\n')), /sensitive/);
+});
+
 test("protected paths need manual publishing", () => {
   for (const file of [
     ".github/workflows/quality.yml",

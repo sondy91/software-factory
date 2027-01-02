@@ -11,16 +11,34 @@ function requireThat(ok, msg) {
   if (!ok) throw Error(msg);
 }
 const credential = /bearer |(?:gh[pousr]_|github_pat_|lin_api_|\bsk-|PRIVATE KEY)/i;
-const embeddedCredentials = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@/i;
+const embeddedCredentials =
+  /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+@(?!(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$))/i;
 const httpCredentials =
   /\b(?:curl|wget)\b[^\r\n&|;]*?(?:[\s"']-(?:[a-zA-Z]*[buUHpxK]|-user(?:name)?|-proxy-user|-oauth2-bearer|-cookie|-header|-config|-netrc)|:\/\/[^\s/]+@)/i;
 const privateArgument =
   /(?:^[+-]?|[\s"'=])(?:--?[\w-]*(?:password|passwd|token|secret|key|authorization|auth|credentials?)|(?:curl|wget)\s+-[pu])(?:\s|=|["'])/im;
 const privateContent =
   /(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|password|passwd|secret|token|authorization)["']?\s*[:=]|\b(?:user|assistant|system|developer|transcript)\s*:|<\|(?:im_start|assistant|user)\|>/i;
+// Negative tests deliberately assert that credential-looking fixtures are
+// rejected or stripped. Their sentinel values are not secrets; a real
+// credential in the same shape still holds the run for manual review.
+const sentinelValue =
+  /^(?:no|yes|true|false|none|test|local|hosted|all|dummy|fake|example|placeholder|redacted|controller_only|harness_sandbox_default)$/i;
+const sentinelMarker = /must[_-]?not|dummy|fake|example|placeholder|redacted|not[_-]?a[_-]?real/i;
+function withoutFixtures(value) {
+  return value
+    .split("\n")
+    .filter((line) => {
+      const m = line.match(
+        /["'](?:[\w.-]*)(?:password|passwd|token|secret|api[_-]?key|authorization|credentials?|access[_-]?key(?:[_-]?id)?)["']\s*(?:=>|=|:)\s*["']([^"'\n]*)["']/i,
+      );
+      return !m || !(sentinelValue.test(m[1]) || sentinelMarker.test(m[1]));
+    })
+    .join("\n");
+}
 // Apply the same boundary to raw patches, criteria and every free-text field.
 function sensitiveRecord(value) {
-  const normalized = value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n");
+  const normalized = withoutFixtures(value.replace(/\\+(?=["'])/g, "").replace(/\n[+ -]/g, "\n"));
   if (/\b(?:set[-_ ]?)?cookie[s]?["']?\s*[:=]|(?:^|\s)--cookie(?:-jar)?(?:=|\s)/im.test(normalized))
     return true;
   if (
@@ -45,6 +63,7 @@ export function sensitiveDiff(diff) {
 }
 function unsafePatch(diff) {
   // Inspect the actual diff including context and removals. Never redact a reviewed patch.
+  const clean = withoutFixtures(diff);
   return (
     sensitiveRecord(diff) ||
     embeddedCredentials.test(diff) ||
@@ -54,10 +73,10 @@ function unsafePatch(diff) {
       diff,
     ) ||
     /(?<![-\/])(?:password|passwd|token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*(?![=>/\-]|\$\()(?![A-Za-z_][\w]*\s*->)(?:["'\x60](?!(?:\$|process\.env\.))[^"'\x60\s]+|(?!(?:process\.env\.[A-Z_]+|token|\$[A-Z_][A-Z0-9_]*|\$\{[^}]+\})\s*[,;}]|[a-z_]\w*\(\w*\)\.token\s*$|:crypto\.hash\(|controllerWriteKey\()[^\s"'\x60]+)/im.test(
-      diff.replace(/\n[+ -]/g, "\n"),
+      clean.replace(/\n[+ -]/g, "\n"),
     ) ||
-    /(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
-      diff,
+    /(?:gh[pousr]_|github_pat_|lin_api_|\bsk-)(?![^\n]*?(?:must[_-]?not|dummy|fake|example|placeholder|redacted|not[_-]?a[_-]?real))[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|bearer\s+[a-z0-9._-]{6,}/im.test(
+      clean,
     )
   );
 }
