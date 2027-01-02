@@ -11,6 +11,9 @@ end
 unless Code.ensure_loaded?(FactoryQuestRecord),
   do: Code.require_file("factory_quest_record.exs", __DIR__)
 
+unless Code.ensure_loaded?(FactoryQuestAdapter),
+  do: Code.require_file("factory_quest_adapter.exs", __DIR__)
+
 defmodule FactoryCLI do
   @help """
   Usage: factory <command> [arguments] [flags]
@@ -158,11 +161,15 @@ defmodule FactoryCLI do
     "quest" => """
     Usage: factory quest AS-123 --spec PATH [--help]
            factory quest AS-123 accept CRITERION --operator ID [--help]
+           factory quest AS-123 review --operator ID [--help]
+           factory quest AS-123 sync [--help]
 
     Purpose: Attach an operator-authored quest spec to one selected run,
-      or record a human operator's acceptance of one required criterion.
-      Workers cannot accept criteria; acceptance is recorded only as
-      factory_host / human_operator evidence.
+      record a human operator's acceptance of one required criterion, or
+      record a human operator's acceptance of the candidate, or sync
+      check/review/merge evidence from GitHub via the authenticated
+      adapter. Workers cannot accept criteria; acceptance is recorded
+      only as factory_host / human_operator evidence.
     Arguments: AS-123 (required issue identifier, like AS-123).
     Flags: --spec PATH (quest spec JSON), --operator ID (explicit operator
       identity, for example operator:austin), --help, -h (show this help;
@@ -1026,6 +1033,30 @@ defmodule FactoryCLI do
           "Quest attached for #{issue}: #{state["quest"]["outcome"]["id"]} (#{state["quest"]["status"]})"
         )
 
+      ["sync"] ->
+        {:ok, quest, results} = FactoryQuestAdapter.sync!(run["run"])
+
+        for {kind, {:ok, _state, effect}} <- results, do: IO.puts("#{kind}: #{effect}")
+
+        IO.puts(
+          "Quest for #{issue} is #{quest["status"]} (missing: #{Enum.join(quest["missing"], ", ")})"
+        )
+
+      ["review" | flags] ->
+        case OptionParser.parse(flags, strict: [operator: :string]) do
+          {[operator: operator], [], []} ->
+            case FactoryQuestRecord.review!(run["run"], operator) do
+              {:ok, state, effect} ->
+                IO.puts("Review for #{issue}: #{effect}; quest is #{state["quest"]["status"]}")
+
+              {:error, reason} ->
+                raise "Cannot record review for #{issue}: #{reason}"
+            end
+
+          _ ->
+            raise "Usage: factory quest AS-123 review --operator ID"
+        end
+
       ["accept", criterion | flags] ->
         case OptionParser.parse(flags, strict: [operator: :string]) do
           {[operator: operator], [], []} ->
@@ -1044,7 +1075,7 @@ defmodule FactoryCLI do
         end
 
       _ ->
-        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID"
+        raise "Usage: factory quest AS-123 --spec PATH | factory quest AS-123 accept CRITERION --operator ID | factory quest AS-123 review --operator ID | factory quest AS-123 sync"
     end
   end
 

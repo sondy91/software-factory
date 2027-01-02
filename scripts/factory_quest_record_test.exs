@@ -88,4 +88,23 @@ defmodule FactoryQuestRecordTest do
     assert {:error, :no_quest} =
              FactoryQuestRecord.accept_criterion!(c.root, "first", "operator:austin")
   end
+
+  test "operator review acceptance is recorded once and rejects workers", c do
+    FactoryQuestRecord.attach!(c.root, c.spec_path)
+
+    assert {:ok, state, :accepted} = FactoryQuestRecord.review!(c.root, "operator:austin")
+
+    assert state["quest"]["missing"] == [
+             "criterion:first",
+             "criterion:second",
+             "check:Quality:Repository quality",
+             "merge.observed"
+           ]
+
+    assert {:ok, _state, :duplicate} = FactoryQuestRecord.review!(c.root, "operator:austin")
+
+    assert_raise RuntimeError, ~r/operator identity/, fn ->
+      FactoryQuestRecord.review!(c.root, "worker:1234")
+    end
+  end
 end
