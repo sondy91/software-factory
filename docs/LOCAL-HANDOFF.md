@@ -78,6 +78,25 @@ lines follows the same credential and transcript exclusions as the local
 checkpoint. After a successful return, reconcile the hosted launcher locks
 and claim before any further writer, and verify checks on the host.
 
+The `scripts/hosted_return_test.exs` suite proves continuity with stubbed
+launchers only. For live evidence, an operator runs the gated `:live` test
+with real hosted Codex and a dedicated profile:
+
+```sh
+HOSTED_RETURN_LIVE=1 HOSTED_RETURN_LIVE_CODEX_HOME="$dedicated_codex_home" \
+  HOSTED_RETURN_LIVE_LOCAL_MODEL="ollama/<loaded-model>" \
+  elixir scripts/hosted_return_test.exs
+```
+
+The selected local model must already be loaded. The test runs real local and
+hosted workers against a disposable task with synthetic factory run metadata.
+It checks that local bytes survive and the hosted worker creates a separate
+result. It requires `npm run qa` to pass on the host. The private disposable
+run root is printed and retained, including on failure; reconcile any retained
+locks before reuse and handle the raw output as sensitive. The sanitized evidence
+file is also in that root. Do not cite the simulated suite as a live hosted
+return.
+
 ## macOS sandbox verification
 
 From a disposable Git checkout, run this probe under the trusted local profile. It should create `allowed` and deny both the protected Git write and loopback bind. Check tool integrations separately. This probes the Codex command sandbox, while provider requests run in the client.

@@ -56,4 +56,15 @@ It also covers limited, unknown and stale usage preserving the checkpoint,
 a tampered local or hosted checkpoint, a live local writer lock, and an
 interrupted transfer that retains its intent and requires a fresh attempt
 after reconciliation. These are simulated launchers, not live Codex
-evidence.
+evidence. `HostedReturn.live_evidence!/3` (and `write_live_evidence!/3`)
+validates only a completed, unstubbed return and writes a sanitized
+evidence record with distinct attempts, the actual local model, unchanged
+head, no publication and passed host checks; it copies no notes, paths or
+raw output.
+
+A `:live` test in the same suite runs the same continuity scenario with
+real `codex`, live usage readings and a dedicated `CODEX_HOME`, then runs
+`npm run qa` on the host before recording evidence. It is excluded unless
+`HOSTED_RETURN_LIVE=1` and `HOSTED_RETURN_LIVE_CODEX_HOME` name an existing
+dedicated profile other than `~/.codex`. No live hosted return has been
+recorded yet: the simulated suite must not be cited as live evidence.

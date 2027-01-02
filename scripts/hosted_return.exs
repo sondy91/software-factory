@@ -342,6 +342,90 @@ defmodule HostedReturn do
     )
   end
 
+  defp read_json!(path) do
+    case File.lstat(path) do
+      {:ok, %{type: :regular}} -> JSON.decode!(File.read!(path))
+      _ -> raise("Hosted return evidence is incomplete")
+    end
+  end
+
+  # Sanitized evidence for a completed return. The caller runs host checks
+  # first and passes true only when they passed; this function re-verifies
+  # the durable artifacts and copies no notes, paths, digests or raw
+  # output. It does not prove the launcher was real: callers use it only
+  # after an unstubbed live start.
+  def live_evidence!(root, head_before, checks_passed)
+      when is_binary(head_before) and is_boolean(checks_passed) do
+    unless checks_passed, do: raise("Host checks did not pass")
+
+    unless Regex.match?(@base_sha, head_before),
+      do: raise("Invalid head before hosted return")
+
+    checkpoint = read_json!(Path.join(root, "hosted-return.json"))
+    local = read_json!(Path.join(root, "local-handoff.json"))
+    intent = read_json!(Path.join(root, "hosted-return-intent.json"))
+    local_intent = read_json!(Path.join(root, "continuation.json"))
+    workspace = checkpoint["workspace"]
+
+    head =
+      if is_binary(workspace) do
+        try do
+          git(workspace, ~w(rev-parse HEAD))
+        rescue
+          _ -> nil
+        end
+      end
+
+    output = Path.join(root, "hosted-return-output.jsonl")
+
+    unless head == head_before and checkpoint["head"] == head_before and
+             is_binary(checkpoint["return_attempt"]) and
+             Regex.match?(@attempt, checkpoint["return_attempt"]) and
+             checkpoint["return_attempt"] != local["attempt"] and
+             checkpoint["previous_attempt"] == local["attempt"] and
+             checkpoint["previous_model"] == local_intent["model"] and
+             intent["attempt"] == checkpoint["return_attempt"] and
+             intent["previous_attempt"] == local["attempt"] and
+             intent["previous_model"] == local_intent["model"] and
+             intent["model"] == "codex" and is_binary(checkpoint["base_sha"]) and
+             Regex.match?(@base_sha, checkpoint["base_sha"]) and
+             File.regular?(output) and
+             File.lstat(Path.join(work_of(checkpoint), ".controller-lock")) ==
+               {:error, :enoent} and
+             File.lstat(
+               Path.join(git(workspace, ~w(rev-parse --absolute-git-dir)), "local-writer.lock")
+             ) == {:error, :enoent} and
+             File.lstat(Path.join([registry(), "claims", checkpoint["issue_id"]])) ==
+               {:error, :enoent} and
+             Enum.all?(
+               ~w(commit.json resolution.json access-session.jsonl),
+               &(File.lstat(Path.join(root, &1)) == {:error, :enoent})
+             ),
+           do: raise("Hosted return evidence mismatch")
+
+    %{
+      "simulated" => false,
+      "issue" => checkpoint["issue"],
+      "previous_attempt" => local["attempt"],
+      "return_attempt" => checkpoint["return_attempt"],
+      "previous_model" => local_intent["model"],
+      "model" => "codex",
+      "head" => head_before,
+      "base_sha" => checkpoint["base_sha"],
+      "host_checks_passed" => true,
+      "publication" => "none",
+      "duplicate_writer" => false
+    }
+  end
+
+  defp work_of(checkpoint), do: Path.dirname(checkpoint["workspace"])
+
+  def write_live_evidence!(root, head_before, checks_passed) do
+    evidence = live_evidence!(root, head_before, checks_passed)
+    write_new!(Path.join(root, "hosted-return-evidence.json"), JSON.encode!(evidence))
+    evidence
+  end
+
   def main(["save", root]) do
     save(root, Map.new(@fields, fn key -> {key, IO.gets("#{key}> ") |> String.trim()} end))
   end
