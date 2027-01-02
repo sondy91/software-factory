@@ -1129,27 +1129,38 @@ defmodule FactoryQueue do
          do: ["runner PID #{pid}"],
          else: []
 
-    {table, 0} = System.cmd("ps", ["-axo", "pid=,command="], stderr_to_stdout: true)
-
-    matching =
-      for line <- String.split(table, "\n"),
-          String.contains?(line, run),
-          [found, command] <- [String.split(String.trim(line), " ", parts: 2)],
-          found != System.pid(),
-          do: "PID #{found}: #{String.slice(command, 0, 80)}"
-
-    open =
-      if File.dir?(run) and matching == [] do
-        case System.cmd("lsof", ["-t", "+D", run], stderr_to_stdout: true) do
-          {"", 1} -> []
-          {pids, 0} -> ["open files held by PID #{pids |> String.split() |> Enum.join(", ")}"]
-          _ -> ["process inspection failed"]
-        end
-      else
-        []
+    result =
+      try do
+        System.cmd("ps", ["-axo", "pid=,command="], stderr_to_stdout: true)
+      rescue
+        ErlangError -> :unavailable
       end
 
-    alive ++ matching ++ open
+    case result do
+      {table, 0} ->
+        matching =
+          for line <- String.split(table, "\n"),
+              String.contains?(line, run),
+              [found, command] <- [String.split(String.trim(line), " ", parts: 2)],
+              found != System.pid(),
+              do: "PID #{found}: #{String.slice(command, 0, 80)}"
+
+        open =
+          if File.dir?(run) and matching == [] do
+            case System.cmd("lsof", ["-t", "+D", run], stderr_to_stdout: true) do
+              {"", 1} -> []
+              {pids, 0} -> ["open files held by PID #{pids |> String.split() |> Enum.join(", ")}"]
+              _ -> ["process inspection failed"]
+            end
+          else
+            []
+          end
+
+        alive ++ matching ++ open
+
+      _ ->
+        alive ++ ["process inspection failed"]
+    end
   end
 
   defp ensure_stopped!(run, pid, inspect) do

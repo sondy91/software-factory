@@ -212,7 +212,13 @@ defmodule FactoryCLITest do
 
     intent = Path.join([ctx.queue, "active", "intent.json"])
     FactoryOps.write!(intent, Map.put(FactoryOps.read(intent), "runner_pid", "999999"))
-    assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
+
+    if "process inspection failed" in FactoryQueue.busy_processes(run, nil) do
+      assert_raise RuntimeError, ~r/process inspection failed/, fn -> cli(ctx, ["release"]) end
+      assert File.exists?(intent)
+    else
+      assert cli(ctx, ["release"]) =~ "Released the hold on AS-991"
+    end
   end
 
   test "issue titles appear beside identifiers", %{ctx: ctx} do
